@@ -15,6 +15,7 @@ Supports two installation methods via the same ROS template — choose `Installa
 > - **Alibaba CCM（platform=external 契约 / image / config / 升级）**：[`docs/CCM.md`](docs/CCM.md) —— CCM 设计 + 踩坑表
 > - **Teardown 模式**（cluster / mirror / both / 各种 flag）：[`docs/TEARDOWN.md`](docs/TEARDOWN.md)
 > - **Mirror snapshot 生命周期**（05 创建 / 03 fast-path / 99 删除 / 互斥规则）：[`docs/SNAPSHOT.md`](docs/SNAPSHOT.md)
+> - **CAPI 升级与资源所有权**：[`docs/CAPI-UPGRADES.md`](docs/CAPI-UPGRADES.md) —— override 基线、并发保护和恢复前置条件
 > - **Post-install 组件**（CAPA / CSI / OADP 部署步骤 + 当前路径与 OLM design 的差异）：[`docs/POST-INSTALL.md`](docs/POST-INSTALL.md)
 > - **Bootstrap reboot / 节点挂住怎么恢复**（clone-vdb-to-vda hook、ReplaceSystemDisk vs RebootForce）：[`docs/bootstrap-reboot.md`](docs/bootstrap-reboot.md)
 >
@@ -92,7 +93,7 @@ and the step-by-step sections lower in this file.
 |---------|-----|---------------|
 | IaC tool | Terraform (BSL licence) | ROS (native, no licence issues) |
 | Installation method | Assisted or Agent-based | Assisted or Agent-based |
-| Node auto-scaling | Manual Terraform `add-nodes` | **CAPA MachineDeployment** (automatic) |
+| Worker pool scaling | Manual Terraform `add-nodes` | **CAPA MachineDeployment** (declarative replica count) |
 | CCM auth | Instance Principal | RAM Role on ECS (equivalent) |
 | Dynamic Manifest | Terraform output | ROS `DynamicCustomManifest` output |
 | Ingress SLB | Manual | CCM-managed (auto-created for LoadBalancer Services) |
@@ -535,3 +536,13 @@ alibaba-openshift/
 | `ComputeInstanceType` | `ecs.c6.xlarge` | Worker node instance type |
 | `SystemDiskCategory` | `cloud_essd` | Disk type for all nodes |
 | `SystemDiskSize` | `120` | System disk size in GiB |
+
+## Maintenance validation
+
+From the operator host use the Ansible entry points in QUICKSTART.md and
+ansible/README.md; `site-post.yml` includes all four worker-plane prerequisites.
+Credential Secrets are passed through stdin with no_log, not shell arguments.
+Run `python3 scripts/credential_secrets_test.py` and
+`python3 scripts/capi_overrides_test.py` (Ansible + PyYAML) before shipping
+post-install changes. These tests use fake oc and create no cloud resources.
+The CAPI override architecture remains subject to [CAPI-UPGRADES](docs/CAPI-UPGRADES.md).

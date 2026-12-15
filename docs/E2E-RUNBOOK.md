@@ -167,24 +167,23 @@ Skip if `oss://$BUCKET/mirror-tarballs/$cluster_name-$openshift_version.tar`
 already exists with companion files (`.imageset-config.yaml`,
 `.tag-mapping.tsv`).
 
-```bash
-# On a host with good quay.io / registry.redhat.io / registry-cn-hangzhou
-# connectivity (typically NOT inside China — run from a US/EU operator box
-# or pin OPENSHIFT_VERSION+rebuild on a properly-routed VPS).
-OSS_BUCKET=openshift-iso-samzhu-test \
-REGION=cn-wulanchabu \
-CLUSTER_NAME=aliocp1 \
-OPENSHIFT_VERSION=4.20.22 \
-PULL_SECRET=~/work/alibabacloud/pull-secret.txt \
-  ./scripts/build-mirror-tarball.sh
+```sh
+# Configure group_vars/all.yml on the operator/build host, then:
+cd ansible
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
 ```
+
+This is the supported operation entry point for both public and Apsara config.
+It currently invokes `scripts/build-mirror-tarball.sh` as a lower-level build
+helper; its internals have not all been migrated to native Ansible tasks.
+
 
 The script (since 2026-05-31 commit `7054bfe`) automatically pins:
 
 - OCP release imageset for the requested version
 - 3 × rhai/* Assisted Installer images by digest
 - Alibaba CCM `registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager:v2.14.0`
-- CAPA `quay.io/samzhu/openshift-capi-alicloud:v0.1.0`
+- CAPA version from `ansible/vars/images.yml`
 
 Tarball is ~25 GB.  Upload finishes by writing the OSS triplet (tarball +
 imageset-config.yaml + tag-mapping.tsv).
@@ -599,3 +598,9 @@ regresses.
 | Date | Change |
 |---|---|
 | 2026-05-31 | Initial — distilled from P0-3 verification run (commits 7054bfe → 01bd934).  Eight bugs found and fixed during the same run; all documented under "Known gotchas". |
+
+## Maintenance and upgrades
+
+The post-install entry point is `ansible-playbook -i inventory.yml playbooks/site-post.yml`
+from the operator's ansible/ directory, not 08 alone from a new SSH session.
+See [CAPI-UPGRADES](CAPI-UPGRADES.md) before changing CAPI/OCP versions.

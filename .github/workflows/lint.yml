@@ -23,7 +23,7 @@ on:
 jobs:
   ansible-shell-quote-balance:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
@@ -53,7 +53,7 @@ jobs:
           bash -n scripts/bootimage-gate.sh
 
       - name: Install PyYAML (for the ROS tag lint)
-        run: pip install PyYAML
+        run: pip install PyYAML ansible-core
 
       - name: Ansible variable-collision gate
         # A registered variable is a HOST FACT: it lives for the rest of the run
@@ -115,6 +115,9 @@ jobs:
         # 内),所以除了这里没有别的地方能证明它对 —— 而它错了是整张菜单。
         run: |
           python3 scripts/rh_lifecycle_test.py
+
+      - name: CAPI override ownership regression (offline, fake oc)
+        run: python3 scripts/capi_overrides_test.py
 
       - name: Component image tag drift gate
         # vars/images.yml is the source of truth, but build-mirror-tarball.sh is

@@ -1,6 +1,8 @@
 # Ansible 自动化（推荐路径）
 
-跟 `scripts/` 等价，但用 Ansible 原生方式实现：
+Ansible 是公有云与 Apsara 的操作主入口。流程编排、配置和状态管理由 Playbooks 完成。
+镜像内容构建目前仍调用 `build-mirror-tarball.sh` 底层助手；该部分尚未迁移为原生 tasks，
+不能将本工程描述为所有底层脚本均已迁移。
 
 - 重试用 `retries:` + `until:`，不用 bash 循环
 - 幂等用模块语义（`stat` / `creates:` / `changed_when:`），不用 `[ -f ]`
@@ -68,7 +70,7 @@ ansible/
 
 ```sh
 # 1. Ansible 本身
-pip install --user ansible-core>=2.16  # 或者 dnf install ansible-core
+pip install --user "ansible-core>=2.16"  # 或者 dnf install ansible-core
 
 # 2. 配置
 cp ansible/group_vars/all.yml.example ansible/group_vars/all.yml
@@ -98,10 +100,8 @@ ansible-playbook playbooks/05-verify-mirror.yml
 ansible-playbook playbooks/06-create-cluster-stack.yml
 ansible-playbook playbooks/07-install-cluster.yml
 
-# 07 完成后会把 kubeconfig scp 到跳板。SSH 进跳板跑 Phase 08：
-ssh -i ~/.ssh/openshift_ed25519 root@$(yq '.jump_host_ip' state.yml)
-cd /root/openshift-alibaba/alibaba-openshift
-ansible-playbook ansible/playbooks/08-deploy-post-install.yml
+# 留在操作机，完整 worker 平面（08a → 08 → 10 → 12）：
+ansible-playbook -i inventory.yml playbooks/site-post.yml
 
 # 销毁
 ansible-playbook playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_confirmed=true   # 仅 cluster，mirror 保留
@@ -135,7 +135,8 @@ ansible-playbook playbooks/99-teardown-LEGACY.yml -e teardown_from=3 -e teardown
 跨境拉 `quay.io` 不稳时，启用 mirror 让节点全部走 VPC 内网拉镜像：
 
 ```sh
-# 1. 在境外构建主机构建 tarball 上传 OSS（一次性，跑 scripts/build-mirror-tarball.sh）
+# 1. 使用相同 group_vars 在镜像构建机运行（一次性）：
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
 
 # 2. 在 group_vars/all.yml 开 mirror
 echo 'mirror_enabled: true' >> group_vars/all.yml
@@ -189,3 +190,11 @@ ansible-playbook playbooks/04-prepare-mirror.yml
 | 03 卡 "Wait for mirror registry"（mirror 启用时）| 经 jump host SSH 进 mirror ECS `tail /var/log/mirror-setup.log` 看 cloud-init 进度，或 `05-verify-mirror.yml` 跑健康检查 |
 | 07 节点拉 mirror 镜像 401 | `pull_secret` 没有 mirror auth — 重跑 Phase 01 自动注入 |
 | 07 节点拉 mirror 镜像 manifest unknown | tarball 缺这个 image — 重 build + 重跑 `04-prepare-mirror.yml` |
+
+## CAPI ownership and upgrades
+
+Phase 08a preserves other components' overrides and records an immutable,
+cluster-bound baseline. It still uses unmanaged CAPI CRD overrides; this patch
+is not an automatic CRD migration. Follow [CAPI-UPGRADES](../docs/CAPI-UPGRADES.md)
+before changing OCP/CAPI versions or restoring overrides. The workflow tests
+`credential_secrets_test.py` and `capi_overrides_test.py` need Ansible + PyYAML.

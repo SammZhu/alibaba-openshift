@@ -131,9 +131,11 @@ def main():
         book = folder / "test.yml"
         book.write_text(yaml.safe_dump(plays, sort_keys=False, allow_unicode=True))
         env = os.environ.copy()
-        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_LOG_PATH=str(folder / "ansible.log"))
+        cfg = folder / "ansible.cfg"
+        cfg.write_text("[defaults]\nlocal_tmp=" + str(folder / "ansible-tmp") + "\n")
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_REMOTE_TMP=str(folder / "remote-tmp"), ANSIBLE_CONFIG=str(cfg), ANSIBLE_LOG_PATH=str(folder / "ansible.log"))
         result = subprocess.run(["ansible-playbook", "-i", "localhost,", str(book)], cwd=folder, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        output = result.stdout + (folder / "ansible.log").read_text()
+        output = result.stdout + ((folder / "ansible.log").read_text() if (folder / "ansible.log").exists() else "")
         for token in (AK, SK, base64.b64encode(AK.encode()).decode(), base64.b64encode(SK.encode()).decode()):
             assert token not in output, "Credential exposed in Ansible output/log"
         if result.returncode:

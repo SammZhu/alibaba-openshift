@@ -22,7 +22,7 @@
 
 ```sh
 # Ansible 本体
-pip install --user ansible-core>=2.16     # 或者 dnf install ansible-core
+pip install --user "ansible-core>=2.16"     # 或者 dnf install ansible-core
 
 # Red Hat offline token（一次性，长期有效）
 # 浏览器打开 https://console.redhat.com/openshift/token → Load token → 复制
@@ -62,14 +62,18 @@ ansible-playbook playbooks/site-agent.yml     # Phase 00 → 07（ABI 变体）
 > 两条路径产出同一个集群；ABI 的 ENI-first/reimage 模型（占位镜像起→采 MAC→
 > agent-config 绑→UpdateStack 换镜像）见 [`docs/E2E-RUNBOOK.md`](docs/E2E-RUNBOOK.md)。
 
-`site.yml` / `site-agent.yml` 跑完后 cluster 已 install-complete，kubeconfig 已 scp 到跳板。
-Phase 08（CAPA / CSI / OADP 等 post-install）需在跳板上跑：
+`site.yml` / `site-agent.yml` 完成后，留在同一操作机的 `ansible/` 目录，
+使用相同 inventory 和配置运行完整 post-install 链：
 
 ```sh
-ssh -i ~/.ssh/openshift_ed25519 root@$(yq '.jump_host_ip' ansible/state.yml)
-cd /root/openshift-alibaba/alibaba-openshift
-ansible-playbook ansible/playbooks/08-deploy-post-install.yml
+ansible-playbook -i inventory.yml playbooks/site-post.yml
 ```
+
+顺序固定为 `08a → 08 → 10 → 12`：CAPI core、Provider/CSI、worker 引导镜像、
+worker 池。Playbook 会根据 state 连接跳板或部署主机，无需 SSH 后再启动另一套流程。
+已有集群只更新组件时才单独运行 08，且必须已满足 08a 的前置条件。
+镜像内容首次构建使用 `playbooks/mirror-build.yml`，详见主指南。
+CAPI 的 CVO override 约束和恢复步骤见 [CAPI-UPGRADES](docs/CAPI-UPGRADES.md)。
 
 ## 2. 分步跑（调试时）
 
