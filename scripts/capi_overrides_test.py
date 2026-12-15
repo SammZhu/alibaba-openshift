@@ -49,6 +49,8 @@ def main():
         def run(mode='apply',fail=False,**extra):
             variables={'kubeconfig_file':'/fake kubeconfig','_capi_core_crds':['machines.cluster.x-k8s.io'],
                        'capi_override_mode':mode,'capi_override_restore_compatible':mode=='restore',**extra}
+            if mode == 'restore':
+                variables.pop('_capi_core_crds')  # standalone restoration only has the durable backup
             play=[{'hosts':'localhost','connection':'local','gather_facts':False,'vars':variables,
                    'tasks':[{'ansible.builtin.include_tasks':str(ROOT/'ansible/tasks/capi_cvo_overrides.yml')}]}]
             pb=folder/'test.yml';pb.write_text(yaml.safe_dump(play))
