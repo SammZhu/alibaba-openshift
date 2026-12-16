@@ -90,7 +90,9 @@ def run(case):
             if case in ("imports", "fresh", "collision"):
                 book = "imports.yml"
                 opts.update(_boot_name="demo-iso", oss_bucket="test", _import_file="agent.iso")
-                include = lambda t: {"ansible.builtin.include_tasks": "../tasks/"+t+".yml"}
+                def include(task):
+                    return {"ansible.builtin.include_tasks": "../tasks/"+task+".yml"}
+
                 tasks = [include("load_state"), include("ownership/bootstrap_image")]
                 if case == "fresh":
                     tasks += [{"ansible.builtin.assert": {"that": "ecs_image_id == ''"}},
@@ -151,5 +153,10 @@ def run(case):
         print(case, "OK", flush=True)
 
 
-for scenario in sys.argv[1:] or "configure wrong swapped missing override imports fresh collision cluster retain snapshot drift zone network preview snat partial disk upload reuse error preserve image legacy remap".split():
+# Keep the documented no-argument run and CI shards in sync.
+groups = yaml.safe_load((root / ".github/workflows/lint.yml").read_text())["jobs"]["maintenance-scope"]["strategy"]["matrix"]["cases"]
+cases = [case for group in groups for case in group.split()]
+assert len(cases) == len(set(cases)) and cases
+for scenario in sys.argv[1:] or cases:
+    assert scenario in cases, scenario
     run(scenario)
