@@ -140,133 +140,43 @@ alibaba-openshift/
 
 ### 工作流 1：一次性，构建 tarball 上传 OSS
 
-**何时跑**：第一次启用 mirror / 升级 OpenShift 版本 / 加新镜像。  
-**在哪跑**：境外构建主机（能稳定访问 `quay.io` + 装了 `aliyun` CLI）。
+首次部署和每次升级都执行缓存检查。在联网构建机配置好 `ansible/group_vars/all.yml`，
+包括完整的 OCP 补丁版本、集群名称、OSS bucket、区域、pull secret 和 offline token。
+构建机需能访问 Quay、Red Hat 镜像源和 OSS，准备至少 60 GB 可用空间。
+公有云 split 安装启用 `mirror_enabled` 和 `enable_jump_host`，保留示例中的对象名称模板。
+专有云使用 [site-apsara.yml](apsara/QUICKSTART.md) 编排。
 
-```bash
-# 准备 pull-secret
-mkdir -p ~/.docker
-cp /path/to/pull-secret.json ~/.docker/config.json
-
-# 拉代码（如果还没有）
-git clone https://github.com/SammZhu/alibaba-openshift.git
-cd alibaba-openshift
-
-# 配 aliyun profile（如果还没配）
-aliyun configure --profile openshift-test
-
-# 跑构建脚本
-OFFLINE_TOKEN_FILE=/path/to/offline-token \
-OSS_BUCKET=openshift-iso-samzhu-test \
-REGION=cn-wulanchabu \
-CLUSTER_NAME=aliocp1 \
-OPENSHIFT_VERSION=4.20 \
-ALIYUN_PROFILE=openshift-test \
-    ./scripts/build-mirror-tarball.sh
+```sh
+cd ansible
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
 ```
 
-脚本会自动：
-
-1. **AI API 查询 3 个组件 image**（discovery-agent / assisted-installer / assisted-installer-controller）—— 用 `OFFLINE_TOKEN_FILE` 换 SSO token，查 `/v2/component-versions`。
-2. **Cincinnati graph 查最新 patch**——`stable-4.20` channel 当前最新（如 `4.20.22`），自动设 `minVersion=maxVersion` 只下这一个。
-3. **oc-mirror 拉镜像** —— OCP release ~150 个 image + 3 AI 组件 = ~25 GB（30-60 分钟）。
-4. **打 tarball + sha256** —— ~21 GB（压缩后）。
-5. **上传 OSS** —— 跨境上传 ~1-2 小时（一次性）。
-
-**手动覆盖关键参数**：
-
-```bash
-# 不让脚本查 AI API，自己指定 image
-AI_AGENT_IMAGE=registry.redhat.io/rhai/assisted-installer-agent-rhel9:008935... \
-AI_INSTALLER_IMAGE=registry.redhat.io/rhai/assisted-installer-rhel9:a9bfccc... \
-AI_CONTROLLER_IMAGE=registry.redhat.io/rhai/assisted-installer-controller-rhel9:a9bfccc... \
-    ./scripts/build-mirror-tarball.sh
-
-# 指定具体 patch 版本而不是 channel 最新
-OPENSHIFT_PATCH_VERSION=4.20.17 \
-    ./scripts/build-mirror-tarball.sh
-```
-
-跑完会输出：
-
-```
-═══════════════════════════════════════════════════════════════════════
-✓ Mirror tarball ready in OSS
-  Bucket : openshift-iso-samzhu-test
-  Object : mirror-tarballs/aliocp1-4.20.tar
-  Size   : 21G
-  SHA256 : <hash>
-═══════════════════════════════════════════════════════════════════════
-```
-
----
+Playbook 读取 [组合版本锁](../ansible/vars/images.yml)，调用底层构建助手。
+OSS 的 .buildinfo 需匹配 OCP 补丁版本、oc-mirror 次版本、CAPA 及 CSI 的
+Operator、Bundle 和 Catalog 引用。旧记录缺字段时重新构建。需要强制刷新时加
+`-e mirror_build_force=true`。重建会覆盖同名对象，回滚所需内容请提前归档。
 
 ### 工作流 2：全新部署 cluster
 
-```bash
-# 在 ansible 那台机器
-cd /path/to/alibaba-openshift
-
-# 1. 改配置开 mirror
-vi ansible/group_vars/all.yml
-# 加：
-#   mirror_enabled: true
-#   mirror_oss_object: "mirror-tarballs/aliocp1-4.20.tar"
-
-# 2. 跑完整流程（一条命令串完 00→04）
-ansible-playbook ansible/playbooks/site.yml
-
-# 或分阶段跑（调试时方便）：
-ansible-playbook ansible/playbooks/01-prepare-iso.yml         # ~10 min
-ansible-playbook ansible/playbooks/02-import-image.yml        # ~30 min（含 mirror artefacts staging）
-ansible-playbook ansible/playbooks/03-create-stack-LEGACY.yml        # ~5 min（bare stack，不含 mirror setup）
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml     # ~25-40 min（mirror-registry + import）
-ansible-playbook ansible/playbooks/05-verify-mirror.yml      # ~30 sec（健康检查）
-ansible-playbook ansible/playbooks/07-install-cluster.yml     # ~30 min
-```
-
-**Phase 01 实际改变**（mirror_enabled=true 时）：
-
-- 生成 / 加载 `mirror_init_password`（auto-generate 或用 group_vars 设的），存 state.yml
-- `pull_secret` 注入 `{mirror_ip}:8443` 的 basic auth entry
-- `cluster body` 用增强后的 pull_secret（**不注入 install_config_overrides**——AI v2 API 该字段走子资源，在 03b 处理）
-- `infra-env body` 加 `ignition_config_override`（含 registries.conf 注入到 `/etc/containers/`，`insecure=true`）
-
-**Phase 03 实际改变**（重构后）：
-
-- ROS stack 创建：cluster nodes + jump host + **"bare" mirror ECS**（只 SSH-able + 数据盘挂好 + aliyun CLI 就位）
-- 不再等 cloud-init 跑完整套，不再 scp / PATCH——这些都搬到 03b
-- ~5 分钟完成，不再是 ~40 分钟
-
-**Phase 04 prepare-mirror.yml 实际改变**（新增的独立 playbook）：
-
-- SSH 进 mirror ECS（经 jump host）
-- 11 步幂等流程：bootstrap-ready → 检查 mirror-ready 早退 → 下 OSS artefacts → 装 mirror-registry → import 22 GB tarball → CA cert → 写 ready 信号 → 拉 CA 回本地 → save_state → **PATCH `/v2/clusters/{id}/install-config`** + **PATCH `/v2/infra-envs/{id}` additional_trust_bundle**
-- **失败后修了 bug 直接重跑**，从断点续做（每步有 "check if done" 守卫）
-- **不需要 teardown 整个 stack 来重试 mirror 步骤**
-
----
+在操作机的 `ansible/` 目录，按[公有云快速指南](../QUICKSTART.md)选择
+`site.yml` 或 `site-agent.yml`，完成后运行 `site-post.yml`。
+Phase 03 创建持久镜像栈，04 导入内容，05 核验镜像站。
 
 ### 工作流 3：刷新 mirror 镜像（不动 cluster）
 
-**何时用**：tarball 在 OSS 上更新了，想让 cluster 立即看到新镜像。
+更新 CAPA 和 CSI 时，先按[操作指南](PLATFORM-VERSIONS.md)核对源码并执行工作流 1。
+有原始 state.yml 的操作机在 `ansible/` 运行
 
-```bash
-ansible-playbook ansible/playbooks/mirror-rebuild.yml
-
-# 可选：不重新下载 OSS tarball（用 mirror ECS 上已存在的）
-ansible-playbook ansible/playbooks/mirror-rebuild.yml -e mirror_redownload=false
+```sh
+ansible-playbook -i inventory.yml playbooks/04-prepare-mirror.yml
+ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 ```
 
-做的事：
+已有健康镜像站可能跳过整包导入。04 会另行检查并补齐组件标签，需要联网或预置镜像。
+确认可拉取新镜像后按[安装后操作](POST-INSTALL.md)升级控制器。
 
-1. SSH 进 mirror ECS（经 jump host）
-2. `aliyun oss cp` 重新下载 tarball（覆盖 `/var/lib/quay-storage/mirror-tarball.tar`）
-3. `oc mirror --from=tarball docker://10.0.16.4:8443`（**增量**——只 push 新 layer）
-
-整个过程 ~10-30 分钟，**cluster 完全不动**。
-
----
+> 以下扩展和拆除步骤保留为旧单栈的手动参考，当前 split 环境按
+> [Ansible 指南](../ansible/README.md)和[拆除指南](TEARDOWN.md)操作。
 
 ### 工作流 4：扩展 mirror 内容（operators / CCM）
 
@@ -386,6 +296,8 @@ ansible-playbook ansible/playbooks/07-install-cluster.yml
 | `mirror_init_password` | `""` | 留空 Phase 01 auto-generate（强烈推荐留空）|
 
 ### 构建脚本环境变量
+
+以下为底层手动参考，常规操作请使用 mirror-build.yml。
 
 | 变量 | 必需 | 说明 |
 |------|------|------|
@@ -649,27 +561,10 @@ peak                       ≈82 GB（第一次 reclaim 前的窗口）
 ```bash
 # 不要 rm -rf ~/.oc-mirror —— 那是 blob cache。
 # 看 cache 大小（应该 50+ GB）确认有进度。
-# 直接重跑 ./scripts/build-mirror-tarball.sh —— 它会复用 cache 只拉缺失的。
+# 底层手动排障记录。常规构建从 ansible/ 使用 playbooks/mirror-build.yml。
 ```
 
-#### "OSS download 卡在 N GB，ssh 永等"
-```bash
-# 杀掉僵尸 ansible：
-pkill -9 -f 'ansible-playbook playbooks/03b'
-sleep 1
-# 重跑；aliyun oss cp 从 .temp checkpoint 续传（剩余几 GB ~5 min）：
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml
-```
+#### OSS 下载中断或组件更新
 
-#### "改了 OCP 版本 / 加了 operator catalog"
-```bash
-# 重新 build —— cache 会复用没变的（如核心 image）只拉 delta：
-./scripts/build-mirror-tarball.sh
-# 集群侧需 full teardown：
-ansible-playbook 99-teardown.yml -e teardown_from=3 -e keep_image=false
-ansible-playbook 01-prepare-iso.yml
-ansible-playbook 02-import-image.yml
-ansible-playbook 03-create-stack-LEGACY.yml
-ansible-playbook 04-prepare-mirror.yml   # 在 existing data 上 idempotent
-ansible-playbook 07-install-cluster.yml
-```
+先确认上一次作业已经退出，再按[刷新步骤](#工作流-3刷新-mirror-镜像不动-cluster)
+执行。OCP 版本升级需要独立评估兼容性，不能用组件刷新替代集群升级。

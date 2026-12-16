@@ -1,6 +1,8 @@
 # OpenShift on Alibaba Cloud
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> 联网准备时在 `ansible/` 运行 `ansible-playbook -i inventory.yml playbooks/platform-sync.yml`。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -80,10 +82,10 @@ Phase pipeline (driven by `ansible/playbooks/`, run via `site.yml` or one by one
                            (full matrix in docs/TEARDOWN.md)
 ```
 
-The default `mirror_enabled: true` path uses the private mirror (China region
-/ unreliable cross-border egress).  Set `mirror_enabled: false` to make
-Phase 03/04/05 no-op and have nodes pull from `quay.io` / `registry.redhat.io`
-directly — useful for outside-China test installs.
+For a fresh public split installation set `mirror_enabled: true` and
+`enable_jump_host: true` in `ansible/group_vars/all.yml`. Phase 06 requires
+network and RAM outputs from Phase 03. Prepare the [mirror](docs/MIRROR.md)
+before running either installation wrapper.
 
 For the **manual / console-driven Assisted or Agent-based flow** (no Ansible,
 single legacy `create-cluster-LEGACY.yaml` stack), see "Legacy monolithic flow"
@@ -178,6 +180,8 @@ sno`), then share `site-post.yml` for the CAPA/CSI worker plane. Use the
 convenience wrappers rather than running every phase by hand:
 
 ```bash
+# From the repository root, prepare the OSS content on the connected build host.
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/mirror-build.yml
 # Assisted Installer (AI):
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site.yml
 # — or — Agent-based Installer (ABI, air-gapped):

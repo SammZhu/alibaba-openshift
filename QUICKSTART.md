@@ -1,6 +1,7 @@
 # QUICKSTART — split flow (recommended)
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -57,6 +58,9 @@ vi ansible/group_vars/all.yml
 
 ```sh
 cd ansible
+# 新建公有云 split 环境前，在 group_vars/all.yml 设 mirror_enabled 和 enable_jump_host 为 true。
+# 在联网构建机上用相同配置准备 OSS 镜像内容，然后在操作机上选择一种安装方式。
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
 # Assisted Installer（AI，默认）：
 ansible-playbook playbooks/site.yml           # Phase 00 → 07
 # — 或 — Agent-based Installer（ABI，air-gapped / ENI-first reimage）：
@@ -67,9 +71,10 @@ ansible-playbook playbooks/site-agent.yml     # Phase 00 → 07（ABI 变体）
 > agent-config 绑→UpdateStack 换镜像）见 [`docs/E2E-RUNBOOK.md`](docs/E2E-RUNBOOK.md)。
 
 `site.yml` / `site-agent.yml` 完成后，留在同一操作机的 `ansible/` 目录，
-使用相同 inventory 和配置运行完整 post-install 链：
+使用相同配置运行以下步骤。离线环境预置同级仓库后用 platform-versions.yml 替换联网同步。
 
 ```sh
+ansible-playbook -i inventory.yml playbooks/platform-sync.yml
 ansible-playbook -i inventory.yml playbooks/site-post.yml
 ```
 

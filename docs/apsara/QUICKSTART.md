@@ -1,6 +1,7 @@
 # 专有云快速上手 —— 在 Apsara Stack 上从零装出一套 OpenShift
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -71,12 +72,13 @@ chmod 600 ~/.openshift/*
 ```bash
 # 1) 最小引导:只装 git + ansible + python3,其余一概不做
 #    这台机器还没有 git,所以先把这一个脚本弄上去(scp,或从仓库 raw 地址 curl)
-PROXY=http://<代理地址>:3128 ./bootstrap-operator.sh
+# 如需代理，先用 export 将 PROXY 设为实际地址。无需代理时留空。
+bash ./bootstrap-operator.sh
 ```
 
 ```bash
 # 2) 把仓库拉下来(需要代理时先 export https_proxy)
-git clone <仓库地址> /root/alibaba-openshift
+git clone https://github.com/SammZhu/alibaba-openshift.git /root/alibaba-openshift
 ```
 
 ```bash
@@ -84,9 +86,10 @@ git clone <仓库地址> /root/alibaba-openshift
 #    clone 三个配套仓库、装 oc/openshift-install
 cd /root/alibaba-openshift/ansible
 ansible-playbook -i inventory.yml playbooks/00a-prepare-operator.yml \
-  -e cloud_platform=apsara -e operator_proxy=http://<代理地址>:3128
+  -e cloud_platform=apsara -e "operator_proxy=${PROXY:-}"
 ```
 
+08b 和 08c 需要 Go 1.26.12 或更新版本，请确认工具链和模块可用。
 这一步可以反复跑,已经做好的会自动跳过。填好 `all.yml` 之后就不用再带 `-e` 了,
 它会自己从配置里读。
 
@@ -271,13 +274,13 @@ ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=06
 
 ```bash
 # 只跑到某一步为止(例如只把 mirror 建好,先不装集群)
-ansible-playbook ... playbooks/site-apsara.yml -e apsara_to=05
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=05
 ```
 
 ```bash
-# 跳过某几步。最常用的是 mirror-build:OSS 里已经有同版本内容时,
-# 没必要再花一两个小时重传
-ansible-playbook ... playbooks/site-apsara.yml -e '{"apsara_skip":["mirror-build"]}'
+# 只在已经独立核实 OCP、oc-mirror 和四个组件镜像均匹配时才手工跳过。
+# 常规运行让 mirror-build 自动检查 .buildinfo。
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e '{"apsara_skip":["mirror-build"]}'
 ```
 
 阶段名就是上表第一列。想全程看进展:
@@ -358,14 +361,9 @@ ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
   -e teardown_target=both -e teardown_confirmed=true
 ```
 
-**OSS 里的镜像内容和 mirror 数据盘快照,拆除后都会保留** —— 所以下一次重建可以
-`-e '{"apsara_skip":["mirror-build"]}'`,而且 `04` 走快照恢复(21 分钟而不是 40–60 分钟)。
-实测下来,拆干净再整跑一遍总共 2 小时 19 分。
-
-⚠ **这条捷径只对同一个 `openshift_version` 成立。** 镜像内容和快照都是**按版本**的。
-改了版本就必须重跑 `mirror-build`(tarball 按版本命名),而快照 03 会自己拒绝 ——
-它记着自己是为哪个版本拍的,对不上就退回完整导入并说明原因。(在那之前,它会
-安安静静地把旧版本的 Quay 恢复出来,而你要到 `06a/07` 节点拉不到镜像时才发现。)
+**OSS 镜像内容和 mirror 数据盘快照会保留。** 常规重建保留 mirror-build 步骤，
+由它核对 OCP 补丁版本、oc-mirror 次版本和组件镜像。旧包缺少记录时会重建。
+快照按 OCP 版本选择，恢复后仍需执行 04 补齐组件。升级时请按[专有云操作指南](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)重建两张私有镜像。
 
 ⚠ 专有云常常是**多租户共用**的。拆除只会动本次部署建出来、并且**有归属证据**的
 资源;归属不明的一律留着并打印出来,请人工确认。这个约束是有来历的:一次

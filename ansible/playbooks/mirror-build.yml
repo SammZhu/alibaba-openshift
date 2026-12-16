@@ -20,10 +20,7 @@
 - name: Build + ship the mirror tarball to OSS
   hosts: local
   gather_facts: false
-  # 组件镜像 tag 的唯一事实来源。build-mirror-tarball.sh 是独立 bash 脚本,读不到
-  # ansible 变量,所以它自带一份默认值 —— 两边漂过一次(脚本停在 CAPA v0.1.12 /
-  # CSI v0.1.0,而 images.yml 已经是 v0.1.24 / v0.1.13)。从这里显式传进去,走
-  # ansible 的路径就不可能再漂;单独跑脚本那条路由 scripts/lint-image-tags.py 看着。
+  # Use the reviewed tags for both the build and the OSS cache check.
   vars_files:
     - "{{ playbook_dir }}/../vars/images.yml"
   # apsara: cloud_env carries CLOUD_PLATFORM/AK/SK/endpoints/APSARA_PROXY so
@@ -123,6 +120,7 @@
           {{ {
                'OSS_CLI': oss_cli | default('aliyun oss'),
                'OSS_BUCKET': oss_bucket,
+               'ALIYUN_PROFILE': aliyun_profile | default('openshift-test'),
                'REGION': region,
                'CLUSTER_NAME': cluster_name,
                'OPENSHIFT_VERSION': (openshift_version.split('.')[0:2] | join('.')),
@@ -194,12 +192,23 @@
         fi
         got_ver=$(grep -E '^openshift_patch_version=' "$tmp" | cut -d= -f2-)
         got_ocm=$(grep -E '^oc_mirror_minor=' "$tmp" | cut -d= -f2-)
+        # Older metadata and partial component updates require a new tarball.
+        for ref in "capa_image=$OPENSHIFT_CAPI_IMAGE" \
+                   "csi_image=quay.io/samzhu/alibaba-cloud-csi-operator:$CSI_OPERATOR_VERSION" \
+                   "csi_bundle=quay.io/samzhu/alibaba-cloud-csi-operator-bundle:$CSI_OPERATOR_VERSION" \
+                   "csi_catalog=quay.io/samzhu/alibaba-cloud-csi-operator-catalog:$CSI_OPERATOR_VERSION"; do
+          if ! grep -Fxq "$ref" "$tmp"; then
+            echo "MISS=${ref%%=*}"; rm -f "$tmp"; exit 0
+          fi
+        done
         rm -f "$tmp"
         want_ver="{{ openshift_version }}"
         want_ocm="{{ openshift_version.split('.')[0:2] | join('.') }}"
         [ "$got_ver" = "$want_ver" ] || { echo "MISS=version[$got_ver]!=[$want_ver]"; exit 0; }
         [ "$got_ocm" = "$want_ocm" ] || { echo "MISS=oc-mirror[$got_ocm]!=[$want_ocm]"; exit 0; }
         echo "HIT"
+      args:
+        executable: /bin/bash
       # Same environment the build itself gets.  apsara-oss refuses to run
       # without an endpoint ("need --endpoint (or OSS_ENDPOINT)") and a bare
       # call would fail — which this guard would then have read as "no object"
@@ -223,7 +232,7 @@
           {% if _mb_reuse | bool %}
           oss://{{ oss_bucket }}/mirror-tarballs/{{ cluster_name }}-{{ openshift_version }}.tar
           is already there and its .buildinfo says {{ openshift_version }} built by a
-          matching oc-mirror — skipping the rebuild (measured 1.5-2 h, warm cache
+          matching oc-mirror and matching CAPA and CSI images — skipping the rebuild (measured 1.5-2 h, warm cache
           included). Force one with -e mirror_build_force=true.
           05-verify still runs, so the signature assertion is not skipped with it.
           {% elif mirror_build_force | default(false) | bool %}
@@ -252,5 +261,5 @@
       ansible.builtin.debug:
         msg: >-
           ✓ Mirror content shipped to oss://{{ oss_bucket }}/mirror-tarballs/.
-          Next: 02-import-image (stages the mirror-registry installer), then
-          04-prepare-mirror.
+          For a fresh install continue with site.yml, site-agent.yml or site-apsara.yml.
+          For a component refresh see docs/PLATFORM-VERSIONS.md before phases 04 and 05.

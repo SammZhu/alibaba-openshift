@@ -252,7 +252,7 @@ platform) — no hand-crafted env line:
 
 ```sh
 cd /root/alibaba-openshift/ansible
-ansible-playbook playbooks/mirror-build.yml
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
 # ~1-2 h; follow progress with the log path it prints:  tail -f ../mirror-build-*.log
 ```
 
@@ -260,80 +260,45 @@ It reads `oss_bucket` / `openshift_version` / `cluster_name` / `region` /
 `pull_secret_file` / `offline_token_file` from `all.yml`, points `OSS_CLI` at
 `apsara-oss` and `OSS_ENDPOINT` at `apsara_oss_endpoint`, and passes the AK/SK from
 `cloud_env`. `cloud_env` carries `APSARA_PROXY` for the OSS upload but not
-`http_proxy`, so oc-mirror/skopeo pull direct. (Equivalent manual form:
-`OSS_CLI=… OSS_ENDPOINT=… APSARA_PROXY=… AK=… SK=… OSS_BUCKET=… REGION=… CLUSTER_NAME=… OPENSHIFT_VERSION=… OFFLINE_TOKEN_FILE=… PULL_SECRET=… ./scripts/build-mirror-tarball.sh`,
-with `http_proxy`/`https_proxy` unset.)
+`http_proxy`, so oc-mirror/skopeo pull direct. Use the [reviewed pair](../PLATFORM-VERSIONS.md) when refreshing an existing mirror.
 
 Needs on the Helper: Red Hat pull-secret + offline token (paths in `all.yml`),
 `skopeo` (the script installs oc-mirror from mirror.openshift.com — slow via the
 CDN but ~180 MB one-time), and ~60 GB free disk. oc-mirror v2 keeps `~/.oc-mirror`
 as a blob cache, so a dropped run resumes cheaply on re-run.
 
-The mirror-registry installer + oc-mirror binary are staged into OSS by
-`02-import-image` (task `mirror_stage_artefacts`); run 02 before 04.
+The mirror build stages the installer and the oc-mirror binary in OSS.
 
 ## 4. Run
 
-```sh
-cd /root/alibaba-openshift/ansible
-ansible-playbook playbooks/00-preflight.yml
-ansible-playbook playbooks/03-create-mirror-stack.yml     # validated: builds mirror-stack + auto-peers to the operator VPC
-# ansible-playbook playbooks/04-prepare-mirror.yml        # after 3b (OSS content) + 02 (mirror-registry staged)
-# ... 06 / 07 ...
-```
-
-### 4b. Day-2 — 08b/08c/08d come BEFORE the install, not after
-
-> This section described the old hand-run order.  `playbooks/site-apsara.yml`
-> runs the whole chain and puts the three image builds **before phase 06**; that
-> ordering is now the one that has been proven end to end.  What follows is the
-> manual equivalent, for running a phase on its own.
-
-The three images are compiled on the operator and layered onto the copy already
-in the mirror, so they need 04 (a populated mirror) and **not** a cluster.  One
-of them must come earlier still: **08d's `ccm_image_digest` is baked into the
-agent ISO by 06a**.  install-config's `imageDigestSources` is fixed before the
-first node boots, and an ImageTagMirrorSet needs a running cluster with MCO —
-far too late.  Build the CCM image after the install and the only way to get a
-CCM is 08e, afterwards, by hand.
-
-The full order is therefore **04 → 08b → 08c → 08d → 06 → 06a → 06b → 07 →
-08a → 08 → 10 → 12 → 13**.  The commands below build the images; run them
-before 06:
+For a fresh installation follow [QUICKSTART.md](QUICKSTART.md). From the configured
+`ansible/` directory run
 
 ```sh
-# CAPA provider image with the Apsara endpoint support
-ansible-playbook playbooks/08b-build-capa-image.yml -e capa_build_ref=apsara-endpoint-support
-# CSI operator image with extraEnv/secretKeyRef support
-ansible-playbook playbooks/08c-build-csi-operator-image.yml -e csi_build_ref=apsara-extra-env
-
-# re-apply with the tags just built — CRDs are re-rendered here, so this is
-# not optional: swapping only the image leaves the old CRDs in place
-ansible-playbook playbooks/08-deploy-post-install.yml \
-  -e capa_image_tag=v0.1.24-apsara -e csi_operator_image_tag=v0.1.13-apsara
-
-ansible-playbook playbooks/12-capa-machinedeployment.yml
-ansible-playbook playbooks/13-csi-smoke.yml
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml
 ```
 
-**Why the order matters.** The Apsara fixes for both providers live in images
-that are built *on the operator, into the mirror* — they do not come from
-upstream. A freshly built mirror does not have them. Run 12 without 08b and the
-CAPA controller is still the upstream image, still resolving
-`ecs.<region>.aliyuncs.com`, and no worker is ever created; run 13 without 08c
-and the CSI driver cannot be given static credentials, so snapshots fail. Both
-failures look like provider bugs rather than a missing build step — check the
-running image before believing either.
+This prepares the mirror before 08b/08c. When CCM is enabled, 08d must run
+before 06a embeds its digest in the ISO. Phase 08 follows 08a.
 
-`capa_image_tag` / `csi_operator_image_tag` come from `vars/images.yml`, which
-08 loads via `vars_files`. **`vars_files` outranks `group_vars`**, so setting
-them there is silently ignored — only `-e` wins.
+### 4b. Upgrade an existing Apsara cluster
 
-08b/08c fetch their source from GitHub. Where that is blocked, they retry and
-then stop rather than build whatever commit happens to be checked out; pass
-`-e 08b_allow_offline=true` (or `08c_`) only after confirming the local checkout
-is the commit you want. Each play prints the commit it built — that print is the
-only evidence the fix is actually in the image.
+Complete the [upgrade checks and mirror refresh](../PLATFORM-VERSIONS.md) through
+step 3. Use the original state and a cluster with 08a already complete.
+Prepare Go 1.26.12 or later and module access on the operator. Both source pins
+now match their respective releases. Rebuild both local images to record their
+base versions, full commits and mirror digests in state.yml.
+
+```sh
+ansible-playbook -i inventory.yml playbooks/08b-build-capa-image.yml
+ansible-playbook -i inventory.yml playbooks/08c-build-csi-operator-image.yml
+ansible-playbook -i inventory.yml playbooks/platform-versions.yml
+ansible-playbook -i inventory.yml playbooks/08-deploy-post-install.yml
+```
+
+Do not override the build refs or image tags. Phase 08 validates the pair and
+applies the matching CRDs. Follow the [post-install checks](../POST-INSTALL.md)
+and record worker and storage acceptance before production rollout.
 
 Teardown of the persistent (mirror) stack needs RAM delete permissions the
 sub-user may lack — see the teardown note in [ROS-AND-RPC.md](ROS-AND-RPC.md).
