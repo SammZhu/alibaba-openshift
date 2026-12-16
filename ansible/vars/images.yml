@@ -4,9 +4,9 @@
 # Promote via playbooks/propose-component.yml. Git pins are commit IDs.
 # Apsara rebuilds require features newer than the public image baselines.
 capa_release_sha: "c25a8fdd7206e1fd92bac18a30834021a03ec15f"
-csi_release_sha: "719d486124f9f88e578978625fec70fb374884ff"
+csi_release_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
 capa_apsara_sha: "c577836a449f74c0caf6c7c5cd6a3392e438c12c"
-csi_apsara_sha: "067e156e232d78eb94bb5ada7d6b9579545c08a1"
+csi_apsara_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
 capa_image_repo: "quay.io/samzhu/openshift-capi-alicloud"
 capa_image_tag: "v0.1.24"
 capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
@@ -24,7 +24,7 @@ capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 # Keep in sync (outside ansible var loading, can't read this):
 #   - scripts/build-mirror-tarball.sh   CSI image tags
 csi_operator_image_repo: "quay.io/samzhu/alibaba-cloud-csi-operator"
-csi_operator_image_tag: "v0.1.13"
+csi_operator_image_tag: "v0.1.15"
 
 # Alibaba cloud-controller-manager.  Only deployed on platforms where it can
 # work — see ccm_enabled, which defaults to false on Apsara.  The "-apsara" tag
