@@ -3,10 +3,23 @@
 ## 安装和版本核对
 
 部署仓库的 Git 提交和该提交的 [images.yml](../ansible/vars/images.yml) 一起标识组合。
-公有云基线为 CAPA v0.1.24 和 CSI Operator v0.1.13，两个 release_sha 指向对应标签的提交。
-专有云以相同标签为基础层，使用单独的 apsara_sha 编译并发布到私有镜像仓库。
-CSI 插件 v1.35.3 是独立版本。当前锁保留已发布的基础版本，尚未包含 P1/P2 候选镜像。
-不要把源码合入或版本检查通过当成已发布、已通过实机验收或已获得认证。
+本次发布包含 ECS 实例归属校验、CSI 实际就绪状态、配置变更和停用保护。
+公有云取正式标签。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
+CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不变。
+当前组合的实机验收待补，旧版本记录见[兼容矩阵](COMPATIBILITY-MATRIX.md)。
+
+| Quay 镜像（linux/amd64） | 发布提交 | 镜像摘要 |
+|---|---|---|
+| [`openshift-capi-alicloud:v0.1.25`](https://quay.io/repository/samzhu/openshift-capi-alicloud?tab=tags) | [`2b3fc8118313`](https://github.com/SammZhu/openshift-capi-alicloud/commit/2b3fc8118313555c86d429676531a5394aff7156) | `sha256:a9355de9b9dc8a1ef2f3ab3476ca505ac3debf593a407d59e8459eeb15b7935a` |
+| [`alibaba-cloud-csi-operator:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3` |
+| [`alibaba-cloud-csi-operator-bundle:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-bundle?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:f3d6d29facbb092536e9cd6700e768e75eee6b34f06d7acbc21528050aebfa6d` |
+| [`alibaba-cloud-csi-operator-catalog:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-catalog?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:2ec330229742c690d7829360c1e8b5c36e80a5ecd81bd616e91578c699d43185` |
+
+以上为 `quay.io/samzhu` 的发布摘要。镜像站转存或重建后单独记录本地摘要。
+[CAPA 发布附件](https://github.com/SammZhu/openshift-capi-alicloud/releases/tag/v0.1.25)
+用于 clusterctl。组合安装使用锁定提交的 Kustomize 配置。
+CSI 标签指向构建源码，发布流水线在构建后将 Operator 摘要写回 main 的 CSV。
+独立 OLM 安装使用已发布的 Bundle，避免直接安装源码标签内未回填的 CSV。
 
 以下命令从安装工程的 ansible/ 运行。先配置 inventory.yml 和 group_vars/all.yml。
 在专用的干净工作目录执行。联网同步会切换同级仓库的检出版本，先保存开发工作。
@@ -25,9 +38,35 @@ site-post 在 08a 前检查两个同级仓库，独立运行 08 也会检查。
 完整提交和私有镜像摘要。公有云源镜像按标签选择，镜像站部署时解析摘要。
 保留上次的镜像内容和摘要，单靠标签无法回滚被覆盖的镜像。
 
+## 从旧组合升级
+
+1. 备份安装提交、配置、state.yml、镜像和 CR。对照
+   [ECS 归属指南](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.25/docs/RESOURCE-IDENTITY.md)
+   排查旧控制器创建中断且 `status.instanceID` 和 `spec.providerID` 都缺失的资源。
+   有未决创建时先暂停所属 Cluster，核实 ECS、地域、VPC 和 Machine 归属后再恢复。
+   禁止仅凭同名实例补写 UID 标签。
+2. 核对 `csi_managed`、`csi_disk_enabled`、`csi_nas_enabled` 和 `nas_available` 与现有 CR。
+   新版会回收被停用的后端，先迁移仍有依赖的业务。保存原存储类参数和重要数据。
+3. 执行上面的版本同步和核对。在使用镜像站的环境中，先确认 OSS、凭据、网络和磁盘空间，
+   运行下列镜像准备步骤。旧包缺少组件记录或任一镜像不匹配时会重建，可能重新上传数十 GB。
+   04 会补齐已有镜像站缺少的组件，需保证构建机能访问 Quay 或预置镜像。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
+ansible-playbook -i inventory.yml playbooks/04-prepare-mirror.yml
+ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
+```
+
+4. 公有云已有集群确认 08a 已完成后，按[安装后操作](POST-INSTALL.md)重跑 08。
+   专有云按[重建顺序](apsara/DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)先执行 08b、08c。
+   核对实际镜像、CRD、控制器就绪状态及 CR 的 conditions 和 finalizer。
+5. 在隔离环境验证 worker 扩缩容及存储，记录安装提交、平台、OCP 版本和实际镜像摘要。
+   `ansible-playbook -i inventory.yml playbooks/13-csi-smoke.yml` 会创建真实云资源并产生费用，
+   核查读写、快照恢复、NAS 结果和清理情况。公有云和专有云分别验收后再推广到对应生产环境。
+
 ## 候选与回滚
 
-先合入安装工程的候选 Playbook，再发布组件版本。两个组件的标签流水线在配置
+两个组件的标签流水线在配置
 ANSIBLE_REPO_TOKEN 后会向安装工程发起草稿 PR，需要该仓库的内容和 PR 写权限。
 未配置时，在干净的评审分支手工运行下面的流程。以 CSI 为例，先设置 TAG 为真实的新版本，
 并在同级 CSI 仓库获取该标签。CAPA 使用对应仓库并将 component 改为 capa。
@@ -43,13 +82,13 @@ ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi 
 所需改动，否则单独调整专有云锁。检查另一组件、标签与提交的对应关系，更新
 [兼容矩阵](COMPATIBILITY-MATRIX.md)。并行候选需先同步基线再重测。先在隔离环境
 按主指南完成镜像准备和安装，记录 OCP 版本、平台、镜像摘要、worker 扩缩容与
-13-csi-smoke.yml 的读写和快照恢复结果。通过后再合入。回退使用上一个验收过的
+13-csi-smoke.yml 的读写和快照恢复结果。验收结果单独记录，未覆盖的平台应明确标记待验收。回退使用上一个验收过的
 安装提交，恢复对应的镜像和同级检出，复核 CRD、CVO 兼容性及存储保护状态后再部署。
 旧 Operator 可能无法处理新 finalizer，禁止在退役期间降级。
 
 ## CSI 维护
 
-首次开启生命周期操作前，先发布、验收并部署包含保护逻辑的 CSI Operator。
+首次开启生命周期操作前，确认集群已运行包含保护逻辑的 CSI Operator 并完成验收。
 暂停独立 GitOps 写入和新建卷、快照，备份 CR 和数据。先检查保护状态和 UID。
 
 ```sh
@@ -60,7 +99,7 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
   csi_nas_class_suffix，例如 -v2。已有集群满足 08a 前置条件后重跑 08-deploy-post-install.yml，
   再运行 13-csi-smoke.yml。新旧类并存，逐一迁移和验证业务数据。回退时恢复原参数和后缀。
   旧 PVC 不会随默认类切换。08 不再删除同名类。外部 NAS 类由安装工程创建，需单独管理。
-- 停用前按 [CSI 运维指南](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/main/docs/OPERATIONS.md)
+- 停用前按 [CSI 运维指南](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.15/docs/OPERATIONS.md)
   迁移 PV、PVC、内联卷、挂载、快照和快照内容。检查保留策略，勿直接清空数据。
   在 group_vars/all.yml 保持 csi_managed 为 true，显式填写 csi_disk_enabled 和
   csi_nas_enabled 两个布尔值。仅将待停用项设为 false，nas_available 为 false 时 NAS 始终关闭。

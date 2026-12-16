@@ -351,16 +351,11 @@ _CCM_REPO_PATH="${_CCM_REPO#registry-cn-hangzhou.ack.aliyuncs.com/}"
 printf '%s\t%s\t%s\n' "$_CCM_REPO_PATH" "$_CCM_TAG" "$_CCM_DIGEST" >> "$TAG_MAPPING"
 echo "    → pinned ${_CCM_TAG} → ${_CCM_DIGEST}"
 
-# Alibaba CAPA controller — third-party image referenced by
-# custom_manifests/02-capa-controller.yaml.  Built from
-# SammZhu/cluster-api-provider-alibaba @ feature/capi-v1beta1-rewrite,
-# published as quay.io/samzhu/openshift-capi-alicloud:v0.1.12 (public).
-# Same digest-pin + tag-alias treatment as the CCM above so the manifest's
-# tag-form reference (:v0.1.12) resolves on the mirror.
+# Phase 08 renders the CAPA controller from the pinned sibling checkout.
 # Keep this tag in sync with ansible/vars/images.yml (capa_image_tag) — the SSOT
 # the deploy playbooks read. This script runs on an out-of-cluster build host and
 # can't read ansible vars, so override via OPENSHIFT_CAPI_IMAGE if they ever drift.
-OPENSHIFT_CAPI_IMAGE="${OPENSHIFT_CAPI_IMAGE:-quay.io/samzhu/openshift-capi-alicloud:v0.1.24}"
+OPENSHIFT_CAPI_IMAGE="${OPENSHIFT_CAPI_IMAGE:-quay.io/samzhu/openshift-capi-alicloud:v0.1.25}"
 echo "[2c/8] Pinning Alibaba CAPA image: $OPENSHIFT_CAPI_IMAGE"
 _CAPI_REPO="${OPENSHIFT_CAPI_IMAGE%:*}"
 _CAPI_TAG="${OPENSHIFT_CAPI_IMAGE##*:}"
@@ -375,8 +370,7 @@ _CAPI_REPO_PATH="${_CAPI_REPO#quay.io/}"
 printf '%s\t%s\t%s\n' "$_CAPI_REPO_PATH" "$_CAPI_TAG" "$_CAPI_DIGEST" >> "$TAG_MAPPING"
 echo "    → pinned ${_CAPI_TAG} → ${_CAPI_DIGEST}"
 
-# Alibaba Cloud CSI Operator (OLM bundle) — three images required to install
-# the CSI driver via OLM after cluster install (see custom_manifests/04-csi-*).
+# Phase 08 uses the CSI manager. Include bundle and catalog for standalone OLM.
 # Same digest-pin + tag-alias treatment as CCM/CAPA so the manifests'
 # tag-form references resolve on the mirror.  Quay public, no auth.
 #
@@ -387,6 +381,7 @@ echo "    → pinned ${_CAPI_TAG} → ${_CAPI_DIGEST}"
 _pin_quay_public_image() {
   local var_name="$1" default_ref="$2" step_label="$3"
   local img_ref="${!var_name:-$default_ref}"
+  printf -v "$var_name" '%s' "$img_ref"
   echo "[${step_label}] Pinning Alibaba CSI image: $img_ref"
   local repo="${img_ref%:*}" tag="${img_ref##*:}"
   local digest
@@ -406,7 +401,7 @@ _pin_quay_public_image() {
 # This script can't read ansible vars, so keep this in sync
 # (or override via CSI_OPERATOR_VERSION). NOT the upstream csi-driver imageTag
 # (v1.35.3), which ships inside the operator image.
-CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.13}"
+CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.15}"
 _pin_quay_public_image ALIBABA_CSI_OPERATOR_IMAGE \
   "quay.io/samzhu/alibaba-cloud-csi-operator:${CSI_OPERATOR_VERSION}"          "2d/8"
 _pin_quay_public_image ALIBABA_CSI_BUNDLE_IMAGE \
@@ -640,6 +635,10 @@ cat > "${TARBALL_PATH}.buildinfo" <<EOF
 openshift_patch_version=${OPENSHIFT_PATCH_VERSION}
 openshift_minor=${OPENSHIFT_VERSION}
 oc_mirror_minor=$(_ocm_minor oc-mirror)
+capa_image=${OPENSHIFT_CAPI_IMAGE}
+csi_image=${ALIBABA_CSI_OPERATOR_IMAGE}
+csi_bundle=${ALIBABA_CSI_BUNDLE_IMAGE}
+csi_catalog=${ALIBABA_CSI_CATALOG_IMAGE}
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 sha256=$(cat "${TARBALL_PATH}.sha256")
 EOF
@@ -692,10 +691,6 @@ echo "[6/6] Uploading tarball + checksum to OSS (this will take a while)..."
 $OSS_CLI cp "$TARBALL_PATH" "oss://${OSS_BUCKET}/${OSS_OBJECT}" \
     --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
     --part-size=104857600 --parallel=10 --force
-
-$OSS_CLI cp "${TARBALL_PATH}.buildinfo" "oss://${OSS_BUCKET}/${OSS_OBJECT}.buildinfo" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
-    --force
 
 $OSS_CLI cp "${TARBALL_PATH}.sha256" "oss://${OSS_BUCKET}/${OSS_OBJECT}.sha256" \
     --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
@@ -797,6 +792,11 @@ fi
 $OSS_CLI cp "$OCM_TGZ" \
     "oss://${OSS_BUCKET}/${OSS_PREFIX}/oc-mirror-${OPENSHIFT_PATCH_VERSION}.tar.gz" \
     --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" --force
+
+# Publish the cache metadata only after all companion uploads succeed.
+$OSS_CLI cp "${TARBALL_PATH}.buildinfo" "oss://${OSS_BUCKET}/${OSS_OBJECT}.buildinfo" \
+    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --force
 
 cat <<EOF
 

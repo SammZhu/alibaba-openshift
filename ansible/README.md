@@ -1,6 +1,7 @@
 # Ansible 自动化（推荐路径）
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -91,6 +92,11 @@ read -s X && echo "$X" > ~/.openshift/offline-token && chmod 600 ~/.openshift/of
 ```sh
 cd ansible
 
+# 新建公有云 split 环境需在 group_vars/all.yml 设置 mirror_enabled 和 enable_jump_host 为 true。
+# 在联网构建机准备 OSS 内容，操作机使用相同配置。离线时预置同级仓库并运行 platform-versions.yml。
+ansible-playbook -i inventory.yml playbooks/mirror-build.yml
+ansible-playbook -i inventory.yml playbooks/platform-sync.yml
+
 # 端到端 Phase 00→07（约 90 分钟）
 ansible-playbook playbooks/site.yml
 
@@ -136,28 +142,14 @@ ansible-playbook playbooks/99-teardown-LEGACY.yml -e teardown_from=3 -e teardown
 
 ## Disconnected install via private mirror（cn-* region）
 
-跨境拉 `quay.io` 不稳时，启用 mirror 让节点全部走 VPC 内网拉镜像：
+保留示例中的 `mirror_oss_object` 模板，使用完整的 `openshift_version` 补丁版本。
+首次安装按上面的 split 流程执行。已有集群更新 CAPA 和 CSI 时，先执行
+[版本同步和升级检查](../docs/PLATFORM-VERSIONS.md)。以下命令从 `ansible/` 执行。
 
 ```sh
-# 1. 使用相同 group_vars 在镜像构建机运行（一次性）：
 ansible-playbook -i inventory.yml playbooks/mirror-build.yml
-
-# 2. 在 group_vars/all.yml 开 mirror
-echo 'mirror_enabled: true' >> group_vars/all.yml
-echo 'mirror_oss_object: "mirror-tarballs/aliocp1-4.20.tar"' >> group_vars/all.yml
-
-# 3. 正常跑 split 流程，04 跑 oc-mirror d2m → Quay
-ansible-playbook playbooks/01-prepare-iso.yml
-ansible-playbook playbooks/02-import-image.yml
-ansible-playbook playbooks/03-create-mirror-stack.yml      # 含 mirror ECS
-ansible-playbook playbooks/04-prepare-mirror.yml           # ~30 min（d2m + push）
-ansible-playbook playbooks/05-verify-mirror.yml            # 健康检查 + 拍快照
-ansible-playbook playbooks/06-create-cluster-stack.yml
-ansible-playbook playbooks/07-install-cluster.yml
-
-# 后续刷新 mirror 镜像（加 operator / 升级版本）：直接重跑 04 即可（幂等）
-ansible-playbook playbooks/04-prepare-mirror.yml
-# mirror-rebuild.yml 是历史遗留，与 04 重跑等价
+ansible-playbook -i inventory.yml playbooks/04-prepare-mirror.yml
+ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 ```
 
 📘 **完整文档**：[`docs/MIRROR.md`](../docs/MIRROR.md)（架构、成本、配置参考、故障排查、设计要点）

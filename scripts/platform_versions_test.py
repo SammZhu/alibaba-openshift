@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 
 import yaml
+from jinja2 import Template
 
 root = Path(__file__).resolve().parents[1]
 
@@ -30,6 +32,47 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(ANSIBLE_LOCAL_TEMP=str(base / "local"), ANSIBLE_REMOTE_TEMP=str(base / "remote"))
     lock = install / "ansible/vars/images.yml"
     pins = yaml.safe_load(lock.read_text())
+    for key in ("capa", "csi"):
+        for variant in ("release", "apsara"):
+            assert re.fullmatch("[0-9a-f]{40}", pins[f"{key}_{variant}_sha"])
+    # Exercise the actual OSS reuse probe with a local .buildinfo and a fake OSS client.
+    mirror = yaml.safe_load((root / "ansible/playbooks/mirror-build.yml").read_text())[0]
+    probe = next(t["ansible.builtin.shell"] for t in mirror["tasks"] if t.get("register") == "_mb_have")
+    shell = Template(probe).render(oss_cli="mock_oss", oss_bucket="test", cluster_name="test",
+                                   openshift_version="4.20.22")
+    script = """mock_oss() { if [[ $1 == cp ]]; then cp buildinfo "$3"; fi; }
+export OPENSHIFT_CAPI_IMAGE=quay.io/test/capa:v1 CSI_OPERATOR_VERSION=v2
+""" + shell
+    # Generate the metadata using the same helper as mirror-build, without a registry or OSS.
+    builder = (root / "scripts/build-mirror-tarball.sh").read_text()
+    pin = builder[builder.index("_pin_quay_public_image()"):builder.index("# CSI DRIVER + 6 sidecars")]
+    writer = builder[builder.index('cat > "${TARBALL_PATH}.buildinfo"'):builder.index("TARBALL_SIZE=$(du")]
+    fixture = """set -euo pipefail
+skopeo() { echo fake-digest; }
+jq() { cat; }
+_ocm_minor() { echo 4.20; }
+TAG_MAPPING=mapping
+TARBALL_PATH=mirror
+echo fake-sha > mirror.sha256
+OPENSHIFT_PATCH_VERSION=4.20.22 OPENSHIFT_VERSION=4.20
+OPENSHIFT_CAPI_IMAGE=quay.io/test/capa:v1 CSI_OPERATOR_VERSION=v2
+unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IMAGE
+"""
+    run("bash", "-c", fixture+pin+writer, cwd=base)
+    info = (base / "mirror.buildinfo").read_text()
+    def cached(metadata):
+        (base / "buildinfo").write_text(metadata)
+        return run("bash", "-c", script, cwd=base)
+    assert cached(info) == "HIT"
+    assert cached(info.replace("4.20.22", "4.20.21")).startswith("MISS=version")
+    assert cached(info.replace("oc_mirror_minor=4.20", "oc_mirror_minor=4.19")).startswith("MISS=oc-mirror")
+    assert cached(info.split("capa_image=")[0]) == "MISS=capa_image"
+    for line in info.splitlines():
+        if not line.startswith(("capa_", "csi_")):
+            continue
+        assert cached(info.replace(line, line+"0")) == "MISS="+line.split("=")[0]
+    run("bash", "-c", fixture+"ALIBABA_CSI_CATALOG_IMAGE=custom:v3\n"+pin+writer, cwd=base)
+    assert cached((base / "mirror.buildinfo").read_text()) == "MISS=csi_catalog"
     for key, repo in [("capa", "openshift-capi-alicloud"), ("csi", "alibaba-cloud-csi-operator"), ("", install.name)]:
         path = base / repo
         path.mkdir(exist_ok=True)
@@ -94,4 +137,4 @@ with tempfile.TemporaryDirectory() as tmp:
         candidate["release_tag"]="v0.0.1"
         play("propose-component", False, **candidate)
     assert "Expected a clean" in play("platform-versions", False)
-print("Platform lock, proposal, class drift and template checks passed")
+print("Platform lock, proposal, mirror metadata, class drift and template checks passed")

@@ -1,6 +1,7 @@
 # End-to-End Install Runbook
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -148,7 +149,8 @@ cluster_name:        aliocp1
 base_domain:         example.local
 openshift_version:   "4.20.22"       # pin X.Y.Z, NOT channel
 region:              cn-wulanchabu
-zone, zone2:         cn-wulanchabu-a, cn-wulanchabu-b
+zone:                cn-wulanchabu-a
+zone2:               cn-wulanchabu-b
 mirror_enabled:      true
 mirror_oss_object:   "mirror-tarballs/{{ cluster_name }}-{{ openshift_version }}.tar"
 mirror_private_ip:   "10.0.16.4"
@@ -167,9 +169,8 @@ enable_jump_host:    true            # REQUIRED for the *.apps DNS rewrite
 
 ## 3. Mirror tarball — one-time build
 
-Skip if `oss://$BUCKET/mirror-tarballs/$cluster_name-$openshift_version.tar`
-already exists with companion files (`.imageset-config.yaml`,
-`.tag-mapping.tsv`).
+Run the cache check even if an OSS tarball exists. Its .buildinfo must match
+the OCP patch, oc-mirror minor and all four CAPA and CSI image references.
 
 ```sh
 # Configure group_vars/all.yml on the operator/build host, then:
@@ -187,10 +188,10 @@ The script (since 2026-05-31 commit `7054bfe`) automatically pins:
 - OCP release imageset for the requested version
 - 3 × rhai/* Assisted Installer images by digest
 - Alibaba CCM `registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager:v2.14.0`
-- CAPA version from `ansible/vars/images.yml`
+- CAPA, CSI Operator, Bundle and Catalog from `ansible/vars/images.yml`
 
-Tarball is ~25 GB.  Upload finishes by writing the OSS triplet (tarball +
-imageset-config.yaml + tag-mapping.tsv).
+Allow for a ~25 GB tarball plus .sha256, .imageset-config.yaml, .tag-mapping.tsv,
+installer tools and .buildinfo.
 
 ---
 

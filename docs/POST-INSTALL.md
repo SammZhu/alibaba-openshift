@@ -1,6 +1,7 @@
 # Post-install components: CAPI / CSI / optional OADP
 
-> **组合版本与 CSI 维护**。部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
@@ -17,6 +18,21 @@ It resolves the deploy host from state and runs cluster commands there; do not
 SSH into the jump host and start another copy of the installation workflow.
 Phase 08 alone is only for existing clusters whose CAPI prerequisites already
 exist. The optional smoke playbooks are not required deployment steps.
+
+## Upgrade an existing installation
+
+Complete the [pre-upgrade checks and mirror refresh](PLATFORM-VERSIONS.md) first.
+For Apsara, also rebuild both images using [08b and 08c](apsara/DEPLOY.md#4b-upgrade-an-existing-apsara-cluster).
+From `ansible/` on the configured operator host with the original state and 08a already complete, run
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-versions.yml
+ansible-playbook -i inventory.yml playbooks/08-deploy-post-install.yml
+ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
+```
+
+The final command inspects a managed CSI instance. Omit it if CSI is unmanaged.
+Check rollout and the protection finalizer before any disable or uninstall operation.
 
 ## Deployment sources
 
@@ -38,10 +54,16 @@ The default post-install scope depends on those feature flags.
 
 ## Check after installation
 
+Use the target cluster kubeconfig on the deploy host. Skip the CSI commands
+when CSI is unmanaged. Compare the manager images with the selected tags or
+the recorded mirror digests.
+
 ```sh
 oc -n capi-system get deployment capi-controller-manager
-oc -n capa-system get deployment capa-controller-manager
-oc -n alibaba-cloud-csi-operator-system get deployment
+oc -n capa-system rollout status deployment/capa-controller-manager --timeout=180s
+oc -n capa-system get deployment capa-controller-manager -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'
+oc -n alibaba-cloud-csi-operator-system rollout status deployment/alibaba-cloud-csi-operator-controller-manager --timeout=180s
+oc -n alibaba-cloud-csi-operator-system get deployment alibaba-cloud-csi-operator-controller-manager -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'
 oc get alibabacloudcsidriver cluster -o yaml
 oc get machines.cluster.x-k8s.io -A
 oc get nodes

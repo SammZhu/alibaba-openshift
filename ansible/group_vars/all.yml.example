@@ -358,10 +358,10 @@ teardown_confirmed: false    # true = skip "Type yes to proceed" prompt (set tru
 # from this mirror instead of quay.io (solves cross-border connectivity
 # issues in China regions).
 #
-# Generate the tarball ONCE on a host with good quay.io connectivity:
-#   scripts/build-mirror-tarball.sh
-#
-# Then enable here and run Phase 01 → 02 → 03 → 04 as normal.
+# For fresh public split installs set mirror_enabled and enable_jump_host to true.
+# Prepare the OSS content from ansible/ on the connected build host:
+#   ansible-playbook -i inventory.yml playbooks/mirror-build.yml
+# Recheck the cache after changing OCP or promoting either component.
 mirror_enabled:         false
 mirror_oss_object:      "mirror-tarballs/{{ cluster_name }}-{{ openshift_version }}.tar"
 mirror_private_ip:      "10.0.16.4"           # static IP in private_subnet_cidr

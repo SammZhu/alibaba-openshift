@@ -2,32 +2,25 @@
 # Single source of truth for component image references.
 #
 # Promote via playbooks/propose-component.yml. Git pins are commit IDs.
-# Apsara rebuilds require features newer than the public image baselines.
-capa_release_sha: "c25a8fdd7206e1fd92bac18a30834021a03ec15f"
-csi_release_sha: "719d486124f9f88e578978625fec70fb374884ff"
-capa_apsara_sha: "c577836a449f74c0caf6c7c5cd6a3392e438c12c"
-csi_apsara_sha: "067e156e232d78eb94bb5ada7d6b9579545c08a1"
+# Apsara rebuilds use their own pins, aligned to the release commits for this pair.
+capa_release_sha: "2b3fc8118313555c86d429676531a5394aff7156"
+csi_release_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
+capa_apsara_sha: "2b3fc8118313555c86d429676531a5394aff7156"
+csi_apsara_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
 capa_image_repo: "quay.io/samzhu/openshift-capi-alicloud"
-capa_image_tag: "v0.1.24"
+capa_image_tag: "v0.1.25"
 capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 
 # CSI operator release version (the operator's OWN semver, independent of the
 # bundled upstream csi-driver imageTag which stays v1.35.3 in the CR/operator).
-# 08 overrides the rendered operator image with the selected tag or mirror digest.
-# Tag here, digest in the OLM bundle — two consumers, one version. This air-gap /
-# kustomize path is TAG-based on purpose: the mirror re-tags images into the local
-# ACR (acs/*), which gives them NEW digests, so upstream digests are meaningless
-# here. The operatorhub OLM bundle pins the SAME v0.1.7 image by @sha256 (a
-# separate path). Both track the same release version — just don't convert this
-# file to digests.
-#
+# Phase 08 uses the selected tag or the local mirror digest. The standalone
+# OLM bundle records the published manager digest separately.
 # Keep in sync (outside ansible var loading, can't read this):
 #   - scripts/build-mirror-tarball.sh   CSI image tags
 csi_operator_image_repo: "quay.io/samzhu/alibaba-cloud-csi-operator"
-csi_operator_image_tag: "v0.1.13"
+csi_operator_image_tag: "v0.1.15"
 
-# Alibaba cloud-controller-manager.  Only deployed on platforms where it can
-# work — see ccm_enabled, which defaults to false on Apsara.  The "-apsara" tag
+# Alibaba cloud-controller-manager. Apsara enables CCM by default. The "-apsara" tag
 # is what 08d builds: upstream v2.14.0 plus a forked SDK that can decode this
 # gateway's LoadBalancer.Tags shape.
 ccm_image_tag: "v2.14.0"
