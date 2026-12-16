@@ -1,0 +1,28 @@
+---
+# Run from the same operator/inventory as site-post.yml, after the compatibility
+# work documented in docs/CAPI-UPGRADES.md. This changes overrides ONLY.
+- name: Resolve deploy host for CAPI override restoration
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Load installation state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+    - name: Resolve deployment connectivity
+      ansible.builtin.include_tasks: ../tasks/deploy_host.yml
+    - name: Register the deploy host
+      ansible.builtin.add_host:
+        name: jumphost
+        ansible_host: "{{ _dh_host }}"
+        ansible_connection: "{{ _dh_connection }}"
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ ssh_priv_key_file }}"
+
+- name: Restore only CAPI override entries from their original baseline
+  hosts: jumphost
+  gather_facts: false
+  vars:
+    kubeconfig_file: /root/kubeconfig
+    capi_override_mode: restore
+  tasks:
+    - name: Restore CAPI-owned override entries
+      ansible.builtin.include_tasks: ../tasks/capi_cvo_overrides.yml

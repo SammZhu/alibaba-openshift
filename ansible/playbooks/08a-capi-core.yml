@@ -307,19 +307,8 @@
                              | selectattr('kind', 'equalto', 'CustomResourceDefinition')
                              | map(attribute='metadata.name') | list }}"
 
-    - name: "08a — build CVO override entries (unmanaged) for those CRDs"
-      ansible.builtin.set_fact:
-        _cvo_overrides: "{{ _cvo_overrides | default([]) + [{'group': 'apiextensions.k8s.io',
-                            'kind': 'CustomResourceDefinition', 'namespace': '',
-                            'name': item, 'unmanaged': true}] }}"
-      loop: "{{ _capi_core_crds }}"
-
-    - name: "08a — mark cluster-api core CRDs unmanaged in the CVO (stop Failing=True)"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", patch, clusterversion, version,
-               --type=merge, -p, "{{ {'spec': {'overrides': _cvo_overrides}} | to_json }}"]
-      register: _cvo_patch
-      changed_when: "'no change' not in (_cvo_patch.stdout | default(''))"
+    - name: "08a — preserve other components and back up CAPI override ownership"
+      ansible.builtin.include_tasks: ../tasks/capi_cvo_overrides.yml
 
     - name: Wait for capi-controller-manager rollout
       ansible.builtin.command:

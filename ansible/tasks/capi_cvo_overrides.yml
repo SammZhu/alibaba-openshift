@@ -1,0 +1,83 @@
+---
+# Called on the deploy host. Backup is immutable and bound to the ClusterVersion
+# UID. resourceVersion guards the read/modify/write against concurrent operators.
+- name: Validate CAPI override operation before any write
+  ansible.builtin.assert:
+    that:
+      - capi_override_mode | default('apply') in ['apply', 'restore']
+      - capi_override_mode | default('apply') == 'restore' or (_capi_core_crds | default([], true) | length) > 0
+      - capi_override_mode | default('apply') == 'restore' or (_capi_core_crds | unique | length) == (_capi_core_crds | length)
+- name: Read current ClusterVersion overrides
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, clusterversion, version, -o, json]
+  register: _capi_cv_read
+  changed_when: false
+
+- name: Decode ClusterVersion
+  ansible.builtin.set_fact:
+    _capi_cv: "{{ _capi_cv_read.stdout | from_json }}"
+
+- name: Read the original CAPI override backup
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, capi-system, get, configmap,
+           capi-cvo-override-backup, --ignore-not-found, -o, json]
+  register: _capi_backup_read
+  changed_when: false
+
+- name: Refuse restoration without a backup and compatibility acknowledgement
+  ansible.builtin.assert:
+    that:
+      - (_capi_backup_read.stdout | trim | length) > 0
+      - capi_override_restore_compatible | default(false) | bool
+    fail_msg: >-
+      Restore requires the original backup and capi_override_restore_compatible=true.
+      First follow docs/CAPI-UPGRADES.md; removing overrides does not migrate CRDs.
+  when: capi_override_mode | default('apply') == 'restore'
+
+- name: Back up original overrides before the first change
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", create, -f, "-"]
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'ConfigMap', 'immutable': true,
+          'metadata': {'name': 'capi-cvo-override-backup', 'namespace': 'capi-system'},
+          'data': {'backup.json': {'clusterUID': _capi_cv.metadata.uid,
+                                  'managedNames': _capi_core_crds,
+                                  'overrides': _capi_cv.spec.overrides | default([], true)} | to_json}} | to_json }}
+  changed_when: true
+  when:
+    - capi_override_mode | default('apply') == 'apply'
+    - (_capi_backup_read.stdout | trim | length) == 0
+
+- name: Decode original overrides or first-run baseline
+  ansible.builtin.set_fact:
+    _capi_backup: >-
+      {{ ((_capi_backup_read.stdout | from_json).data['backup.json'] | from_json)
+         if (_capi_backup_read.stdout | trim | length) > 0
+         else {'clusterUID': _capi_cv.metadata.uid, 'managedNames': _capi_core_crds,
+               'overrides': _capi_cv.spec.overrides | default([], true)} }}
+
+- name: Validate override ownership and mode
+  ansible.builtin.assert:
+    that:
+      - capi_override_mode | default('apply') in ['apply', 'restore']
+      - _capi_backup.clusterUID == _capi_cv.metadata.uid
+      - (_capi_backup.managedNames | length) > 0
+      - (_capi_core_crds | default(_capi_backup.managedNames) | sort) == (_capi_backup.managedNames | sort)
+    fail_msg: "CAPI backup belongs to a different cluster or CRD set. Review docs/CAPI-UPGRADES.md."
+
+- name: Merge only CAPI-owned override entries
+  ansible.builtin.set_fact:
+    _capi_desired_overrides: >-
+      {{ (_capi_cv.spec.overrides | default([], true))
+         | capi_overrides(_capi_backup.managedNames,
+                          _capi_backup.overrides if capi_override_mode | default('apply') == 'restore' else none) }}
+
+- name: Write overrides with optimistic concurrency protection
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", patch, clusterversion, version,
+           --type=json, --patch-file=/dev/stdin]
+    stdin: >-
+      {{ [{'op': 'test', 'path': '/metadata/resourceVersion', 'value': _capi_cv.metadata.resourceVersion},
+          {'op': 'add', 'path': '/spec/overrides', 'value': _capi_desired_overrides}] | to_json }}
+  changed_when: true
+  when: _capi_desired_overrides != (_capi_cv.spec.overrides | default([], true))
