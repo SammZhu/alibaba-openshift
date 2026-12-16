@@ -1,5 +1,9 @@
 # 专有云快速上手 —— 在 Apsara Stack 上从零装出一套 OpenShift
 
+> **组合版本与 CSI 维护**。部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+
 这份文档面向**刚拿到一套专有云环境、并不熟悉 OpenShift** 的人。目标是:把仓库
 拉下来,填一个配置文件,跑一条命令,得到一套可用的集群。
 

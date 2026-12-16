@@ -303,3 +303,11 @@ sso_url:       https://sso.redhat.com/auth/realms/redhat-external/protocol/openi
 # oc_mirror_parallel_images: 1
 # oc_mirror_image_timeout:   90m
 
+
+csi_disk_class_suffix: ""
+csi_nas_class_suffix: ""
+
+# See docs/PLATFORM-VERSIONS.md before retiring a backend.
+csi_managed: true
+csi_disk_enabled: true
+csi_nas_enabled: true

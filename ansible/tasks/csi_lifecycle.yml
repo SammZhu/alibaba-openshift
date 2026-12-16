@@ -1,0 +1,61 @@
+---
+- name: Require explicit desired state and inventory retirement before uninstall
+  ansible.builtin.assert:
+    that:
+      - csi_action | default('inspect') in ['inspect', 'configure', 'uninstall']
+      - csi_action | default('inspect') != 'configure' or (csi_managed | default(true) | bool and csi_disk_enabled is defined and csi_nas_enabled is defined)
+      - csi_action | default('inspect') != 'uninstall' or (not (csi_managed | default(true) | bool) and csi_confirm_uid | default('') | length > 0)
+
+- name: Require finalizer on the live resource
+  ansible.builtin.include_tasks: csi_protection.yml
+
+- name: Display current owner and conditions
+  ansible.builtin.debug:
+    msg:
+      uid: "{{ (_csi_owner.stdout | from_json).metadata.uid }}"
+      status: "{{ (_csi_owner.stdout | from_json).status | default({}) }}"
+
+- name: Change only backend enablement on the inspected revision
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", patch, alibabacloudcsidriver, cluster, --type=merge, --patch-file=/dev/stdin]
+    stdin: >-
+      {{ {'metadata': {'resourceVersion': (_csi_owner.stdout | from_json).metadata.resourceVersion},
+          'spec': {'disk': {'enabled': csi_disk_enabled | bool},
+                   'nas': {'enabled': (csi_nas_enabled | bool and nas_available | default(true) | bool)}}} | to_json }}
+  register: _switch_result
+  changed_when: "'no change' not in _switch_result.stdout"
+  when: csi_action | default('inspect') == 'configure'
+
+- name: Check reconciled switches
+  ansible.builtin.include_tasks: csi_wait.yml
+  when: csi_action | default('inspect') == 'configure'
+
+- name: Remove only a previously drained CSI instance
+  when: csi_action | default('inspect') == 'uninstall'
+  vars:
+    _driver: "{{ _csi_owner.stdout | from_json }}"
+  block:
+    - name: Require matching UID and complete disablement
+      ansible.builtin.assert:
+        that:
+          - _driver.metadata.uid == csi_confirm_uid
+          - not _driver.spec.disk.enabled and not _driver.spec.nas.enabled
+          - _driver.status.observedGeneration == _driver.metadata.generation
+          - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1
+
+    - name: Delete the inspected CR using a resource version precondition
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, --raw=/apis/csi.alibabacloud.com/v1alpha1/alibabacloudcsidrivers/cluster, -f, "-"]
+        stdin: >-
+          {{ {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'propagationPolicy': 'Background',
+              'preconditions': {'uid': _driver.metadata.uid, 'resourceVersion': _driver.metadata.resourceVersion}} | to_json }}
+      changed_when: true
+
+    - name: Wait for finalization before retiring the manager
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver, cluster, --ignore-not-found, -o, name]
+      register: _remaining_cr
+      changed_when: false
+      retries: 36
+      delay: 5
+      until: _remaining_cr.rc == 0 and _remaining_cr.stdout | trim == ''

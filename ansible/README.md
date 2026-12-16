@@ -1,5 +1,9 @@
 # Ansible 自动化（推荐路径）
 
+> **组合版本与 CSI 维护**。部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+
 Ansible 是公有云与 Apsara 的操作主入口。流程编排、配置和状态管理由 Playbooks 完成。
 镜像内容构建目前仍调用 `build-mirror-tarball.sh` 底层助手；该部分尚未迁移为原生 tasks，
 不能将本工程描述为所有底层脚本均已迁移。

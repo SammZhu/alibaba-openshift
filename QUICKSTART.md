@@ -1,5 +1,9 @@
 # QUICKSTART — split flow (recommended)
 
+> **组合版本与 CSI 维护**。部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+
 从零部署一套 OpenShift 集群到阿里云，**端到端约 90 分钟**，全程 Ansible
 驱动。包含 CCM、（可选）私有 mirror、（post-install）CSI / CAPA。
 

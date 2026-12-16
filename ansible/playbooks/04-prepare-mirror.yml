@@ -1243,8 +1243,7 @@
     # `_csi_on_mirror.results` register.  Looping cuts ~36 lines (3×12) of
     # copy-paste down to ~24 lines total.
     # Operator/bundle/catalog all share the operator release tag
-    # (csi_operator_image_tag, SSOT in vars/images.yml, auto-bumped by csi-operator
-    # CI). NOT the upstream csi-driver imageTag (v1.35.3) — that ships inside the
+    # (csi_operator_image_tag, SSOT in vars/images.yml, reviewed with both source pins). NOT the upstream csi-driver imageTag (v1.35.3) — that ships inside the
     # operator image and is mirrored separately by the driver image pre-pull.
     - name: Define CSI image list for pre-pull
       ansible.builtin.set_fact:

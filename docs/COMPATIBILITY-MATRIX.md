@@ -26,9 +26,9 @@ cluster (Route B worker join, v2.8 — `node/iz0jlbqw… Ready worker v1.33.11`)
 | **Kubernetes** (derived) | **1.33** (`OCP 4.N → k8s 1.(N+13)`); workers seen as `v1.33.11` | follows OCP |
 | **RHCOS** | **9.6** (aliyun boot image, self-baked — Phase 10) | `10-prepare-worker-bootimage.yml` |
 | **CAPI core** | **v1.12.7** (self-bundled, offline) | `08a-capi-core.yml` → `capi_core_version` |
-| **CAPA** (this project) | image **v0.1.24** (current; tag SSOT = `ansible/vars/images.yml`, auto-bumped by provider CI); built against cluster-api lib `v1.12.7`, controller-runtime `v0.22.5`, client-go **1.34** (`k8s.io/* → v0.34.3` via go.mod replace) | `openshift-capi-alicloud` `go.mod`; deployed from the `config/` kustomize SSOT (OpenShift: `oc kustomize config/default`, service-ca) |
+| **CAPA** (this project) | image **v0.1.24** (current; tag SSOT = `ansible/vars/images.yml`, reviewed as a pair); built against cluster-api lib `v1.12.7`, controller-runtime `v0.22.5`, client-go **1.34** (`k8s.io/* → v0.34.3` via go.mod replace) | `openshift-capi-alicloud` `go.mod`; deployed from the `config/` kustomize SSOT (OpenShift: `oc kustomize config/default`, service-ca) |
 | **CCM** | **v2.14.0** (`…/acs/cloud-controller-manager:v2.14.0`) | `custom_manifests/01-alibaba-ccm.yaml.j2` |
-| **CSI** | **v1.35.3** (alibaba-cloud-csi-operator) | `04-csi-*.yaml`, `08-deploy-post-install.yml`, `04-prepare-mirror.yml` |
+| **CSI** | operator **v0.1.13**, driver **v1.35.3** | `04-csi-*.yaml`, `08-deploy-post-install.yml`, `04-prepare-mirror.yml` |
 
 **This exact row is the only combination we assert as known-good.** Any deviation
 falls back to the per-party constraints in §2 — which are looser and, for CCM,
@@ -172,34 +172,9 @@ combination.
 
 ---
 
-## 7. Bumping the CAPA image version (single source of truth)
+## 7. Promote the platform combination
 
-The CAPA controller image tag has **one source of truth**: `ansible/vars/images.yml`
-(`capa_image_tag`). The mirror (`04`), deploy (`08`), smoke (`09`) and Route B (`11`)
-playbooks pull it via `vars_files` as `{{ capa_image }}` — bump the tag in that one
-file and the whole chain follows. Do **not** hardcode the tag in a playbook or
-manifest: it drifted to v0.1.2 in four places once and shipped a crash-looping
-controller while Route B was on v0.1.11 and smoke on v0.1.4.
-
-Two spots live outside ansible's var loading and are kept in sync by hand (both
-carry a comment pointing here): `scripts/build-mirror-tarball.sh`
-(`OPENSHIFT_CAPI_IMAGE` default) and `custom_manifests/02-capa-controller.yaml`
-(the static `image:` fallback that `08` sed-overrides at deploy time).
-
-**Auto-sync from the provider CI.** The provider repo (`openshift-capi-alicloud`)
-CI builds + pushes the image on a `v*` tag, then a `sync-deploy-tag` job rewrites
-`capa_image_tag` here and commits to `main` — so a plain `git pull` tracks the
-latest provider build, no hand-editing. Requires a repo secret `ANSIBLE_REPO_TOKEN`
-(a token with `contents:write` on this repo); without it the job no-ops.
-
-**Updating the image on a running cluster** (no rebuild needed):
-1. provider tags `v0.1.X` → CI bumps `capa_image_tag` → `git pull` here.
-2. `ansible-playbook -i inventory.yml playbooks/04-prepare-mirror.yml`
-   — idempotently pulls+pushes the new tag into the air-gapped mirror (only when
-   MISSING; existing tags are skipped). Needs the mirror ECS up (Phase 03, or a
-   fast-path snapshot restore).
-3. `ansible-playbook -i inventory.yml playbooks/08-deploy-post-install.yml`
-   — rolls the controller to the new tag.
-
-Phases 01–03 / 06–07 stay untouched. Only a from-scratch build runs `04` as part
-of the full `site.yml` chain.
+See [platform versions](PLATFORM-VERSIONS.md) for the public and Apsara source
+pins, draft promotion, verification and rollback. The reference deployment above
+predates the lifecycle changes. Record new acceptance separately with the
+installation revision, component commits, mirror digests and smoke results.

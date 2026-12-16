@@ -21,6 +21,7 @@
 - name: Prepare the operator host (packages, keys, tools, clients)
   hosts: "{{ operator_hosts | default('local') }}"
   gather_facts: true
+  vars_files: [../vars/images.yml]
   become: "{{ operator_become | default(true) }}"
   vars:
     # Proxy for package/git/go traffic; empty = direct.
@@ -143,7 +144,10 @@
       ansible.builtin.git:
         repo: "{{ item }}"
         dest: "{{ (_op_repo ~ '/..') | realpath }}/{{ item | basename | regex_replace('\\.git$', '') }}"
-        version: "{{ operator_companion_repos_version | default('HEAD') }}"
+        version: >-
+          {{ (capa_apsara_sha if _op_apsara else capa_release_sha) if 'openshift-capi-alicloud' in item
+             else (csi_apsara_sha if _op_apsara else csi_release_sha) if 'alibaba-cloud-csi-operator' in item
+             else operator_companion_repos_version | default('HEAD') }}
         update: "{{ operator_companion_repos_update | default(false) | bool }}"
       loop: "{{ operator_companion_repos | default(_op_companion_default) }}"
       vars:

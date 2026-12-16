@@ -119,6 +119,11 @@ jobs:
       - name: CAPI override ownership regression (offline, fake oc)
         run: python3 scripts/capi_overrides_test.py
 
+      - name: Platform combination and CSI class regression
+        run: |
+          python3 scripts/platform_versions_test.py
+          python3 scripts/csi_lifecycle_test.py
+
       - name: Component image tag drift gate
         # vars/images.yml is the source of truth, but build-mirror-tarball.sh is
         # a standalone bash script that cannot read ansible vars, so it carries

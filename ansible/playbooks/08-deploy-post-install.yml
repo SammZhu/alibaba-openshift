@@ -3,7 +3,7 @@
 #
 # Driven from the OPERATOR host (RHEL8); executed ON the jump host.  The jump
 # host lives inside the VPC (can reach the private cluster API), and carries the
-# repos + oc + kustomize + /root/kubeconfig — the operator box cannot reach the
+# oc + /root/kubeconfig — the operator box cannot reach the
 # cluster API directly, so all kubectl/oc work happens on the jump host over SSH.
 #
 # Standalone + idempotent: play 1 derives the jump host from state.yml and adds
@@ -11,12 +11,21 @@
 # can be run on its own at any time.  Every apply is `oc apply` (idempotent) with
 # changed_when gated on the "unchanged" marker.
 #
-# See docs/POST-INSTALL.md (OADP is manual-apply, not driven here).
+# See docs/POST-INSTALL.md (OADP is opt-in).
 
 - name: Resolve jump host from state (Phase 08 runs standalone)
   hosts: local
   gather_facts: false
+  vars_files: [../vars/images.yml]
   tasks:
+    - name: Require DNS-safe suffixes for CSI migration
+      ansible.builtin.assert:
+        that:
+          - csi_disk_class_suffix | default('') is match('^(-[a-z0-9]([-a-z0-9]*[a-z0-9])?)?$')
+          - csi_nas_class_suffix | default('') is match('^(-[a-z0-9]([-a-z0-9]*[a-z0-9])?)?$')
+
+    - name: Check platform pins before standalone deployment
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
 
     - name: Resolve the deploy host (jump host, or the operator over peering)
@@ -114,8 +123,7 @@
   vars_files:
     - "{{ playbook_dir }}/../vars/images.yml"
   vars:
-    # Operator image from the deploy-repo SSOT (vars/images.yml, auto-bumped by the
-    # csi-operator CI on each v* release). Was hardcoded to v1.35.3 (the DRIVER
+    # Operator image from reviewed vars/images.yml. Was hardcoded to v1.35.3 (the DRIVER
     # version, wrong) and never wired to images.yml, so the operator deployed at
     # v1.35.3 regardless of the release — its pod specs never picked up code fixes.
     csi_operator_img: "{{ csi_operator_image_repo }}:{{ csi_operator_image_tag }}"
@@ -139,7 +147,7 @@
     #
     # Precedence makes this work: set_fact (19) outranks play vars_files (14),
     # so state beats the SSOT default — and extra vars (22) outrank set_fact, so
-    # an explicit `-e capa_image_tag=…` still wins over both.
+    # conflicting overrides are rejected by platform_images.yml.
     # ── kubelet serving certificates (FIRST: everything below needs exec) ─────────────────────────────────────────
     # kubelet rotates its serving certificate and the new one only takes effect
     # once its CSR is approved. OpenShift's machine-approver approves those only
@@ -282,8 +290,8 @@
     - name: "08 — the recorded builds must match the current base versions"
       ansible.builtin.assert:
         that:
-          - (_built.capa_image_built_base_tag | default(_ssot.capa_image_tag)) == _ssot.capa_image_tag
-          - (_built.csi_image_built_base_tag | default(_ssot.csi_operator_image_tag)) == _ssot.csi_operator_image_tag
+          - (_built.capa_image_built_base_tag | default(_ssot.capa_image_tag, true)) == _ssot.capa_image_tag
+          - (_built.csi_image_built_base_tag | default(_ssot.csi_operator_image_tag, true)) == _ssot.csi_operator_image_tag
         fail_msg: >-
           A recorded image was built against a base version that vars/images.yml
           has since moved past, so it is stale even though its tag still looks
@@ -299,6 +307,9 @@
           csi {{ csi_operator_image_tag }}
           (from {{ _built.csi_image_built_sha | default('?') }})
       when: _built is defined
+
+    - name: Check the selected image pair
+      ansible.builtin.include_tasks: ../tasks/platform_images.yml
 
     # Apsara only works from the images 08b/08c build: the endpoint, scheme and
     # tenancy-header support is compiled or baked into them, not configured here.
@@ -386,6 +397,13 @@
                    "--registry-config=/root/.dockerconfigjson", "--insecure", -o, json]
           register: _csi_imginfo
           changed_when: false
+
+        - name: Verify the mirror still serves the recorded Apsara builds
+          ansible.builtin.assert:
+            that:
+              - (_capa_imginfo.stdout | from_json).digest == _built.capa_image_built_digest
+              - (_csi_imginfo.stdout | from_json).digest == _built.csi_image_built_digest
+          when: cloud_platform | default('public') == 'apsara'
 
         - name: Override csi_operator_img with the digest-pinned reference
           ansible.builtin.set_fact:
@@ -634,12 +652,10 @@
 
     - name: "08 — the CAPA render must not be empty"
       ansible.builtin.assert:
-        that: (capa_rendered.stdout | default('') | trim | length) > 0
+        that: "('image: ' ~ capi_provider_img) in capa_rendered.stdout_lines | map('trim') | list"
         fail_msg: >-
-          Rendering CAPA from {{ capi_repo }}/config/default produced nothing.
-          That repo is a SIBLING checkout of this one — run 00a-prepare-operator
-          (it clones the companion repos), or clone it next to this repo:
-          git clone https://github.com/SammZhu/openshift-capi-alicloud.git
+          CAPA render did not contain the selected image. Check config/default
+          in the pinned companion checkout and run playbooks/platform-versions.yml.
 
     - name: Apply CAPA deployment set (CRDs + RBAC + controller + webhooks)
       # Server-side apply so the service-ca-injected webhook caBundle is not
@@ -684,558 +700,468 @@
       changed_when: "'unchanged' not in capa_metrics_apply.stdout"
       when: _servicemonitor_crd.rc == 0
 
-    # ── CSI operator ──────────────────────────────────────────────────────
-    # Rendered on the operator host (delegate_to: local) with `oc kustomize`
-    # (RHEL8 has oc, not a standalone kustomize binary). The controller image is
-    # the only override: sed swaps the placeholder TAG for {{ csi_operator_img }}
-    # (the ITMS above redirects that tag pull to the mirror on air-gapped clusters).
-    # No `kustomize edit` — that would dirty the repo working tree.
-    - name: Render CSI operator kustomize (image override)
-      ansible.builtin.shell: >
-        oc kustomize '{{ csi_repo }}/config/default'
-        | sed 's|image: quay.io/samzhu/alibaba-cloud-csi-operator:.*|image: {{ csi_operator_img }}|'
-      delegate_to: local
-      register: csi_rendered
-      changed_when: false
-
-    - name: Apply CSI operator
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: "{{ csi_rendered.stdout }}"
-      register: csi_apply
-      changed_when: "'unchanged' not in csi_apply.stdout"
-
-    # ── Air-gap: point CSI operand (sidecar) images at the mirror ─────────────
-    # The operator defaults its external CSI sidecars to upstream
-    # registry.k8s.io/sig-storage digests (so a direct / operatorhub.io install
-    # works on vanilla Kubernetes). On the air-gap path the mirror serves these
-    # under registry.cn-hangzhou.aliyuncs.com/acs/<name>:<tag> (04-prepare-mirror
-    # Group A in-region + Group B cross-border re-tag), and the cluster's IDMS/ITMS
-    # redirects acs/* → mirror. Override the operator's RELATED_IMAGE_* env to those
-    # acs refs so the sidecars resolve via the mirror. No-op on non-air-gap clusters.
-    - name: Air-gap — override CSI operand images via RELATED_IMAGE_* env
-      when: mirror_private_ip is defined and (mirror_private_ip | string | length) > 0
-      ansible.builtin.command:
-        argv:
-          - oc
-          - --kubeconfig
-          - "{{ kubeconfig_file }}"
-          - -n
-          - alibaba-cloud-csi-operator-system
-          - set
-          - env
-          - deployment/alibaba-cloud-csi-operator-controller-manager
-          - RELATED_IMAGE_CSI_PROVISIONER=registry.cn-hangzhou.aliyuncs.com/acs/csi-provisioner:v3.5.0
-          - RELATED_IMAGE_CSI_ATTACHER=registry.cn-hangzhou.aliyuncs.com/acs/csi-attacher:v4.3.0
-          - RELATED_IMAGE_CSI_RESIZER=registry.cn-hangzhou.aliyuncs.com/acs/csi-resizer:v1.8.0
-          - RELATED_IMAGE_CSI_SNAPSHOTTER=registry.cn-hangzhou.aliyuncs.com/acs/csi-snapshotter:v6.3.0
-          - RELATED_IMAGE_CSI_NODE_DRIVER_REGISTRAR=registry.cn-hangzhou.aliyuncs.com/acs/csi-node-driver-registrar:v2.8.0
-          - RELATED_IMAGE_LIVENESSPROBE=registry.cn-hangzhou.aliyuncs.com/acs/livenessprobe:v2.10.0
-      register: csi_relimg_env
-      changed_when: "'updated' in csi_relimg_env.stdout"
-
-    # The CR below is inert without the operator: it is the operator that turns
-    # spec.disk.storageClasses into StorageClasses. Applying the CR while the
-    # operator is down SUCCEEDS, reconciles nothing, and the failure then surfaces
-    # five minutes later at the StorageClass guard — which reports a StorageClass
-    # problem and points at csi_storageclass_recreate, a remedy for drift that
-    # cannot help when nothing was ever created. That is what happened on
-    # 2026-09-08: the operator sat in ImagePullBackOff behind a registries.conf
-    # rollout that had not reached any node yet, and the guard blamed the classes.
-    # Fail here instead, where the cause is, and say what the operator is doing.
-    - name: "08 — the CSI operator must be running before its CR means anything"
+    - name: Manage CSI unless explicitly retired
+      when: csi_managed | default(true) | bool
       block:
-        - name: "08 — wait for the CSI operator rollout"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n,
-                   alibaba-cloud-csi-operator-system, rollout, status,
-                   deployment/alibaba-cloud-csi-operator-controller-manager,
-                   "--timeout={{ csi_operator_rollout_timeout | default('300s') }}"]
+        # ── CSI operator ──────────────────────────────────────────────────────
+        # Rendered on the operator host (delegate_to: local) with `oc kustomize`
+        # (RHEL8 has oc, not a standalone kustomize binary). The controller image is
+        # the only override: sed swaps the placeholder TAG for {{ csi_operator_img }}
+        # (the ITMS above redirects that tag pull to the mirror on air-gapped clusters).
+        # No `kustomize edit` — that would dirty the repo working tree.
+        - name: Render CSI operator kustomize (image override)
+          ansible.builtin.shell: >
+            oc kustomize '{{ csi_repo }}/config/default'
+            | sed 's|image: quay.io/samzhu/alibaba-cloud-csi-operator:.*|image: {{ csi_operator_img }}|'
+          delegate_to: local
+          register: csi_rendered
           changed_when: false
-      rescue:
-        - name: "08 — collect why the CSI operator is not Available"
+
+        - name: Verify rendered CSI image
+          ansible.builtin.assert:
+            that: "('image: ' ~ csi_operator_img) in csi_rendered.stdout_lines | map('trim') | list"
+
+        - name: Apply CSI operator
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n,
-                   alibaba-cloud-csi-operator-system, get, pods, -o, wide]
-          register: _csi_op_pods
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+          args:
+            stdin: "{{ csi_rendered.stdout }}"
+          register: csi_apply
+          changed_when: "'unchanged' not in csi_apply.stdout"
+
+        # ── Air-gap: point CSI operand (sidecar) images at the mirror ─────────────
+        # The operator defaults its external CSI sidecars to upstream
+        # registry.k8s.io/sig-storage digests (so a direct / operatorhub.io install
+        # works on vanilla Kubernetes). On the air-gap path the mirror serves these
+        # under registry.cn-hangzhou.aliyuncs.com/acs/<name>:<tag> (04-prepare-mirror
+        # Group A in-region + Group B cross-border re-tag), and the cluster's IDMS/ITMS
+        # redirects acs/* → mirror. Override the operator's RELATED_IMAGE_* env to those
+        # acs refs so the sidecars resolve via the mirror. No-op on non-air-gap clusters.
+        - name: Air-gap — override CSI operand images via RELATED_IMAGE_* env
+          when: mirror_private_ip is defined and (mirror_private_ip | string | length) > 0
+          ansible.builtin.command:
+            argv:
+              - oc
+              - --kubeconfig
+              - "{{ kubeconfig_file }}"
+              - -n
+              - alibaba-cloud-csi-operator-system
+              - set
+              - env
+              - deployment/alibaba-cloud-csi-operator-controller-manager
+              - RELATED_IMAGE_CSI_PROVISIONER=registry.cn-hangzhou.aliyuncs.com/acs/csi-provisioner:v3.5.0
+              - RELATED_IMAGE_CSI_ATTACHER=registry.cn-hangzhou.aliyuncs.com/acs/csi-attacher:v4.3.0
+              - RELATED_IMAGE_CSI_RESIZER=registry.cn-hangzhou.aliyuncs.com/acs/csi-resizer:v1.8.0
+              - RELATED_IMAGE_CSI_SNAPSHOTTER=registry.cn-hangzhou.aliyuncs.com/acs/csi-snapshotter:v6.3.0
+              - RELATED_IMAGE_CSI_NODE_DRIVER_REGISTRAR=registry.cn-hangzhou.aliyuncs.com/acs/csi-node-driver-registrar:v2.8.0
+              - RELATED_IMAGE_LIVENESSPROBE=registry.cn-hangzhou.aliyuncs.com/acs/livenessprobe:v2.10.0
+          register: csi_relimg_env
+          changed_when: "'updated' in csi_relimg_env.stdout"
+
+        # The CR below is inert without the operator: it is the operator that turns
+        # spec.disk.storageClasses into StorageClasses. Applying the CR while the
+        # operator is down SUCCEEDS, reconciles nothing, and the failure then surfaces
+        # five minutes later at the StorageClass guard — which reports a StorageClass
+        # problem. Replacing classes
+        # cannot help when nothing was ever created. That is what happened on
+        # 2026-09-08: the operator sat in ImagePullBackOff behind a registries.conf
+        # rollout that had not reached any node yet, and the guard blamed the classes.
+        # Fail here instead, where the cause is, and say what the operator is doing.
+        - name: "08 — the CSI operator must be running before its CR means anything"
+          block:
+            - name: "08 — wait for the CSI operator rollout"
+              ansible.builtin.command:
+                argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n,
+                       alibaba-cloud-csi-operator-system, rollout, status,
+                       deployment/alibaba-cloud-csi-operator-controller-manager,
+                       "--timeout={{ csi_operator_rollout_timeout | default('300s') }}"]
+              changed_when: false
+          rescue:
+            - name: "08 — collect why the CSI operator is not Available"
+              ansible.builtin.command:
+                argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n,
+                       alibaba-cloud-csi-operator-system, get, pods, -o, wide]
+              register: _csi_op_pods
+              changed_when: false
+              failed_when: false
+
+            - name: "08 — the CSI operator never became Available"
+              ansible.builtin.fail:
+                msg: |
+                  The CSI operator deployment did not become Available, so nothing
+                  downstream of it can work: the CR would apply cleanly, create no
+                  StorageClasses, and provision no volumes.
+
+                  {{ _csi_op_pods.stdout | default('(could not list pods)') }}
+
+                  ImagePullBackOff on a {{ mirror_private_ip | default('mirror') }}
+                  image usually means the IDMS/ITMS has not reached the nodes yet —
+                  check `oc get mcp` for a pool still updating, and see
+                  tasks/wait_for_mirror_config.yml.
+
+        - name: Wait for AlibabaCloudCSIDriver CRD Established
+          ansible.builtin.command:
+            argv:
+              - oc
+              - --kubeconfig
+              - "{{ kubeconfig_file }}"
+              - wait
+              - --for=condition=Established
+              - --timeout=120s
+              - crd/alibabacloudcsidrivers.csi.alibabacloud.com
+          changed_when: false
+
+        - name: Require protection before disabling an existing driver
+          ansible.builtin.include_tasks: ../tasks/csi_protection.yml
+          when: not (csi_disk_enabled | default(true) | bool) or not (csi_nas_enabled | default(true) | bool) or not (nas_available | default(true) | bool)
+          vars:
+            _allow_initial_install: true
+
+        - name: Apply CSI driver CR
+          # Rendered as a template (lookup runs on the operator host) so spec.ecsEndpoint
+          # picks up the cluster region from state.yml; piped to the jump host's oc.
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+          args:
+            stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/04-csi-driver-cr.yaml') }}"
+          register: csi_cr
+          changed_when: "'unchanged' not in csi_cr.stdout"
+
+        - name: "08 — read the CR back (authoritative for the comparison below)"
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver,
+                   cluster, -o, json]
+          register: csi_cr_readback
+          changed_when: false
+
+        - name: Surface lifecycle failures on protected releases
+          ansible.builtin.include_tasks: ../tasks/csi_wait.yml
+          when: "'csi.alibabacloud.com/storage-protection' in ((csi_cr_readback.stdout | from_json).metadata.finalizers | default([]))"
+
+        # Wait before judging.  On a fresh install the CR has only just been applied
+        # and the operator has not reconciled the StorageClasses into existence yet —
+        # "absent" then means "not created YET", not "configured but not in effect".
+        # Without this the check races the operator and fails an install that is
+        # perfectly fine: the classes appeared, with the right category, seconds
+        # later.  A check meant to catch silent no-ops must not invent loud ones.
+        - name: "08 — wait for the operator to reconcile the disk StorageClasses"
+          when: csi_disk_enabled | default(true) | bool
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass, -o, json]
+          register: _sc_settle
+          changed_when: false
+          retries: "{{ csi_storageclass_settle_retries | default(30) }}"
+          delay: 10
+          # No {{ }} here: a conditional is already an expression.  Wrapped, Ansible
+          # warns and evaluates the rendered *string* — which is how a check like
+          # this quietly becomes always-true and stops guarding anything.
+          until: >-
+            ((_sc_settle.stdout | default('{}') | from_json)['items'] | default([]))
+            | selectattr('metadata.name', 'in', _decl_names) | list | length
+            == (_decl_names | length)
+          failed_when: false
+          vars:
+            _decl_names: >-
+              {{ (((csi_cr_readback.stdout | default('{}') | from_json).spec | default({})).disk.storageClasses
+                  | default([])) | map(attribute='name') | list }}
+
+        - name: "08 — read back the disk StorageClasses against the CR"
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass, -o, json]
+          register: _sc_readback
+          changed_when: false
+
+        - name: Check the declared classes without destructive recreation
+          when: csi_disk_enabled | default(true) | bool
+          ansible.builtin.include_tasks: ../tasks/check_disk_classes.yml
+
+        # The CSI driver otherwise authenticates with the node RAM role's STS token,
+        # and on Apsara its DescribeSnapshots then comes back empty — which the
+        # driver's waiter reads as "snapshot gone" and turns into a nil dereference
+        # that takes the whole driver down.  The same call with a static AccessKey
+        # returns the snapshot correctly, and the provider chain puts env AK/SK ahead
+        # of the RAM role, so pointing the driver at a key moves it off the token.
+        #
+        # In a Secret rather than the CR: extraEnv accepts secretKeyRef precisely so
+        # credentials do not sit in plain text in a cluster-scoped object.
+        - name: "08 — credentials Secret for the CSI driver (apsara)"
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+            stdin: >-
+              {{ {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+                  'metadata': {'name': 'alibaba-csi-creds', 'namespace': 'kube-system'},
+                  'data': {'access_key_id': capa_ak | b64encode,
+                           'access_key_secret': capa_sk | b64encode}
+                 } | to_json }}
+          register: _csi_creds
+          changed_when: "'configured' in _csi_creds.stdout or 'created' in _csi_creds.stdout"
+          no_log: true
+          when: (cloud_platform | default('public')) == 'apsara'
+
+        # ── NAS StorageClass (filesystem-mode dynamic provisioning) ───────────────
+        # The CR sets nas.storageClasses=[] so the operator deploys the NAS driver but
+        # creates no StorageClass — a provisionable NAS SC needs cluster-network params
+        # the operator can't know. Apply it here, filled from state.yml's vpc/vSwitch/
+        # zone. Gated on those being present, so it is a safe no-op if state lacks them
+        # (NAS just stays unprovisioned; the deploy never fails). StorageClass params
+        # are immutable, so this is created once; delete the SC to change params.
+
+        # The CCM manifest is baked into the agent ISO at install time, so it cannot
+        # carry credentials — the same reason the CSI driver's live in a Secret.  The
+        # namespace is created by that manifest, so this runs after it exists; on a
+        # fresh install the CCM pod waits in CreateContainerConfigError until this
+        # lands, which is visible and self-explanatory rather than silent.
+        - name: "08 — credentials Secret for the CCM (apsara)"
+          ansible.builtin.include_tasks: ../tasks/ccm_credentials_secret.yml
+          vars:
+            ccm_secret_caller: "08"
+            # 08 runs whether or not the CCM was ever deployed, so a missing
+            # namespace is expected rather than a failure.
+            _ccm_secret_optional: true
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - ccm_enabled | default(false) | bool
+            - ccm_static_credentials | default(true) | bool
+        # ── NAS access group ─────────────────────────────────────────────────────
+        # CreateMountTarget requires an access group, and the driver defaults to
+        # DEFAULT_VPC_GROUP_NAME — a group the PUBLIC cloud pre-creates for every
+        # account. This Apsara deployment pre-creates nothing: DescribeAccessGroups
+        # on ste2 returns zero groups, so every NAS provision failed with
+        #
+        #   The specified AccessGroup does not exist.
+        #
+        # and the PVC sat Pending with that message buried in an event. An access
+        # group with no rules also denies everything, so the rule matters as much as
+        # the group: without it the filesystem is created, the mount target is
+        # created, and the mount then hangs.
+        #
+        # Public cloud keeps the driver default untouched — these tasks are apsara-
+        # only, and the StorageClass omits accessGroupName there exactly as before.
+        - name: "08 — does this deployment have the NAS access group?"
+          ansible.builtin.command:
+            argv: ["{{ cloud_cli }}", nas, DescribeAccessGroups, --RegionId, "{{ region }}",
+                   --profile, "{{ aliyun_profile }}"]
+          register: _nas_ag_q
+          changed_when: false
+          failed_when: false
+          # Cloud calls run on the operator host, never on the jump host: cloud_env
+          # and the apsara-rpc shim live there. Without this, cloudcli sees no
+          # CLOUD_PLATFORM, falls back to the public-cloud path, and dies on
+          # `execvp("aliyun")` — a jump host has no aliyun CLI.
+          delegate_to: local
+          environment: "{{ cloud_env | default({}) }}"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+
+        # No --Description. "openshift cluster1" was rejected with
+        # InvalidParameter.Description, and the rule behind that could not be
+        # isolated: with AccessGroupName omitted the gateway accepts every
+        # description tried, including that one, so it is only validated in
+        # combination and this deployment documents no rule for it. Description is
+        # optional and buys nothing, so it goes rather than being guessed at.
+        # Exact name match, not a substring of the raw JSON: "cluster1-nas" appears
+        # inside "cluster1-nas-old" too, and a group called "x-cluster1-nas" would
+        # have suppressed creation of the one we actually need.
+        - name: "08 — is a group of that exact name already there?"
+          ansible.builtin.set_fact:
+            _nas_ag_existing: >-
+              {{ ((_nas_ag_q.stdout | default('{}') | from_json).AccessGroups | default({})).AccessGroup | default([])
+                 | selectattr('AccessGroupName', 'equalto', nas_access_group_name) | list }}
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+
+        - name: "08 — create the NAS access group when it is missing"
+          ansible.builtin.command:
+            argv: ["{{ cloud_cli }}", nas, CreateAccessGroup, --RegionId, "{{ region }}",
+                   --AccessGroupName, "{{ nas_access_group_name }}",
+                   --AccessGroupType, Vpc,
+                   --profile, "{{ aliyun_profile }}"]
+          register: _nas_ag_new
+          changed_when: true
+          delegate_to: local
+          environment: "{{ cloud_env | default({}) }}"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - (_nas_ag_existing | default([])) | length == 0
+
+        # Record it ONLY when this run actually created it. 08 skips creation when a
+        # group of that name already exists, which on a shared deployment may well be
+        # somebody else's — teardown must delete what we made, never what we merely
+        # used. Nothing on the object itself can tell the two apart: the name is
+        # generic (<cluster>-nas, and cluster_name defaults to "cluster1"), the rule
+        # is the VPC CIDR that every deployment uses, and the description is empty
+        # because the gateway rejected the one we tried to set (#54). Provenance has
+        # to be recorded at creation or it does not exist.
+        - name: "08 — remember that WE created this access group"
+          ansible.builtin.include_tasks: ../tasks/save_state.yml
+          vars:
+            new_state:
+              nas_access_group_created: "{{ nas_access_group_name }}"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - _nas_ag_new.changed | default(false)
+
+        # A pre-existing group of the same name is NOT automatically ours, and
+        # adopting it silently means mounting this cluster's volumes under rules
+        # nobody here wrote — too permissive is a security problem, too narrow is a
+        # mount that hangs, and neither says anything. So look at the rules before
+        # accepting it, and be explicit about what was decided.
+        - name: "08 — read the rules of the group we would be adopting"
+          ansible.builtin.command:
+            argv: ["{{ cloud_cli }}", nas, DescribeAccessRules, --RegionId, "{{ region }}",
+                   --AccessGroupName, "{{ nas_access_group_name }}",
+                   --profile, "{{ aliyun_profile }}"]
+          register: _nas_ag_rules
+          changed_when: false
+          failed_when: false
+          delegate_to: local
+          environment: "{{ cloud_env | default({}) }}"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - (_nas_ag_existing | default([])) | length > 0
+
+        - name: "08 — an adopted group must actually admit this cluster"
+          ansible.builtin.assert:
+            that:
+              - ((_nas_ag_rules.stdout | default('{}') | from_json).AccessRules | default({})).AccessRule | default([])
+                | selectattr('SourceCidrIp', 'equalto', (mirror_vpc_cidr | default(vpc_cidr)))
+                | selectattr('RWAccess', 'equalto', 'RDWR') | list | length > 0
+            fail_msg: >-
+              A NAS access group named {{ nas_access_group_name }} already exists, but none
+              of its rules gives {{ mirror_vpc_cidr | default(vpc_cidr) }} RDWR access, so
+              mounting under it would hang rather than fail. It is not ours to change —
+              on a shared deployment a name like this can belong to anyone, and nothing on
+              the object says who made it. Either point nas_access_group_name at a name
+              this cluster owns, or have whoever owns that group add the rule.
+            quiet: true
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - (_nas_ag_existing | default([])) | length > 0
+
+        - name: "08 — adopting a pre-existing access group"
+          ansible.builtin.debug:
+            msg: >-
+              Using the existing NAS access group {{ nas_access_group_name }}: its rules
+              admit {{ mirror_vpc_cidr | default(vpc_cidr) }} RDWR. This run did not create
+              it, so teardown will NOT delete it.
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - (_nas_ag_existing | default([])) | length > 0
+
+        # Record it ONLY when this run actually created it. 08 skips creation when a
+        # group of that name already exists, which on a shared deployment may well be
+        # somebody else's — teardown must delete what we made, never what we merely
+        # used. Nothing on the object itself can tell the two apart: the name is
+        # generic (<cluster>-nas, and cluster_name defaults to "cluster1"), the rule
+        # is the VPC CIDR that every deployment uses, and the description is empty
+        # because the gateway rejected the one we tried to set (#54). Provenance has
+        # to be recorded at creation or it does not exist.
+        - name: "08 — remember that WE created this access group"
+          ansible.builtin.include_tasks: ../tasks/save_state.yml
+          vars:
+            new_state:
+              nas_access_group_created: "{{ nas_access_group_name }}"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - _nas_ag_new.changed | default(false)
+
+        # A group with no rule denies every client. Scope it to the cluster VPC.
+        - name: "08 — allow the cluster VPC to mount (access rule)"
+          ansible.builtin.command:
+            argv: ["{{ cloud_cli }}", nas, CreateAccessRule, --RegionId, "{{ region }}",
+                   --AccessGroupName, "{{ nas_access_group_name }}",
+                   --SourceCidrIp, "{{ mirror_vpc_cidr | default(vpc_cidr) }}",
+                   --RWAccessType, RDWR, --UserAccessType, no_squash, --Priority, "1",
+                   --profile, "{{ aliyun_profile }}"]
+          register: _nas_rule_new
+          changed_when: true
+          delegate_to: local
+          environment: "{{ cloud_env | default({}) }}"
+          failed_when:
+            - _nas_rule_new.rc != 0
+            - "'AlreadyExist' not in (_nas_rule_new.stderr | default('') ~ _nas_rule_new.stdout | default(''))"
+          when:
+            - (cloud_platform | default('public')) == 'apsara'
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - _nas_ag_new.changed | default(false)
+
+        # NAS is externally managed. Never delete a class to change its parameters.
+        - name: "08 — read the live NAS StorageClass parameters"
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass,
+                   "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}{{ csi_nas_class_suffix | default('') }}",
+                   -o, "jsonpath={.parameters.accessGroupName}|{.parameters.storageType}"]
+          register: _nas_sc_live
           changed_when: false
           failed_when: false
 
-        - name: "08 — the CSI operator never became Available"
-          ansible.builtin.fail:
-            msg: |
-              The CSI operator deployment did not become Available, so nothing
-              downstream of it can work: the CR would apply cleanly, create no
-              StorageClasses, and provision no volumes.
+        - name: "08 — does it match what this run would apply?"
+          ansible.builtin.set_fact:
+            _nas_sc_drift: >-
+              {{ (_nas_sc_live.rc | default(1)) == 0
+                 and (_nas_sc_live.stdout | default('')) !=
+                     ((nas_access_group_name if (cloud_platform | default('public')) == 'apsara' else '')
+                      ~ '|' ~ (nas_storage_type | default('Performance'))) }}
 
-              {{ _csi_op_pods.stdout | default('(could not list pods)') }}
-
-              ImagePullBackOff on a {{ mirror_private_ip | default('mirror') }}
-              image usually means the IDMS/ITMS has not reached the nodes yet —
-              check `oc get mcp` for a pool still updating, and see
-              tasks/wait_for_mirror_config.yml.
-
-    - name: Wait for AlibabaCloudCSIDriver CRD Established
-      ansible.builtin.command:
-        argv:
-          - oc
-          - --kubeconfig
-          - "{{ kubeconfig_file }}"
-          - wait
-          - --for=condition=Established
-          - --timeout=120s
-          - crd/alibabacloudcsidrivers.csi.alibabacloud.com
-      changed_when: false
-
-    - name: Apply CSI driver CR
-      # Rendered as a template (lookup runs on the operator host) so spec.ecsEndpoint
-      # picks up the cluster region from state.yml; piped to the jump host's oc.
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/04-csi-driver-cr.yaml') }}"
-      register: csi_cr
-      changed_when: "'unchanged' not in csi_cr.stdout"
-
-    - name: "08 — read the CR back (authoritative for the comparison below)"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver,
-               cluster, -o, json]
-      register: csi_cr_readback
-      changed_when: false
-
-    # A StorageClass's parameters are IMMUTABLE, so the operator cannot move an
-    # existing class onto a new disk category — it leaves the old one in place and
-    # says nothing.  Changing system_disk_category therefore updated the CR, went
-    # green everywhere, and left the cluster provisioning the old category: the
-    # same "configured but not in effect" trap as the stale agent image and the
-    # leftover openshift/ manifests.  Compare and refuse to pass silently.
-    # Wait before judging.  On a fresh install the CR has only just been applied
-    # and the operator has not reconciled the StorageClasses into existence yet —
-    # "absent" then means "not created YET", not "configured but not in effect".
-    # Without this the check races the operator and fails an install that is
-    # perfectly fine: the classes appeared, with the right category, seconds
-    # later.  A check meant to catch silent no-ops must not invent loud ones.
-    - name: "08 — wait for the operator to reconcile the disk StorageClasses"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass, -o, json]
-      register: _sc_settle
-      changed_when: false
-      retries: "{{ csi_storageclass_settle_retries | default(30) }}"
-      delay: 10
-      # No {{ }} here: a conditional is already an expression.  Wrapped, Ansible
-      # warns and evaluates the rendered *string* — which is how a check like
-      # this quietly becomes always-true and stops guarding anything.
-      until: >-
-        ((_sc_settle.stdout | default('{}') | from_json)['items'] | default([]))
-        | selectattr('metadata.name', 'in', _decl_names) | list | length
-        == (_decl_names | length)
-      failed_when: false
-      vars:
-        _decl_names: >-
-          {{ (((csi_cr_readback.stdout | default('{}') | from_json).spec | default({})).disk.storageClasses
-              | default([])) | map(attribute='name') | list }}
-
-    - name: "08 — read back the disk StorageClasses against the CR"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass, -o, json]
-      register: _sc_readback
-      changed_when: false
-
-    # What the CR declares.  ['items'] / explicit keys throughout — on a dict,
-    # .items resolves to the builtin method, which is how this check first died.
-    - name: "08 — what the CR declares vs what the cluster has"
-      ansible.builtin.set_fact:
-        _sc_decl_names: "{{ _decl | map(attribute='name') | list }}"
-        _sc_decl_types: "{{ _decl | map(attribute='type') | list }}"
-        _sc_live_names: "{{ _live | map(attribute='metadata.name') | list }}"
-      vars:
-        _decl: "{{ ((csi_cr_readback.stdout | default('{}') | from_json).spec | default({})).disk.storageClasses | default([]) }}"
-        _live: "{{ (_sc_readback.stdout | from_json)['items'] | selectattr('parameters.type', 'defined') | list }}"
-
-    # Two ways the cluster can disagree with the CR, both silent:
-    #   drifted — the class exists with the previous disk category.  Parameters
-    #     are IMMUTABLE, so the operator cannot update it in place; it leaves the
-    #     old one and says nothing.
-    #   missing — declared but absent (e.g. deleted to fix drift).  The operator
-    #     creates classes only while reconciling the CR, and deleting one does
-    #     not trigger that, so it simply stays gone.
-    # Checking only the first is what let an empty result read as "all fine"
-    # while in fact all three classes had vanished.
-    - name: "08 — find drifted and missing disk StorageClasses"
-      ansible.builtin.set_fact:
-        _sc_drift: >-
-          {{ (_sc_readback.stdout | from_json)['items']
-             | selectattr('parameters.type', 'defined')
-             | selectattr('metadata.name', 'in', _sc_decl_names)
-             | rejectattr('parameters.type', 'in', _sc_decl_types)
-             | map(attribute='metadata.name') | list }}
-        _sc_missing: "{{ _sc_decl_names | reject('in', _sc_live_names) | list }}"
-
-    - name: "08 — reconcile the disk StorageClasses with the CR"
-      when: (_sc_drift | length > 0) or (_sc_missing | length > 0)
-      block:
-        - name: "08 — the disk StorageClasses do not match the CR"
+        - name: "08 — a stale NAS StorageClass cannot be updated in place"
           ansible.builtin.assert:
-            that: false
-            # Two causes, two different remedies. Offering the drift remedy for
-            # a missing class sends the next person to delete classes that are
-            # not there and wait again on an operator that never reconciled —
-            # which is exactly the wrong move when the operator itself is down.
+            that: not (_nas_sc_drift | bool)
             fail_msg: >-
-              {% if _sc_drift | length %}{{ _sc_drift | join(', ') }} still carry the
-              previous disk category (parameters are immutable, so the operator
-              cannot update them in place). Re-run with
-              csi_storageclass_recreate=true to delete them and nudge the
-              operator into recreating them.{% endif %}
-              {% if _sc_missing | length %}{{ _sc_missing | join(', ') }} are declared
-              in the CR but absent from the cluster. The operator creates classes
-              only while reconciling the CR, so the reconcile never produced them
-              — look at the operator itself
-              (oc -n alibaba-cloud-csi-operator-system get pods, then its log)
-              before touching any class. csi_storageclass_recreate does NOT help
-              here: it deletes drifted classes, and there is nothing to
-              delete.{% endif %}
-              The cluster would keep provisioning the old category, or nothing at
-              all, while every task here reports success.
-          when: not (csi_storageclass_recreate | default(false) | bool)
+              alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}{{ csi_nas_class_suffix | default('') }} exists with
+              parameters "{{ _nas_sc_live.stdout | default('') }}" but this run would apply
+              "{{ (nas_access_group_name if (cloud_platform | default('public')) == 'apsara' else '') }}|{{ nas_storage_type | default('Performance') }}"
+              (accessGroupName|storageType). StorageClass parameters are immutable, so it
+              requires a new csi_nas_class_suffix and consumer migration.
+            quiet: true
+          when:
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - nas_vpc_id | default('') | length > 0
 
-        - name: "08 — delete the drifted StorageClasses (they hold no data)"
+        - name: Apply NAS StorageClass (filesystem-mode, dynamic provisioning)
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, storageclass, "{{ item }}"]
-          loop: "{{ _sc_drift }}"
-          changed_when: true
-
-        # Deleting a StorageClass does not make the operator notice: it reconciles
-        # on CR changes, so the classes stay gone until something touches the CR.
-        - name: "08 — nudge the CSI operator into reconciling"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", annotate,
-                   alibabacloudcsidriver, cluster, --overwrite,
-                   "csi.alibabacloud.com/reconciled-by-ansible={{ lookup('pipe', 'date -u +%FT%TZ') }}"]
-          changed_when: true
-
-        - name: "08 — wait for every declared StorageClass to exist with the CR's category"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass, -o, json]
-          register: _sc_recheck
-          changed_when: false
-          retries: 30
-          delay: 5
-          until: >-
-            {{ ((_sc_recheck.stdout | default('{}') | from_json)['items'] | default([]))
-               | selectattr('parameters.type', 'defined')
-               | selectattr('metadata.name', 'in', _sc_decl_names)
-               | selectattr('parameters.type', 'in', _sc_decl_types)
-               | list | length == (_sc_decl_names | length) }}
-
-    # The CSI driver otherwise authenticates with the node RAM role's STS token,
-    # and on Apsara its DescribeSnapshots then comes back empty — which the
-    # driver's waiter reads as "snapshot gone" and turns into a nil dereference
-    # that takes the whole driver down.  The same call with a static AccessKey
-    # returns the snapshot correctly, and the provider chain puts env AK/SK ahead
-    # of the RAM role, so pointing the driver at a key moves it off the token.
-    #
-    # In a Secret rather than the CR: extraEnv accepts secretKeyRef precisely so
-    # credentials do not sit in plain text in a cluster-scoped object.
-    - name: "08 — credentials Secret for the CSI driver (apsara)"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-        stdin: >-
-          {{ {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
-              'metadata': {'name': 'alibaba-csi-creds', 'namespace': 'kube-system'},
-              'data': {'access_key_id': capa_ak | b64encode,
-                       'access_key_secret': capa_sk | b64encode}
-             } | to_json }}
-      register: _csi_creds
-      changed_when: "'configured' in _csi_creds.stdout or 'created' in _csi_creds.stdout"
-      no_log: true
-      when: (cloud_platform | default('public')) == 'apsara'
-
-    # ── NAS StorageClass (filesystem-mode dynamic provisioning) ───────────────
-    # The CR sets nas.storageClasses=[] so the operator deploys the NAS driver but
-    # creates no StorageClass — a provisionable NAS SC needs cluster-network params
-    # the operator can't know. Apply it here, filled from state.yml's vpc/vSwitch/
-    # zone. Gated on those being present, so it is a safe no-op if state lacks them
-    # (NAS just stays unprovisioned; the deploy never fails). StorageClass params
-    # are immutable, so this is created once; delete the SC to change params.
-
-    # The CCM manifest is baked into the agent ISO at install time, so it cannot
-    # carry credentials — the same reason the CSI driver's live in a Secret.  The
-    # namespace is created by that manifest, so this runs after it exists; on a
-    # fresh install the CCM pod waits in CreateContainerConfigError until this
-    # lands, which is visible and self-explanatory rather than silent.
-    - name: "08 — credentials Secret for the CCM (apsara)"
-      ansible.builtin.include_tasks: ../tasks/ccm_credentials_secret.yml
-      vars:
-        ccm_secret_caller: "08"
-        # 08 runs whether or not the CCM was ever deployed, so a missing
-        # namespace is expected rather than a failure.
-        _ccm_secret_optional: true
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - ccm_enabled | default(false) | bool
-        - ccm_static_credentials | default(true) | bool
-    # ── NAS access group ─────────────────────────────────────────────────────
-    # CreateMountTarget requires an access group, and the driver defaults to
-    # DEFAULT_VPC_GROUP_NAME — a group the PUBLIC cloud pre-creates for every
-    # account. This Apsara deployment pre-creates nothing: DescribeAccessGroups
-    # on ste2 returns zero groups, so every NAS provision failed with
-    #
-    #   The specified AccessGroup does not exist.
-    #
-    # and the PVC sat Pending with that message buried in an event. An access
-    # group with no rules also denies everything, so the rule matters as much as
-    # the group: without it the filesystem is created, the mount target is
-    # created, and the mount then hangs.
-    #
-    # Public cloud keeps the driver default untouched — these tasks are apsara-
-    # only, and the StorageClass omits accessGroupName there exactly as before.
-    - name: "08 — does this deployment have the NAS access group?"
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, DescribeAccessGroups, --RegionId, "{{ region }}",
-               --profile, "{{ aliyun_profile }}"]
-      register: _nas_ag_q
-      changed_when: false
-      failed_when: false
-      # Cloud calls run on the operator host, never on the jump host: cloud_env
-      # and the apsara-rpc shim live there. Without this, cloudcli sees no
-      # CLOUD_PLATFORM, falls back to the public-cloud path, and dies on
-      # `execvp("aliyun")` — a jump host has no aliyun CLI.
-      delegate_to: local
-      environment: "{{ cloud_env | default({}) }}"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-
-    # No --Description. "openshift cluster1" was rejected with
-    # InvalidParameter.Description, and the rule behind that could not be
-    # isolated: with AccessGroupName omitted the gateway accepts every
-    # description tried, including that one, so it is only validated in
-    # combination and this deployment documents no rule for it. Description is
-    # optional and buys nothing, so it goes rather than being guessed at.
-    # Exact name match, not a substring of the raw JSON: "cluster1-nas" appears
-    # inside "cluster1-nas-old" too, and a group called "x-cluster1-nas" would
-    # have suppressed creation of the one we actually need.
-    - name: "08 — is a group of that exact name already there?"
-      ansible.builtin.set_fact:
-        _nas_ag_existing: >-
-          {{ ((_nas_ag_q.stdout | default('{}') | from_json).AccessGroups | default({})).AccessGroup | default([])
-             | selectattr('AccessGroupName', 'equalto', nas_access_group_name) | list }}
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-
-    - name: "08 — create the NAS access group when it is missing"
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, CreateAccessGroup, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_name }}",
-               --AccessGroupType, Vpc,
-               --profile, "{{ aliyun_profile }}"]
-      register: _nas_ag_new
-      changed_when: true
-      delegate_to: local
-      environment: "{{ cloud_env | default({}) }}"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-        - (_nas_ag_existing | default([])) | length == 0
-
-    # Record it ONLY when this run actually created it. 08 skips creation when a
-    # group of that name already exists, which on a shared deployment may well be
-    # somebody else's — teardown must delete what we made, never what we merely
-    # used. Nothing on the object itself can tell the two apart: the name is
-    # generic (<cluster>-nas, and cluster_name defaults to "cluster1"), the rule
-    # is the VPC CIDR that every deployment uses, and the description is empty
-    # because the gateway rejected the one we tried to set (#54). Provenance has
-    # to be recorded at creation or it does not exist.
-    - name: "08 — remember that WE created this access group"
-      ansible.builtin.include_tasks: ../tasks/save_state.yml
-      vars:
-        new_state:
-          nas_access_group_created: "{{ nas_access_group_name }}"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - _nas_ag_new.changed | default(false)
-
-    # A pre-existing group of the same name is NOT automatically ours, and
-    # adopting it silently means mounting this cluster's volumes under rules
-    # nobody here wrote — too permissive is a security problem, too narrow is a
-    # mount that hangs, and neither says anything. So look at the rules before
-    # accepting it, and be explicit about what was decided.
-    - name: "08 — read the rules of the group we would be adopting"
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, DescribeAccessRules, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_name }}",
-               --profile, "{{ aliyun_profile }}"]
-      register: _nas_ag_rules
-      changed_when: false
-      failed_when: false
-      delegate_to: local
-      environment: "{{ cloud_env | default({}) }}"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-        - (_nas_ag_existing | default([])) | length > 0
-
-    - name: "08 — an adopted group must actually admit this cluster"
-      ansible.builtin.assert:
-        that:
-          - ((_nas_ag_rules.stdout | default('{}') | from_json).AccessRules | default({})).AccessRule | default([])
-            | selectattr('SourceCidrIp', 'equalto', (mirror_vpc_cidr | default(vpc_cidr)))
-            | selectattr('RWAccess', 'equalto', 'RDWR') | list | length > 0
-        fail_msg: >-
-          A NAS access group named {{ nas_access_group_name }} already exists, but none
-          of its rules gives {{ mirror_vpc_cidr | default(vpc_cidr) }} RDWR access, so
-          mounting under it would hang rather than fail. It is not ours to change —
-          on a shared deployment a name like this can belong to anyone, and nothing on
-          the object says who made it. Either point nas_access_group_name at a name
-          this cluster owns, or have whoever owns that group add the rule.
-        quiet: true
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-        - (_nas_ag_existing | default([])) | length > 0
-
-    - name: "08 — adopting a pre-existing access group"
-      ansible.builtin.debug:
-        msg: >-
-          Using the existing NAS access group {{ nas_access_group_name }}: its rules
-          admit {{ mirror_vpc_cidr | default(vpc_cidr) }} RDWR. This run did not create
-          it, so teardown will NOT delete it.
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-        - (_nas_ag_existing | default([])) | length > 0
-
-    # Record it ONLY when this run actually created it. 08 skips creation when a
-    # group of that name already exists, which on a shared deployment may well be
-    # somebody else's — teardown must delete what we made, never what we merely
-    # used. Nothing on the object itself can tell the two apart: the name is
-    # generic (<cluster>-nas, and cluster_name defaults to "cluster1"), the rule
-    # is the VPC CIDR that every deployment uses, and the description is empty
-    # because the gateway rejected the one we tried to set (#54). Provenance has
-    # to be recorded at creation or it does not exist.
-    - name: "08 — remember that WE created this access group"
-      ansible.builtin.include_tasks: ../tasks/save_state.yml
-      vars:
-        new_state:
-          nas_access_group_created: "{{ nas_access_group_name }}"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - _nas_ag_new.changed | default(false)
-
-    # A group with no rule denies every client. Scope it to the cluster VPC.
-    - name: "08 — allow the cluster VPC to mount (access rule)"
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, CreateAccessRule, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_name }}",
-               --SourceCidrIp, "{{ mirror_vpc_cidr | default(vpc_cidr) }}",
-               --RWAccessType, RDWR, --UserAccessType, no_squash, --Priority, "1",
-               --profile, "{{ aliyun_profile }}"]
-      register: _nas_rule_new
-      changed_when: true
-      delegate_to: local
-      environment: "{{ cloud_env | default({}) }}"
-      failed_when:
-        - _nas_rule_new.rc != 0
-        - "'AlreadyExist' not in (_nas_rule_new.stderr | default('') ~ _nas_rule_new.stdout | default(''))"
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - nas_available | default(true) | bool
-        - _nas_ag_new.changed | default(false)
-
-    # StorageClass parameters are immutable, and this class is applied here
-    # rather than by the operator — so it is outside csi_storageclass_recreate's
-    # drift handling, which only covers the disk classes the CR renders. Adding
-    # accessGroupName to an existing class therefore failed with the raw
-    #
-    #   The StorageClass "alicloud-nas-capacity" is invalid:
-    #   parameters: Forbidden: updates to parameters are forbidden.
-    #
-    # which says what the API refused but not what to do about it. Compare first,
-    # and either recreate deliberately or say plainly what is stale and why.
-    - name: "08 — read the live NAS StorageClass parameters"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, storageclass,
-               "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}",
-               -o, "jsonpath={.parameters.accessGroupName}|{.parameters.storageType}"]
-      register: _nas_sc_live
-      changed_when: false
-      failed_when: false
-
-    - name: "08 — does it match what this run would apply?"
-      ansible.builtin.set_fact:
-        _nas_sc_drift: >-
-          {{ (_nas_sc_live.rc | default(1)) == 0
-             and (_nas_sc_live.stdout | default('')) !=
-                 ((nas_access_group_name if (cloud_platform | default('public')) == 'apsara' else '')
-                  ~ '|' ~ (nas_storage_type | default('Performance'))) }}
-
-    - name: "08 — a stale NAS StorageClass cannot be updated in place"
-      ansible.builtin.assert:
-        that: not (_nas_sc_drift | bool) or (csi_storageclass_recreate | default(false) | bool)
-        fail_msg: >-
-          alicloud-nas-{{ nas_storage_type | default('Performance') | lower }} exists with
-          parameters "{{ _nas_sc_live.stdout | default('') }}" but this run would apply
-          "{{ (nas_access_group_name if (cloud_platform | default('public')) == 'apsara' else '') }}|{{ nas_storage_type | default('Performance') }}"
-          (accessGroupName|storageType). StorageClass parameters are immutable, so it
-          has to be deleted and recreated — a StorageClass holds no data and existing
-          PVs keep working. Re-run with csi_storageclass_recreate=true.
-        quiet: true
-      when:
-        - nas_available | default(true) | bool
-        - nas_vpc_id | default('') | length > 0
-
-    - name: "08 — delete the stale NAS StorageClass so it can be recreated"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, storageclass,
-               "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}"]
-      changed_when: true
-      when:
-        - _nas_sc_drift | bool
-        - csi_storageclass_recreate | default(false) | bool
-
-    - name: Apply NAS StorageClass (filesystem-mode, dynamic provisioning)
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: |
-          apiVersion: storage.k8s.io/v1
-          kind: StorageClass
-          metadata:
-            name: "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}"
-          provisioner: nasplugin.csi.alibabacloud.com
-          reclaimPolicy: Delete
-          allowVolumeExpansion: true
-          # Immediate: RWX NAS has no node affinity (unlike WaitForFirstConsumer disk).
-          volumeBindingMode: Immediate
-          parameters:
-            volumeAs: filesystem
-            fileSystemType: standard
-            {{ ('accessGroupName: "' ~ nas_access_group_name ~ '"')
-               if (cloud_platform | default('public')) == 'apsara' else '' }}
-            storageType: "{{ nas_storage_type | default('Performance') }}"
-            regionId: "{{ region }}"
-            zoneId: "{{ nas_zone_id }}"
-            vpcId: "{{ nas_vpc_id }}"
-            vSwitchId: "{{ nas_vsw_id }}"
-      # NOT `nas_sc`: 13 has a play var of that name, and a registered variable is
-      # a host fact that outranks a later play's vars — 13's StorageClass name
-      # became this result dict, and the PVC died on "cannot unmarshal object
-      # into ... storageClassName of type string".  Harmless while each phase ran
-      # in its own ansible process; site-apsara.yml puts them in one.
-      register: _nas_sc_apply
-      changed_when: "'unchanged' not in _nas_sc_apply.stdout"
-      when:
-        # Gate on the service existing before the network params: without this
-        # the class was created on dyz7, where there is no NAS at all, and the
-        # only symptom was 13's RWX check failing with a misleading reason.
-        - nas_available | default(true) | bool
-        - nas_vpc_id | default('') | length > 0
-        - nas_vsw_id | default('') | length > 0
-        - nas_zone_id | default('') | length > 0
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+          args:
+            stdin: |
+              apiVersion: storage.k8s.io/v1
+              kind: StorageClass
+              metadata:
+                name: "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}{{ csi_nas_class_suffix | default('') }}"
+              provisioner: nasplugin.csi.alibabacloud.com
+              reclaimPolicy: Delete
+              allowVolumeExpansion: true
+              # Immediate: RWX NAS has no node affinity (unlike WaitForFirstConsumer disk).
+              volumeBindingMode: Immediate
+              parameters:
+                volumeAs: filesystem
+                fileSystemType: standard
+                {{ ('accessGroupName: "' ~ nas_access_group_name ~ '"')
+                   if (cloud_platform | default('public')) == 'apsara' else '' }}
+                storageType: "{{ nas_storage_type | default('Performance') }}"
+                regionId: "{{ region }}"
+                zoneId: "{{ nas_zone_id }}"
+                vpcId: "{{ nas_vpc_id }}"
+                vSwitchId: "{{ nas_vsw_id }}"
+          # NOT `nas_sc`: 13 has a play var of that name, and a registered variable is
+          # a host fact that outranks a later play's vars — 13's StorageClass name
+          # became this result dict, and the PVC died on "cannot unmarshal object
+          # into ... storageClassName of type string".  Harmless while each phase ran
+          # in its own ansible process; site-apsara.yml puts them in one.
+          register: _nas_sc_apply
+          changed_when: "'unchanged' not in _nas_sc_apply.stdout"
+          when:
+            # Gate on the service existing before the network params: without this
+            # the class was created on dyz7, where there is no NAS at all, and the
+            # only symptom was 13's RWX check failing with a misleading reason.
+            - nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool
+            - nas_vpc_id | default('') | length > 0
+            - nas_vsw_id | default('') | length > 0
+            - nas_zone_id | default('') | length > 0
 
     # ── OADP / OSS backup (optional, opt-in via oadp_enabled) ─────────────────
     # Deploys the OADP operator (OLM Subscription from redhat-operators), then —
@@ -1410,7 +1336,7 @@
     - name: Phase 08 done
       ansible.builtin.debug:
         msg: |
-          ✓ CAPI provider, CSI operator, CSI driver CR all applied
+          ✓ CAPI provider applied. CSI management enabled={{ csi_managed | default(true) | bool }}
             (driven from operator → executed on {{ 'jump host ' ~ ansible_host if (_dh_via_jump | default(false) | bool) else 'the operator host' }}).
 
           {% if oadp_enabled | default(false) | bool %}✓ OADP operator applied{% if oadp_oss_access_key_id | default('') | length > 0 %} + cloud-credentials + DataProtectionApplication (OSS backup → {{ oadp_oss_bucket }}){% else %} (subscription only — set oadp_oss_access_key_id to finish){% endif %}
@@ -1418,7 +1344,7 @@
           Verify{{ ' on the jump host' if (_dh_via_jump | default(false) | bool) else '' }}:
           {% if _dh_via_jump | default(false) | bool %}  ssh root@{{ ansible_host }}
           {% endif %}  oc --kubeconfig=/root/kubeconfig get pods -n capa-system
-            oc --kubeconfig=/root/kubeconfig get pods -n alibaba-cloud-csi-operator-system
+            {% if csi_managed | default(true) | bool %}oc --kubeconfig=/root/kubeconfig get pods -n alibaba-cloud-csi-operator-system{% endif %}
             oc --kubeconfig=/root/kubeconfig get alibabacloudcsidriver cluster -o yaml
             oc --kubeconfig=/root/kubeconfig get storageclass | grep alicloud
           {% if oadp_enabled | default(false) | bool %}  oc --kubeconfig=/root/kubeconfig get dataprotectionapplication -n openshift-adp

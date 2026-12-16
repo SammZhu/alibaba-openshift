@@ -13,11 +13,7 @@
 #
 # Usage:
 #   ansible-playbook playbooks/08b-build-capa-image.yml
-#   Builds capa_build_ref, which defaults to main — the Apsara support was
-#   merged there (#22), so the old apsara-endpoint-support branch is gone.
-#   The tag defaults to <capa_image_tag>-apsara (vars/images.yml), and the base
-#   layer is the currently deployed <capa_image_tag>.
-#   then set capa_image_tag to that tag and re-run 08.
+#   Build the reviewed Apsara commit in vars/images.yml. Run 08b and 08c before 08.
 - name: Build the CAPA provider image on the operator, push to the mirror
   hosts: local
   gather_facts: false
@@ -27,7 +23,7 @@
     - "{{ playbook_dir }}/../vars/images.yml"
   vars:
     capi_repo: "{{ playbook_dir }}/../../../openshift-capi-alicloud"
-    capa_build_ref: "main"             # the Apsara support lives on main since #22
+    capa_build_ref: "{{ capa_apsara_sha }}"
     # Layer onto the image currently deployed, not onto a previous rebuild —
     # otherwise repeated runs stack apsara layers on top of each other.
     capa_base_tag: "{{ capa_image_tag }}"
@@ -43,6 +39,7 @@
         bi_name: 08b
         bi_repo: "{{ capi_repo }}"
         bi_ref: "{{ capa_build_ref }}"
+        bi_build_argv: [make, -B, build]
         bi_binary: bin/manager-linux-amd64
         bi_mirror_repo: "{{ capa_mirror_repo }}"
         bi_base_tag: "{{ capa_base_tag }}"
@@ -53,14 +50,11 @@
     - name: "08b — next steps"
       ansible.builtin.debug:
         msg: |
-          {{ capa_build_tag }} is recorded in state.yml — just run 08, no tag to pass:
+          {{ capa_build_tag }} is recorded in state.yml — complete 08c before 08, no tag to pass:
+            ansible-playbook playbooks/08c-build-csi-operator-image.yml
             ansible-playbook playbooks/08-deploy-post-install.yml
             ansible-playbook playbooks/12-capa-machinedeployment.yml
 
           Passing it by hand is what used to go wrong: 08 needs the CSI operator
           tag too, and a run that overrode only this one reverted the CSI
           operator to its base image.  08 now reads both from state.
-
-          To deploy something other than the recorded build, -e still wins
-          (extra vars outrank everything) — but NOT group_vars, which
-          vars/images.yml outranks and which is therefore silently ignored.

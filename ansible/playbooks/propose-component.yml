@@ -1,0 +1,51 @@
+---
+# Run in a disposable clone or clean review branch. No push or deployment here.
+- name: Prepare one component release for platform review
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  vars:
+    _component_tags:
+      capa: capa_image_tag
+      csi: csi_operator_image_tag
+    _images_file: "{{ playbook_dir }}/../vars/images.yml"
+    _mirror_file: "{{ playbook_dir }}/../../scripts/build-mirror-tarball.sh"
+  tasks:
+    - name: Require a stable release and a full commit
+      ansible.builtin.assert:
+        that:
+          - component in _component_tags
+          - release_tag is match('^v[0-9]+[.][0-9]+[.][0-9]+$')
+          - release_sha is match('^[0-9a-f]{40}$')
+    - name: Load the previous pair
+      ansible.builtin.include_vars:
+        file: "{{ _images_file }}"
+        name: _previous
+    - name: Reject downgrades and retagging
+      ansible.builtin.assert:
+        that:
+          - >-
+            release_tag[1:] is version(_previous[_component_tags[component]][1:], '>', version_type='semver')
+            or (release_tag == _previous[_component_tags[component]] and release_sha == _previous[component ~ '_release_sha'])
+    - name: Record the candidate image and both source pins
+      ansible.builtin.lineinfile:
+        path: "{{ _images_file }}"
+        regexp: "^{{ item.key }}:"
+        line: '{{ item.key }}: "{{ item.value }}"'
+      loop:
+        - {key: "{{ _component_tags[component] }}", value: "{{ release_tag }}"}
+        - {key: "{{ component }}_release_sha", value: "{{ release_sha }}"}
+        - {key: "{{ component }}_apsara_sha", value: "{{ release_sha }}"}
+    - name: Align the standalone mirror fallback
+      ansible.builtin.lineinfile:
+        path: "{{ _mirror_file }}"
+        regexp: "^{{ _mirror_key }}="
+        line: '{{ _mirror_key }}="{{ "$" ~ "{" ~ _mirror_key }}:-{{ _prefix }}{{ release_tag }}}"'
+      vars:
+        _mirror_key: "{{ 'OPENSHIFT_CAPI_IMAGE' if component == 'capa' else 'CSI_OPERATOR_VERSION' }}"
+        _prefix: "{{ _previous.capa_image_repo ~ ':' if component == 'capa' else '' }}"
+    - name: Check both defaults
+      ansible.builtin.command:
+        argv: [python3, "{{ playbook_dir }}/../../scripts/lint-image-tags.py"]
+      changed_when: false

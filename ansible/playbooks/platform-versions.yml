@@ -1,0 +1,8 @@
+---
+- name: Check the platform combination offline
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  tasks:
+    - name: Verify source pins
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml

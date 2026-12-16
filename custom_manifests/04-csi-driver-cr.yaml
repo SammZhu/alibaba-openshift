@@ -1,8 +1,7 @@
 ---
 # AlibabaCloudCSIDriver CR — the singleton instance that tells the operator
 # which CSI drivers to deploy and how to configure them.
-# This CR is injected after the Subscription so the operator is already running.
-# NOTE: The operator itself watches for this CR in kube-system.
+# Phase 08 applies this cluster-scoped CR after the manager rollout.
 #
 # RAM: the node instance RAM role (mirror-stack NodeRamPolicy) already grants the
 # Disk CSI (ecs:*Disk / *Snapshot) and NAS CSI (nas:*FileSystem / *MountTarget)
@@ -11,12 +10,9 @@ apiVersion: csi.alibabacloud.com/v1alpha1
 kind: AlibabaCloudCSIDriver
 metadata:
   name: cluster
-  namespace: kube-system
 {# Disk categories are platform-specific: Apsara has no cloud_essd (it uses
    cloud_pperf), and a StorageClass naming a category the platform does not
-   offer fails only when a PVC is actually provisioned.  The StorageClass NAMES
-   are deliberately left alone — 13-csi-smoke and existing PVCs reference them,
-   so only the category underneath follows the platform. #}
+   offer fails only when a PVC is actually provisioned.  Phase 13 uses the same optional class suffixes. #}
 {% set _csi_type = csi_disk_type | default(system_disk_category | default('cloud_essd')) %}
 {% set _csi_type_cheap = csi_disk_type_cheap | default('cloud_efficiency' if (cloud_platform | default('public')) != 'apsara' else _csi_type) %}
 spec:
@@ -75,12 +71,12 @@ spec:
 {% endif %}
   # Phase 1: Disk (EBS / cloud disk) driver
   disk:
-    enabled: true
+    enabled: {{ 'true' if csi_disk_enabled | default(true) | bool else 'false' }}
     defaultStorageClass: true
     storageClasses:
       # Cluster-wide default StorageClass (first entry + defaultStorageClass: true).
       # Filesystem mode for general container workloads (RWO + Filesystem).
-      - name: alicloud-disk-essd
+      - name: alicloud-disk-essd{{ csi_disk_class_suffix | default('') }}
         type: {{ _csi_type }}
         reclaimPolicy: Delete
         allowVolumeExpansion: true
@@ -88,14 +84,14 @@ spec:
       # OpenShift Virtualization VM OS-disk class — Block mode for raw block device
       # access (best VM I/O, no double filesystem layer). Marked virtDefault so OKV
       # DataVolumes land here by default.
-      - name: alicloud-disk-essd-block
+      - name: alicloud-disk-essd-block{{ csi_disk_class_suffix | default('') }}
         type: {{ _csi_type }}
         reclaimPolicy: Delete
         allowVolumeExpansion: true
         volumeMode: Block
         virtDefault: true
       # Cheaper general-purpose class (cloud_efficiency), Filesystem.
-      - name: alicloud-disk-efficiency
+      - name: alicloud-disk-efficiency{{ csi_disk_class_suffix | default('') }}
         type: {{ _csi_type_cheap }}
         reclaimPolicy: Delete
         allowVolumeExpansion: true
@@ -135,7 +131,7 @@ spec:
     # first PVC on `lookup nas.<region>.aliyuncs.com: no such host`.  Deploying a
     # driver that cannot work just adds a permanently red check, so gate it on
     # the environment actually having the service.  (Public cloud always does.)
-    enabled: {{ 'true' if nas_available | default(true) | bool else 'false' }}
+    enabled: {{ 'true' if nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool else 'false' }}
     storageClasses: []
     storageProfile:
       patch: true
