@@ -71,6 +71,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 _sc_readback={"stdout":json.dumps({"items":live})})
     play("check", **args)
     assert "Unexpected image combination" in play("check", False, capa_image_tag="v9.9.9", **args)
+    selected = yaml.safe_load(lock.read_text())
+    private = dict(cloud_platform="apsara", cloud_env={"ENDPOINT_ECS":"ecs.example"}, region="test",
+                   capa_image_tag=selected["capa_image_tag"]+"-apsara",
+                   csi_operator_image_tag=selected["csi_operator_image_tag"]+"-apsara",
+                   _built={"capa_image_built_sha":selected["capa_apsara_sha"],
+                           "csi_image_built_sha":selected["csi_apsara_sha"]})
+    play("check", **private, **args)
+    private["_built"]["csi_image_built_sha"]="stale"
+    assert "Unexpected image combination" in play("check", False, **private, **args)
     live[0]["parameters"]["type"]="two"
     args["_sc_readback"]={"stdout":json.dumps({"items":live})}
     assert "Missing or incompatible" in play("check", False, **args)

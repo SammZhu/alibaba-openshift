@@ -26,18 +26,8 @@
   changed_when: "'no change' not in _switch_result.stdout"
   when: csi_action | default('inspect') == 'configure'
 
-- name: Wait for the current generation to reconcile
-  ansible.builtin.command:
-    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver, cluster, -o, json]
-  register: _switch_status
-  changed_when: false
-  until:
-    - _live.status.observedGeneration | default(-1) == _live.metadata.generation
-    - _live.status.conditions | default([]) | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1
-  retries: "{{ csi_lifecycle_retries | default(24) }}"
-  delay: 5
-  vars:
-    _live: "{{ _switch_status.stdout | from_json }}"
+- name: Check reconciled switches
+  ansible.builtin.include_tasks: csi_wait.yml
   when: csi_action | default('inspect') == 'configure'
 
 - name: Remove only a previously drained CSI instance

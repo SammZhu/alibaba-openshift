@@ -12,5 +12,10 @@
       - _csi_metadata.deletionTimestamp is not defined
     fail_msg: Verify the operator upgrade and wait for protection before draining CSI.
   vars:
+    _old: "{{ (_csi_owner.stdout | default('{}', true) | from_json).spec | default({}) }}"
     _csi_metadata: "{{ (_csi_owner.stdout | default('{}', true) | from_json).metadata | default({}) }}"
-  when: _csi_owner.stdout | trim | length > 0 or not (_allow_initial_install | default(false) | bool)
+  when: >-
+    not (_allow_initial_install | default(false) | bool) or
+    (_csi_owner.stdout | trim | length > 0 and
+     ((_old.disk.enabled | default(false) and not (csi_disk_enabled | default(true) | bool)) or
+      (_old.nas.enabled | default(false) and not (csi_nas_enabled | default(true) | bool and nas_available | default(true) | bool))))

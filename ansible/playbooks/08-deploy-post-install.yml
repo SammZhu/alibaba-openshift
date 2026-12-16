@@ -654,10 +654,8 @@
       ansible.builtin.assert:
         that: "('image: ' ~ capi_provider_img) in capa_rendered.stdout_lines | map('trim') | list"
         fail_msg: >-
-          Rendering CAPA from {{ capi_repo }}/config/default produced nothing.
-          That repo is a SIBLING checkout of this one — run 00a-prepare-operator
-          (it clones the companion repos), or clone it next to this repo:
-          git clone https://github.com/SammZhu/openshift-capi-alicloud.git
+          CAPA render did not contain the selected image. Check config/default
+          in the pinned companion checkout and run playbooks/platform-versions.yml.
 
     - name: Apply CAPA deployment set (CRDs + RBAC + controller + webhooks)
       # Server-side apply so the service-ca-injected webhook caBundle is not
@@ -835,6 +833,10 @@
                    cluster, -o, json]
           register: csi_cr_readback
           changed_when: false
+
+        - name: Surface lifecycle failures on protected releases
+          ansible.builtin.include_tasks: ../tasks/csi_wait.yml
+          when: "'csi.alibabacloud.com/storage-protection' in ((csi_cr_readback.stdout | from_json).metadata.finalizers | default([]))"
 
         # Wait before judging.  On a fresh install the CR has only just been applied
         # and the operator has not reconciled the StorageClasses into existence yet —

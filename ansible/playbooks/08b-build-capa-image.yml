@@ -39,6 +39,7 @@
         bi_name: 08b
         bi_repo: "{{ capi_repo }}"
         bi_ref: "{{ capa_build_ref }}"
+        bi_build_argv: [make, -B, build]
         bi_binary: bin/manager-linux-amd64
         bi_mirror_repo: "{{ capa_mirror_repo }}"
         bi_base_tag: "{{ capa_base_tag }}"

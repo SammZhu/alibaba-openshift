@@ -168,7 +168,7 @@
   environment:
     GOPROXY: "{{ bi_goproxy | default('https://goproxy.cn,direct') }}"
     GOSUMDB: "off"
-    GOFLAGS: "-mod=mod"
+    GOFLAGS: "{{ '-mod=readonly' if bi_state_prefix | default('') in ['capa', 'csi'] else '-mod=mod' }}"
     CGO_ENABLED: "0"
     GOOS: linux
     GOARCH: amd64
