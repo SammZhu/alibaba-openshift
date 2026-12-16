@@ -17,7 +17,7 @@
 # On error keep the evidence for manual recovery.
 #
 #   ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml \
-#     [-e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.25-apsara]
+#     [-e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.26-apsara]
 
 - name: Resolve jump host + smoke inputs from operator
   hosts: local
@@ -240,7 +240,8 @@
 
     - name: Resolve the image digest from the mirror
       ansible.builtin.command:
-        argv: [oc, image, info, "{{ _capa_mirror | trim }}:{{ _capa_tag }}", "--registry-config=/root/.dockerconfigjson", --insecure, -o, json]
+        argv: [oc, image, info, --filter-by-os=linux/amd64,
+               "{{ _capa_mirror | trim }}:{{ _capa_tag }}", "--registry-config=/root/.dockerconfigjson", --insecure, -o, json]
       register: _capa_imginfo
       changed_when: false
 

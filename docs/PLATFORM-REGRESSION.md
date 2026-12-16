@@ -1,6 +1,6 @@
 # CAPA 与 CSI 组合实机验收
 
-本轮目标为 CAPA v0.1.25 和 CSI Operator v0.1.15。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
+本轮目标为 CAPA v0.1.26 和 CSI Operator v0.1.15。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
 安装或升级完成后，分别在两个隔离集群上使用同一份 [Ansible Playbook](../ansible/playbooks/platform-regression.yml)。
 
 | 平台 | 新组合的实机记录 | 访问路径 |
@@ -66,6 +66,12 @@ ansible-playbook -i inventory.yml playbooks/platform-regression.yml \
 ```
 
 ## 3. 验收判据
+
+v0.1.26 另需人工复核[控制器归属记录](PLATFORM-VERSIONS.md#从旧组合升级)。
+对照 AlibabaCloudCluster UID 检查 AlibabaCloudMachine 的
+`infrastructure.cluster.x-k8s.io/alicloud-cluster-uid` 注解，配置 VPC 时还要核对
+`infrastructure.cluster.x-k8s.io/alicloud-vpc`。记录当前控制器摘要及复核结果。
+自动化报告只覆盖下表中的测试，不能代替这项人工检查。
 
 | 环节 | 必须观察到的结果 |
 |---|---|

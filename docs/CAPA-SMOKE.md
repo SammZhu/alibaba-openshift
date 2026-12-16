@@ -355,7 +355,7 @@ On Apsara supply the actual 08b build available in the mirror. For the
 current combination the command is
 
 ```sh
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml -e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.25-apsara
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml -e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.26-apsara
 ```
 
 Use a supported `smoke_image` (ECS image ID) and `smoke_instance_type` if

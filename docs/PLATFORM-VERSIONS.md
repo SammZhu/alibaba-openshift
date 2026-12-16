@@ -3,20 +3,30 @@
 ## 安装和版本核对
 
 部署仓库的 Git 提交和该提交的 [images.yml](../ansible/vars/images.yml) 一起标识组合。
-本次发布包含 ECS 实例归属校验、CSI 实际就绪状态、配置变更和停用保护。
+本次将 CAPA 从 v0.1.25 升级至 v0.1.26。CSI Operator 沿用 v0.1.15。
+CAPA 创建前保存基础设施归属，接管和删除前交叉核对实例 ID、机器 UID、集群 UID、命名空间及已配置的网络。
+安装端的身份登记和销毁保护由安装仓库提供。两端均升级后再进行扩缩容和销毁演练。
 公有云取正式标签。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
 CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不变。
 当前组合的[公有云和 Apsara 实机验收](PLATFORM-REGRESSION.md)待补，旧版本记录见[兼容矩阵](COMPATIBILITY-MATRIX.md)。
 
 | Quay 镜像（linux/amd64） | 发布提交 | 镜像摘要 |
 |---|---|---|
-| [`openshift-capi-alicloud:v0.1.25`](https://quay.io/repository/samzhu/openshift-capi-alicloud?tab=tags) | [`2b3fc8118313`](https://github.com/SammZhu/openshift-capi-alicloud/commit/2b3fc8118313555c86d429676531a5394aff7156) | `sha256:a9355de9b9dc8a1ef2f3ab3476ca505ac3debf593a407d59e8459eeb15b7935a` |
+| [`openshift-capi-alicloud:v0.1.26`](https://quay.io/repository/samzhu/openshift-capi-alicloud?tab=tags) | [`d7c3e779f02b`](https://github.com/SammZhu/openshift-capi-alicloud/commit/d7c3e779f02b1e78f9741e9726fb0f810fbdca95) | `sha256:63e637b83b3261de9ac0b88503f4f814fa56b11c93029cd9eae72de63b98994f` |
 | [`alibaba-cloud-csi-operator:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3` |
 | [`alibaba-cloud-csi-operator-bundle:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-bundle?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:f3d6d29facbb092536e9cd6700e768e75eee6b34f06d7acbc21528050aebfa6d` |
 | [`alibaba-cloud-csi-operator-catalog:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-catalog?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:2ec330229742c690d7829360c1e8b5c36e80a5ecd81bd616e91578c699d43185` |
 
-以上为 `quay.io/samzhu` 的发布摘要。镜像站转存或重建后单独记录本地摘要。
-[CAPA 发布附件](https://github.com/SammZhu/openshift-capi-alicloud/releases/tag/v0.1.25)
+表中记录 Linux amd64 镜像的摘要。CAPA 标签的 OCI 索引摘要为
+`sha256:e3c23e0fe8bb75b6ef1e4591775f53ffea75475d22986d9551083dda3aa87e99`。
+在联网操作机执行以下只读核对。将 `digest` 与表格比对，`listDigest` 与索引比对。
+镜像站转存或重建后单独记录本地摘要。
+
+```sh
+oc image info quay.io/samzhu/openshift-capi-alicloud:v0.1.26 --filter-by-os=linux/amd64 -o json
+```
+
+[CAPA 发布附件](https://github.com/SammZhu/openshift-capi-alicloud/releases/tag/v0.1.26)
 用于 clusterctl。组合安装使用锁定提交的 Kustomize 配置。
 CSI 标签指向构建源码，发布流水线在构建后将 Operator 摘要写回 main 的 CSV。
 独立 OLM 安装使用已发布的 Bundle，避免直接安装源码标签内未回填的 CSV。
@@ -41,10 +51,13 @@ site-post 在 08a 前检查两个同级仓库，独立运行 08 也会检查。
 ## 从旧组合升级
 
 1. 备份安装提交、配置、state.yml、镜像和 CR。对照
-   [ECS 归属指南](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.25/docs/RESOURCE-IDENTITY.md)
+   [ECS 归属指南](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/docs/RESOURCE-IDENTITY.md)
    排查旧控制器创建中断且 `status.instanceID` 和 `spec.providerID` 都缺失的资源。
    有未决创建时先暂停所属 Cluster，核实 ECS、地域、VPC 和 Machine 归属后再恢复。
-   禁止仅凭同名实例补写 UID 标签。
+   禁止仅凭同名实例补写 UID 标签。暂停自动扩缩和外部写入，检查已有删除请求。
+   暂停普通调谐无法撤销正在进行的删除。旧 split 安装按[归属登记](TEARDOWN.md)
+   核对独立记录的 OpenShift Cluster ID。登记命令在仓库根目录执行。
+   无标签的历史实例需逐台核实，即使控制器已获逐台授权，Ansible 也不会自动接管。
 2. 核对 `csi_managed`、`csi_disk_enabled`、`csi_nas_enabled` 和 `nas_available` 与现有 CR。
    新版会回收被停用的后端，先迁移仍有依赖的业务。保存原存储类参数和重要数据。
 3. 执行上面的版本同步和核对。在使用镜像站的环境中，先确认 OSS、凭据、网络和磁盘空间，
@@ -60,6 +73,17 @@ ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 4. 公有云已有集群确认 08a 已完成后，按[安装后操作](POST-INSTALL.md)重跑 08。
    专有云按[重建顺序](apsara/DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)先执行 08b、08c。
    核对实际镜像、CRD、控制器就绪状态及 CR 的 conditions 和 finalizer。
+   在部署机使用对应 kubeconfig 进行以下只读复核。对照云端确认机器 UID、实例 ID、
+   基础设施集群 UID、地域和已配置的 VPC。新建 Worker 应已保存归属，历史 Worker
+   需要等待正常调谐。出现 `ECSDeletionBlocked` 时保留 finalizer，按归属指南排查。
+
+```sh
+oc --kubeconfig /root/kubeconfig -n capa-system rollout status deployment/capa-controller-manager --timeout=180s
+oc --kubeconfig /root/kubeconfig get alibabacloudclusters -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,UID:.metadata.uid,VPC:.spec.vpcID
+oc --kubeconfig /root/kubeconfig get alibabacloudmachines -A -o go-template='{{range .items}}{{.metadata.namespace}} {{.metadata.name}} {{.metadata.uid}} {{.status.instanceID}} {{.spec.providerID}} {{with .metadata.annotations}}{{index . "infrastructure.cluster.x-k8s.io/alicloud-cluster-uid"}} {{index . "infrastructure.cluster.x-k8s.io/alicloud-vpc"}}{{end}}{{"\n"}}{{end}}'
+```
+
+   上述输出仅供本地核对。回到操作机的 `ansible/` 目录执行后续验收。
 5. 在隔离环境按[组合验收指南](PLATFORM-REGRESSION.md)运行
    `ansible-playbook -i inventory.yml playbooks/platform-regression.yml` 做只读检查，
    再按平台进入 live 模式验证 Worker、ECS 归属、CSI 数据和退役保护，保存报告。
@@ -86,6 +110,7 @@ ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi 
 按主指南完成镜像准备和安装，记录 OCP 版本、平台、镜像摘要、worker 扩缩容与
 13-csi-smoke.yml 的读写和快照恢复结果。验收结果单独记录，未覆盖的平台应明确标记待验收。回退使用上一个验收过的
 安装提交，恢复对应的镜像和同级检出，复核 CRD、CVO 兼容性及存储保护状态后再部署。
+回退 CAPA 到 v0.1.25 会失去新版归属核对，存在未决删除或身份冲突时先完成排查。
 旧 Operator 可能无法处理新 finalizer，禁止在退役期间降级。
 
 ## CSI 维护

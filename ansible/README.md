@@ -1,6 +1,8 @@
 # Ansible 自动化（推荐路径）
 
-> **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
+> 旧安装先按[归属登记与销毁预览](../docs/TEARDOWN.md)核对历史 Worker。公有云和 Apsara 均待实机验收。
 > 部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](../docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
