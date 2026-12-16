@@ -355,7 +355,7 @@ echo "    → pinned ${_CCM_TAG} → ${_CCM_DIGEST}"
 # Keep this tag in sync with ansible/vars/images.yml (capa_image_tag) — the SSOT
 # the deploy playbooks read. This script runs on an out-of-cluster build host and
 # can't read ansible vars, so override via OPENSHIFT_CAPI_IMAGE if they ever drift.
-OPENSHIFT_CAPI_IMAGE="${OPENSHIFT_CAPI_IMAGE:-quay.io/samzhu/openshift-capi-alicloud:v0.1.25}"
+OPENSHIFT_CAPI_IMAGE="${OPENSHIFT_CAPI_IMAGE:-quay.io/samzhu/openshift-capi-alicloud:v0.1.26}"
 echo "[2c/8] Pinning Alibaba CAPA image: $OPENSHIFT_CAPI_IMAGE"
 _CAPI_REPO="${OPENSHIFT_CAPI_IMAGE%:*}"
 _CAPI_TAG="${OPENSHIFT_CAPI_IMAGE##*:}"
