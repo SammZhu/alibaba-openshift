@@ -52,6 +52,21 @@ def run(case):
                 expected = ["patch"]
             if case == "override":
                 state["ownership"]["stack"]["region"] = "other"
+        elif case in ("upload", "reuse", "worker"):
+            opts.update(cloud_platform="apsara", cloud_env=dict(AK="dummy", SK="dummy"), oss_bucket="stage",
+                        apsara_oss_endpoint="example.invalid", mirror_enabled=False, oss_cli_argv=["aliyun", "oss"])
+            state["ownership"]["stack"]["platform"] = "apsara"
+            book = "02-import-image.yml"
+            (work / "discovery-demo.iso").write_text("test")
+            receipt = dict(id="m-test", name="openshift-demo-iso", profile="test", region="test", platform="apsara", cluster="demo")
+            if case == "upload":
+                expected = ["cp", "ImportImage", "rm"]
+            elif case == "reuse":
+                state.update(ecs_image_id="m-test", boot_import=receipt)
+            else:
+                book = "10-prepare-worker-bootimage.yml"
+                receipt.update(name="rhcos-worker-aliyun")
+                state.update(jump_host_ip="192.0.2.2", worker_boot_image_id="m-test", worker_import=receipt)
         elif case in ("retain", "snapshot", "drift", "cluster", "zone"):
             if case == "zone":
                 state.update(forward_zone_id="shared")
@@ -67,18 +82,27 @@ def run(case):
             if case in ("network", "snat", "preview"):
                 state["worker_networks"] = [dict(id="vsw-test", table="table", entry="entry", ip="192.0.2.1",
                     region="test", zone="zone", cidr="10.0.1.0/24", mirror="mirror", vpc="vpc", profile="test", platform="public")]
-            if case in ("image", "remap", "legacy", "imports"):
+            if case in ("image", "remap", "legacy", "imports", "collision", "fresh"):
                 state.update(ecs_image_id="m-test")
-                if case != "legacy":
+                if case not in ("legacy", "collision"):
                     state.update(boot_import=dict(id="m-test", name="demo-iso", profile="test", region="test",
                                                   platform="public", cluster="demo"))
-            if case == "imports":
+            if case in ("imports", "fresh", "collision"):
                 book = "imports.yml"
+                opts.update(_boot_name="demo-iso", oss_bucket="test", _import_file="agent.iso")
+                include = lambda t: {"ansible.builtin.include_tasks": "../tasks/"+t+".yml"}
+                tasks = [include("load_state"), include("ownership/bootstrap_image")]
+                if case == "fresh":
+                    tasks += [{"ansible.builtin.assert": {"that": "ecs_image_id == ''"}},
+                              include("ownership/import_key"), {"ansible.builtin.set_fact": {"prior": "{{ _import_key }}"}},
+                              include("ownership/import_key"), {"ansible.builtin.assert": {"that": [
+                                  "_import_key != prior", "_import_key.startswith('transit/')", "_import_key.endswith('/agent.iso')"]}}]
+                if case == "imports":
+                    tasks += [include("ownership/retire_import"), include("ensure_vswitch")]
+                (work / "playbooks" / book).write_text(yaml.safe_dump([dict(hosts="local", gather_facts=False, tasks=tasks)]))
+            if case == "imports":
                 opts.update(_tz="zone", _zone_vsw={}, _used_octets=[0], _allocated_octets=[], _cidr_base="10.0",
                             _nat_snat_table_id="table", _nat_snat_ip="192.0.2.1")
-                (work / "playbooks" / book).write_text(yaml.safe_dump([dict(hosts="local", gather_facts=False,
-                    tasks=[{"ansible.builtin.include_tasks": "../tasks/"+t+".yml"} for t in
-                           ("load_state", "ownership/retire_import", "ensure_vswitch")])]))
                 expected = ["DeleteImage", "DeleteSnapshot", "CreateVSwitch", "CreateSnatEntry"]
             if case == "preview":
                 opts["teardown_plan_only"] = True
@@ -98,17 +122,19 @@ def run(case):
                    ANSIBLE_LOCAL_TEMP=folder+"/local", ANSIBLE_REMOTE_TEMP=folder+"/remote")
         result = subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/"+book, "-e", json.dumps(opts)],
                                 cwd=work, env=env, text=True, capture_output=True, timeout=160)
-        success = case in ("imports", "zone", "cluster", "network", "preview", "configure", "preserve", "image")
+        success = case in ("upload", "reuse", "worker", "fresh", "imports", "zone", "cluster", "network", "preview", "configure", "preserve", "image")
         log = work / "events"
         events = log.read_text().splitlines() if log.exists() else []
         assert (result.returncode == 0) == success and events == expected, (case, events, result.stdout[-2300:], result.stderr[-650:])
         if not success:
-            reason = dict(wrong="Match the installed cluster", override="Match the installed cluster",
+            reason = dict(collision="Refuse ambiguous or unrecorded", wrong="Match the installed cluster", override="Match the installed cluster",
                           missing="Refuse fallback", swapped="Require the same registered", retain="Require the confirmed",
                           snapshot="Require the confirmed", drift="Require the confirmed", partial="Require an exact snapshot",
                           disk="Require an exact snapshot", snat="Reject partial results", error="Forbidden",
                           legacy="Validate the specific image", remap="Require the confirmed inventory")
             assert reason[case] in result.stdout, result.stdout[-1500:]
+        if case in ("upload", "reuse"):
+            assert yaml.safe_load((work / "state.yml").read_text())["boot_import"] == receipt
         if case == "zone":
             assert yaml.safe_load((work / "state.yml").read_text())["retained_private_zones"] == ["shared"]
         if case == "imports":
@@ -125,5 +151,5 @@ def run(case):
         print(case, "OK", flush=True)
 
 
-for scenario in sys.argv[1:] or "configure wrong swapped missing override imports cluster retain snapshot drift zone network preview snat partial disk error preserve image legacy remap".split():
+for scenario in sys.argv[1:] or "configure wrong swapped missing override imports fresh collision cluster retain snapshot drift zone network preview snat partial disk upload reuse error preserve image legacy remap".split():
     run(scenario)

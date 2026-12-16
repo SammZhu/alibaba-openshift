@@ -171,7 +171,7 @@ ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 每个 playbook 都做了幂等：
 
 - `01`：cluster + infra-env 按 name+domain 查现有，没有再建；ISO 按大小校验已下载就跳过
-- `02`：只复用与导入记录一致的 image；OSS 对象按大小校验
+- `02`：只复用与导入记录一致的 image；OSS 中转对象每次单独命名
 - `03`（mirror-stack 或 LEGACY）：stack 按名字查现有，状态对就 adopt；mirror-stack 可使用版本匹配的数据盘快照恢复
 - `04`：oc-mirror d2m + push 全程幂等，重跑只补差量
 - `05`：smoke-test + 拍快照；保留历史快照供核查

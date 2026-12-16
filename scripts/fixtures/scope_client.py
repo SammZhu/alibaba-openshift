@@ -78,6 +78,20 @@ if Path(__file__).name == "oc":
     raise AssertionError(args)
 
 op = args[1]
+if op in ("ls", "GetRole"):
+    output()
+if op in ("cp", "rm", "ImportImage"):
+    event(op)
+    key = home / "transfer"
+    if op == "cp":
+        assert args[3].startswith("oss://stage/transit/") and args[3].endswith("/discovery.iso")
+        key.write_text(args[3])
+    elif op == "ImportImage":
+        assert "oss://stage/"+value("--DiskDeviceMapping.1.OSSObject") == key.read_text()
+        output(ImageId="m-test")
+    else:
+        assert args[2] == key.read_text()
+    output()
 if op == "GetStack":
     sid = value("--StackId")
     if (home / ("deleted-"+sid)).exists():
@@ -102,6 +116,13 @@ if op == "DescribeSnapshots":
     output(TotalCount=1, NextToken="more" if case == "partial" else "",
            Snapshots=dict(Snapshot=[dict(SnapshotId="s-mine", SourceDiskId="other" if case == "disk" else "d-mine")]))
 if op == "DescribeImages":
+    if case == "upload" and "--ImageName" in args:
+        output(TotalCount=0, Images=dict(Image=[]))
+    if case in ("upload", "reuse", "worker"):
+        name = "rhcos-worker-aliyun" if case == "worker" else "openshift-demo-iso"
+        output(TotalCount=1, Images=dict(Image=[dict(ImageId="m-test", ImageOwnerAlias="self", ImageName=name, Status="Available")]))
+    if case == "fresh":
+        output(TotalCount=0, Images=dict(Image=[]))
     snap = "s-other" if case == "remap" and again("map") else "s-image"
     output(TotalCount=1, Images=dict(Image=[dict(ImageId="m-test", ImageOwnerAlias="self", ImageName="demo-iso",
            DiskDeviceMappings=dict(DiskDeviceMapping=[dict(SnapshotId=snap)]))]))

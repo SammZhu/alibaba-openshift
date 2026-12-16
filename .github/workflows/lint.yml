@@ -75,10 +75,10 @@ jobs:
       fail-fast: false
       matrix:
         cases:
-          - configure wrong swapped missing override imports
+          - configure wrong swapped missing override imports fresh collision
           - cluster retain snapshot drift zone
-          - network preview snat partial disk
-          - image legacy remap error preserve
+          - network preview snat partial disk upload reuse
+          - image legacy remap error preserve worker
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

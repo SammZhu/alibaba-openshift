@@ -8,7 +8,7 @@
 # the cluster's own coreos-bootimages stream and re-stamp the platform id.
 #
 # Output: saves `worker_boot_image_id` (m-xxxx) to state.yml. Idempotent — if the
-# image already exists and is Available, every heavy step is skipped.
+# image matches the import record and is Available, every heavy step is skipped.
 #
 # Two modes:
 #   * Standalone (default): resolve the qcow URL from the cluster, download,
@@ -33,7 +33,6 @@
     qcow_gz: "{{ work_dir }}/rhcos.qcow2.gz"
     # Use a pre-supplied qcow (CI bake) when given, else the one we download.
     qcow: "{{ rhcos_qcow if (rhcos_qcow | default('') | length > 0) else (work_dir + '/rhcos.qcow2') }}"
-    oss_object: "rhcos-worker-aliyun.qcow2"
     worker_image_name: "rhcos-worker-aliyun"
     # CI-bake knobs (defaults preserve the standalone behaviour).
     rhcos_qcow: ""
@@ -62,31 +61,36 @@
         fail_msg: "skip_upload_until_gate=true requires -e rhcos_qcow=/path/to/rhcos.qcow2"
       when: skip_upload_until_gate | bool
 
-    # ── Idempotency: skip everything if the image already exists ───────────────
+    # Reuse only a verified prior import.
     - name: Probe existing worker boot image
       ansible.builtin.command:
         argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}", --ImageId,
                "{{ worker_boot_image_id }}", --profile, "{{ aliyun_profile }}"]
       register: _img_probe
       changed_when: false
-      failed_when: false
       when:
         - not (skip_upload_until_gate | bool)
         - worker_boot_image_id is defined and worker_boot_image_id | length > 0
 
+    - name: Verify the worker import before using an existing image
+      ansible.builtin.assert:
+        that:
+          - _page.TotalCount == 1 and not _page.NextToken | default('') and _page.PageNumber | default(1) == 1
+          - _page.Images.Image | length == 1 and _row.ImageId == worker_boot_image_id
+          - _row.ImageId == pipeline_state.worker_boot_image_id and _row.ImageId == _receipt.id
+          - _row.ImageName == _receipt.name and _row.ImageOwnerAlias == 'self' and _row.Status == 'Available'
+          - _receipt.profile == aliyun_profile and _receipt.region == region
+          - _receipt.platform == cloud_platform and _receipt.cluster == cluster_name
+        fail_msg: Check the original worker import, profile and image status before continuing.
+      vars:
+        _page: "{{ _img_probe.stdout | from_json }}"
+        _row: "{{ _page.Images.Image[0] }}"
+        _receipt: "{{ pipeline_state.worker_import | default({}) }}"
+      when: _img_probe is not skipped
+
     - name: Decide whether the image is already usable
       ansible.builtin.set_fact:
-        _worker_img_ready: >-
-          {{ (worker_boot_image_id is defined and worker_boot_image_id | length > 0
-              and _img_probe is not skipped and _img_probe.rc == 0
-              and ((_img_probe.stdout | from_json).Images.Image | default([]) | length) > 0
-              and (_img_probe.stdout | from_json).Images.Image[0].Status == 'Available') }}
-      when: not (skip_upload_until_gate | bool)
-
-    - name: Re-stamp-only bake always builds (no reuse short-circuit)
-      ansible.builtin.set_fact:
-        _worker_img_ready: false
-      when: skip_upload_until_gate | bool
+        _worker_img_ready: "{{ _img_probe is not skipped }}"
 
     - name: Report reuse
       ansible.builtin.debug:
@@ -473,11 +477,17 @@
 
         # ── Upload + import as an ECS custom image (standalone only) ────────────
         # (_aksk was read above, before the raw-qcow OSS staging.)
+        - name: Allocate a worker qcow2 transfer key
+          ansible.builtin.include_tasks: ../tasks/ownership/import_key.yml
+          vars:
+            _import_file: worker.qcow2
+          when: not (skip_upload_until_gate | bool)
+
         - name: Upload qcow2 to OSS
           ansible.builtin.command:
             argv: "{{ oss_cli_argv + _a }}"
           vars:
-            _a: [cp, "{{ qcow }}", "oss://{{ oss_bucket }}/{{ oss_object }}",
+            _a: [cp, "{{ qcow }}", "oss://{{ oss_bucket }}/{{ _import_key }}",
                  "--endpoint={{ _oss_endpoint }}",
                  --force]
           no_log: true
@@ -529,7 +539,7 @@
                    --OSType, Linux, --Platform, CoreOS, --Architecture, x86_64,
                    --DiskDeviceMapping.1.Format, QCOW2,
                    --DiskDeviceMapping.1.OSSBucket, "{{ oss_bucket }}",
-                   --DiskDeviceMapping.1.OSSObject, "{{ oss_object }}",
+                   --DiskDeviceMapping.1.OSSObject, "{{ _import_key }}",
                    --BootMode, UEFI, --profile, "{{ aliyun_profile }}"]
           register: _import
           changed_when: true
@@ -538,6 +548,23 @@
         - name: Capture worker boot image id
           ansible.builtin.set_fact:
             worker_boot_image_id: "{{ (_import.stdout | from_json).ImageId }}"
+          when: not (skip_upload_until_gate | bool)
+
+        - name: Require a valid worker image ID
+          ansible.builtin.assert:
+            that: worker_boot_image_id is match('^m-[A-Za-z0-9-]+$')
+          when: not (skip_upload_until_gate | bool)
+
+        # ── Persist the image id (standalone only) ─────────────────────────────────
+        - name: Save worker_boot_image_id to state
+          ansible.builtin.include_tasks: ../tasks/save_state.yml
+          vars:
+            new_state:
+              worker_import: >-
+                {{ {'id': worker_boot_image_id, 'name': worker_image_name, 'cluster': cluster_name, 'profile': aliyun_profile,
+                    'platform': cloud_platform, 'region': region} }}
+              worker_boot_image_id: "{{ worker_boot_image_id }}"
+              worker_rhcos_version: "{{ _worker_rhcos_version | default('') }}"
           when: not (skip_upload_until_gate | bool)
 
         - name: Wait until the image is Available
@@ -560,25 +587,14 @@
           ansible.builtin.command:
             argv: "{{ oss_cli_argv + _a }}"
           vars:
-            _a: [rm, "oss://{{ oss_bucket }}/{{ oss_object }}",
+            _a: [rm, "oss://{{ oss_bucket }}/{{ _import_key }}",
                  "--endpoint={{ _oss_endpoint }}",
                  --force]
           no_log: true
           changed_when: true
           when: not (skip_upload_until_gate | bool)
 
-    # ── Persist the image id (standalone only) ─────────────────────────────────
-    - name: Save worker_boot_image_id to state
-      ansible.builtin.include_tasks: ../tasks/save_state.yml
-      vars:
-        new_state:
-          worker_import: >-
-            {{ {'id': worker_boot_image_id, 'name': worker_image_name, 'cluster': cluster_name, 'profile': aliyun_profile,
-                'platform': cloud_platform, 'region': region}
-               if (not _worker_img_ready) else pipeline_state.worker_import | default({}) }}
-          worker_boot_image_id: "{{ worker_boot_image_id }}"
-          worker_rhcos_version: "{{ _worker_rhcos_version | default('') }}"
-      when: not (skip_upload_until_gate | bool)
+
 
     # ── Does the supply chain know this image? ─────────────────────────────────
     # bootimage/ bakes RHCOS resolved from openshift/installer's release-X.Y

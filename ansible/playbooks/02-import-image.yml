@@ -5,12 +5,10 @@
   gather_facts: false
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} calls + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
-  vars:
-    oss_object: "discovery-{{ cluster_name }}.iso"
-    # ossutil (used by `aliyun oss`) does NOT support --profile.
-    # We read AK/SK from ~/.aliyun/config.json and pass via -i/-k/-e flags.
-    # _oss_endpoint is resolved by tasks/oss_endpoint.yml below — internal
-    # when running inside aliyun ECS, public otherwise.  Saves ~¥150-200/mo.
+  # ossutil (used by `aliyun oss`) does NOT support --profile.
+  # We read AK/SK from ~/.aliyun/config.json and pass via -i/-k/-e flags.
+  # _oss_endpoint is resolved by tasks/oss_endpoint.yml below — internal
+  # when running inside aliyun ECS, public otherwise.  Saves ~¥150-200/mo.
   tasks:
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
@@ -24,7 +22,7 @@
       failed_when: not iso_stat.stat.exists
 
     # ── Read OSS credentials from aliyun profile ──────────────────────────
-    # ossutil does not understand --profile; extract AK/SK from config.json.
+  # ossutil does not understand --profile; extract AK/SK from config.json.
     - name: Resolve AK/SK for OSS commands (cloud_env on apsara, aliyun config on public)
       ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
 
@@ -35,7 +33,7 @@
       no_log: true
 
     # ── Ensure OSS bucket exists in the right region ──────────────────────
-    # ossutil requires --flag=value form; space-separated (-i VALUE) is not supported.
+  # ossutil requires --flag=value form; space-separated (-i VALUE) is not supported.
     - name: Check OSS bucket
       ansible.builtin.command:
         argv: "{{ oss_cli_argv + _a }}"
@@ -59,47 +57,6 @@
           - "--endpoint={{ _oss_endpoint }}"
       when: bucket_check.rc != 0
       no_log: true
-
-    # ── Upload ISO (idempotent by size) ───────────────────────────────────
-    - name: Check current object size in OSS
-      ansible.builtin.command:
-        argv: "{{ oss_cli_argv + _a }}"
-      vars:
-        _a:
-          - stat
-          - "oss://{{ oss_bucket }}/{{ oss_object }}"
-          - "--endpoint={{ _oss_endpoint }}"
-      register: oss_stat
-      changed_when: false
-      failed_when: false
-      no_log: true
-
-    # regex_search with capture group args ('\\1') is not supported in all
-    # Ansible versions. Extract size with regex_replace in a separate fact.
-    - name: Parse remote ISO size from OSS stat output
-      ansible.builtin.set_fact:
-        _remote_size: >-
-          {{ (oss_stat.stdout | regex_search('Content-Length\s*:\s*\d+')
-              | default('Content-Length: 0')
-              | regex_replace('.*:\s*(\d+)', '\1')) | int }}
-      when: oss_stat.rc == 0
-
-    # run_cli: the previous command had AK/SK in argv WITHOUT no_log (a leak on
-    # failure/-v) — run_cli no_logs the run + retries + surfaces the OSS error.
-    - name: Upload ISO to OSS (skipped when size matches)
-      ansible.builtin.include_tasks: ../tasks/run_cli.yml
-      vars:
-        rc_label: "OSS upload discovery ISO"
-        rc_retries: 3
-        rc_delay: 15
-        _oss_rest:
-          - cp
-          - "{{ iso_path }}"
-          - "oss://{{ oss_bucket }}/{{ oss_object }}"
-          - "--endpoint={{ _oss_endpoint }}"
-          - -f
-        rc_argv: "{{ oss_cli_argv + _oss_rest }}"
-      when: oss_stat.rc != 0 or (_remote_size | default(0) | int) != iso_stat.stat.size
 
     # ── Ensure RAM role for ECS→OSS import (first-time setup) ─────────────
     - name: Check AliyunECSImageImportDefaultRole exists
@@ -155,47 +112,26 @@
         seconds: 30
       when: role_check.rc != 0
 
-    # Name discovery is only a collision check.
-    - name: Look up existing image by name
-      ansible.builtin.command:
-        argv:
-          - "{{ cloud_cli }}"
-          - ecs
-          - DescribeImages
-          - --RegionId
-          - "{{ region }}"
-          - --ImageName
-          - "openshift-{{ cluster_name }}-iso"
-          - --ImageOwnerAlias
-          - self
-          - --profile
-          - "{{ aliyun_profile }}"
-      register: image_lookup
-      changed_when: false
-
-    - name: Reject ambiguous or unrecorded discovery image reuse
-      ansible.builtin.assert:
-        that:
-          - not _page.NextToken | default('') and _page.PageNumber | default(1) == 1
-          - _page.TotalCount == _images | length and _images | length <= 1
-          - not _images or (_images[0].ImageId == pipeline_state.boot_import.id | default('') and _images[0].ImageId == ecs_image_id | default(''))
-        fail_msg: Check the existing discovery image and original import record. Name alone cannot prove ownership.
+    - name: Verify any existing discovery image
+      ansible.builtin.include_tasks: ../tasks/ownership/bootstrap_image.yml
       vars:
-        _page: "{{ image_lookup.stdout | from_json }}"
-        _images: "{{ _page.Images.Image }}"
+        _boot_name: "openshift-{{ cluster_name }}-iso"
 
-    # Invalidate stale ecs_image_id from state.yml when cloud-side image is gone.
-    # Otherwise: state has m-xxx → load_state sets ecs_image_id → image_lookup
-    # finds 0 images by name → adopt-task skips → "Submit ImportImage" sees
-    # ecs_image_id is defined → skips → poll loops on a non-existent ID → bug.
-    - name: Invalidate stale ecs_image_id when cloud-side image not found
-      ansible.builtin.set_fact:
-        ecs_image_id: ""
-      when:
-        - image_lookup.rc == 0
-        - (image_lookup.stdout | from_json).Images.Image | length == 0
-        - ecs_image_id is defined
-        - ecs_image_id | length > 0
+    - name: Allocate a discovery ISO transfer key
+      ansible.builtin.include_tasks: ../tasks/ownership/import_key.yml
+      vars:
+        _import_file: discovery.iso
+      when: ecs_image_id | length == 0
+
+    - name: Upload the discovery ISO for this import
+      ansible.builtin.include_tasks: ../tasks/run_cli.yml
+      vars:
+        rc_label: "OSS upload discovery ISO"
+        rc_retries: 3
+        rc_delay: 15
+        _oss_rest: [cp, "{{ iso_path }}", "oss://{{ oss_bucket }}/{{ _import_key }}", "--endpoint={{ _oss_endpoint }}", -f]
+        rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+      when: ecs_image_id | length == 0
 
     - name: Submit ImportImage when needed
       ansible.builtin.command:
@@ -218,7 +154,7 @@
           - --DiskDeviceMapping.1.OSSBucket
           - "{{ oss_bucket }}"
           - --DiskDeviceMapping.1.OSSObject
-          - "{{ oss_object }}"
+          - "{{ _import_key }}"
           - --BootMode
           - UEFI
           - --profile
@@ -230,6 +166,21 @@
       ansible.builtin.set_fact:
         ecs_image_id: "{{ (import_result.stdout | from_json).ImageId }}"
       when: import_result is not skipped
+
+    - name: Require a valid discovery image ID
+      ansible.builtin.assert:
+        that: ecs_image_id is match('^m-[A-Za-z0-9-]+$')
+
+    # ── Persist state ─────────────────────────────────────────────────────
+    - name: Save state
+      ansible.builtin.include_tasks: ../tasks/save_state.yml
+      vars:
+        new_state:
+          boot_import: >-
+            {{ {'id': ecs_image_id, 'name': 'openshift-' ~ cluster_name ~ '-iso', 'cluster': cluster_name, 'profile': aliyun_profile,
+                'platform': cloud_platform, 'region': region}
+               if (import_result is not skipped) else pipeline_state.boot_import | default({}) }}
+          ecs_image_id: "{{ ecs_image_id }}"
 
     # ── Wait for Available ────────────────────────────────────────────────
     - name: Poll image status until Available (~15-30 min)
@@ -274,29 +225,8 @@
           ImportImage was submitted but the image (ImageId={{ ecs_image_id }})
           is still not visible after 30 minutes.
 
-          Likely causes:
-            - The ISO in OSS was deleted by a previous 02 cleanup, but
-              state.yml still carries the stale ecs_image_id.  This run
-              of 02 then skipped the ImportImage step and the poll
-              ended up querying a non-existent ImageId.
-            - The ImportImage submission itself failed but the error
-              was swallowed by the fire-and-forget invocation.
-
-          Diagnostics:
-            {{ cloud_cli }} ecs DescribeTasks --TaskAction ImportImage --RegionId {{ region }}
-            {{ oss_cli }} ls oss://{{ oss_bucket }}/{{ oss_object }}
-            sed -i '/^ecs_image_id:/d' ansible/state.yml  # drop the stale entry, then re-run 02
-
-    # ── Persist state ─────────────────────────────────────────────────────
-    - name: Save state
-      ansible.builtin.include_tasks: ../tasks/save_state.yml
-      vars:
-        new_state:
-          boot_import: >-
-            {{ {'id': ecs_image_id, 'name': 'openshift-' ~ cluster_name ~ '-iso', 'cluster': cluster_name, 'profile': aliyun_profile,
-                'platform': cloud_platform, 'region': region}
-               if (import_result is not skipped) else pipeline_state.boot_import | default({}) }}
-          ecs_image_id: "{{ ecs_image_id }}"
+          Check the original import task, the recorded ID and the cloud profile.
+          Keep state.yml intact while verifying the pending import.
 
     # ── Clean up OSS (ISO is no longer needed after image import) ──────────
     # Local copy at iso_path is retained; OSS object only existed to feed ImportImage.
@@ -306,12 +236,12 @@
       vars:
         _a:
           - rm
-          - "oss://{{ oss_bucket }}/{{ oss_object }}"
+          - "oss://{{ oss_bucket }}/{{ _import_key }}"
           - "--endpoint={{ _oss_endpoint }}"
           - -f
       register: oss_rm
       changed_when: oss_rm.rc == 0
-      failed_when: false   # non-fatal: object may already be gone
+      when: import_result is not skipped
       no_log: true
 
     # ── Mirror: stage mirror-registry installer in OSS (when mirror_enabled) ────
@@ -323,4 +253,4 @@
 
     - name: Phase 02 done
       ansible.builtin.debug:
-        msg: "ECS image {{ ecs_image_id }} ready — OSS ISO deleted — next: 03-create-stack-LEGACY.yml"
+        msg: "ECS image {{ ecs_image_id }} ready. Continue with Phase 03 of the selected installation flow."
