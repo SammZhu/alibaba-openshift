@@ -1,5 +1,10 @@
 # Cluster API Core — CRDs-only Path for CAPA E2E
 
+> Historical CRD experiments only. Current deployments use [site-post](POST-INSTALL.md)
+> and the [isolated smoke playbook](CAPA-SMOKE.md#current-smoke). Skip the manual
+> default-namespace examples on installed clusters.
+
+
 Operational reference for verifying that the Cluster API Provider for
 Alibaba Cloud (CAPA) controller can actually call `ecs.RunInstances`
 and create a real ECS — by installing **only** the upstream Cluster
@@ -210,16 +215,8 @@ the CAPI tags applied:
 
 ### 3.8 Cleanup
 
-The cleanest way to remove the smoke ECS is to delete the
-AlibabaCloudMachine — CAPA's finalizer will stop + delete the ECS.
-Then delete the Cluster/Machine + the AlibabaCloudCluster.
-
-```bash
-oc --kubeconfig=/root/kubeconfig -n default delete alibabacloudmachine smoke-test-worker
-oc --kubeconfig=/root/kubeconfig -n default delete machine smoke-machine
-oc --kubeconfig=/root/kubeconfig -n default delete alibabacloudcluster smoke-test
-oc --kubeconfig=/root/kubeconfig -n default delete cluster smoke-cluster
-```
+For current runs follow [smoke recovery](CAPA-SMOKE.md#current-smoke).
+Do not delete a default-namespace object by a reused test name.
 
 ---
 

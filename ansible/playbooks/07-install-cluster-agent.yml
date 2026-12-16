@@ -7,6 +7,7 @@
 # (cluster-stack) boots the nodes.  Invoked by site-agent.yml after 06.
 - name: Install OpenShift via Agent-based Installer
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   tasks:
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
@@ -20,3 +21,6 @@
           Use 07-install-cluster.yml (via site.yml) for the Assisted Installer.
 
     - ansible.builtin.include_tasks: ../tasks/install_agent.yml
+
+    - name: Bind the completed installation to the OpenShift cluster ID
+      ansible.builtin.include_tasks: ../tasks/ownership/install.yml

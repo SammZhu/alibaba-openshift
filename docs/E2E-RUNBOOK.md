@@ -449,10 +449,8 @@ regresses.
   `delete_mirror_snapshots=false`.  Adds an auth sentinel
   (`podman login`) in 04 to fail-fast with an actionable message if a
   drift ever recurs.
-- **One-shot recovery**: `ansible-playbook playbooks/99-teardown.yml -e
-  teardown_target=mirror -e delete_mirror_snapshots=true -e
-  teardown_preserves_ai=false -e keep_image=true -e
-  teardown_confirmed=true` then re-run from Stage 1.
+- After retiring the cluster, follow [TEARDOWN.md](TEARDOWN.md) to plan
+  mirror removal with `delete_mirror_snapshots=true` and rebuild from Stage 1.
 
 ### 2. IDMS task fails with censored `no_log: true` error
 - **Symptom**: 04 fails at *"Build install_config_overrides JSON
@@ -592,10 +590,9 @@ regresses.
   installed cluster — see [Idempotent re-run](#5-idempotent-re-run)).
 
 ### Clean slate (everything)
-- `ansible-playbook playbooks/99-teardown.yml -e teardown_target=both -e
-  delete_mirror_snapshots=true -e teardown_confirmed=true`.
-- See [TEARDOWN.md](TEARDOWN.md) for finer-grained scoping
-  (cluster-only, mirror-only, preserve-AI variants).
+Use [TEARDOWN.md](TEARDOWN.md) to register older installations, preview
+`teardown_target=both` with `delete_mirror_snapshots=true` and confirm
+only after reviewing cluster-wide storage reclamation and worker IDs.
 
 ---
 

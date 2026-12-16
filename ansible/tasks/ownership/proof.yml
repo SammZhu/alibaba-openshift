@@ -1,0 +1,27 @@
+---
+- name: Read ECS independently by ID and machine UID
+  ansible.builtin.command:
+    argv: "{{ [cloud_cli, 'ecs', 'DescribeInstances', '--RegionId', region, '--profile', aliyun_profile] + item }}"
+  environment: "{{ cloud_env | default({}) }}"
+  delegate_to: local
+  changed_when: false
+  no_log: true
+  register: _own_proof
+  loop:
+    - [--InstanceIds, "{{ [_own_capa.workers[_own_mid]] | to_json }}"]
+    - ["--Tag.1.Key", k8s.io/cluster-api-machine-uid, "--Tag.1.Value", "{{ _own_mid }}"]
+
+- name: Require consistent double lookup before any release
+  ansible.builtin.assert:
+    that:
+      - _page.TotalCount is integer
+      - _page.Instances.Instance is not mapping
+      - _page.TotalCount == _want | int
+      - _page.Instances.Instance is sequence and _page.Instances.Instance is not string
+      - _page.Instances.Instance | length == _want | int
+      - _want | int == 0 or _page.Instances.Instance[0] | verify_ecs(_own_capa, _own_mid, region, _own_vpc)
+  loop: "{{ _own_proof.results }}"
+  no_log: true
+  vars:
+    _page: "{{ item.stdout | from_json }}"
+    _want: "{{ 1 if _own_mid in _own_present and not (_own_expect_gone | default(false)) else 0 }}"

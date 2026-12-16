@@ -1,0 +1,152 @@
+---
+- name: Match the operator and smoke regions
+  ansible.builtin.assert:
+    that: region == smoke_region
+
+- name: Create a fresh namespace for this case and retain its UID
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['create', '-f', '-', '-o', 'json'] }}"
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'generateName': 'capa-smoke-'}} | to_json }}
+  register: _smoke_created
+  changed_when: true
+
+- name: Record the namespace for recovery
+  ansible.builtin.set_fact:
+    _smoke_ns: "{{ (_smoke_created.stdout | from_json).metadata.name }}"
+    _smoke_ns_uid: "{{ (_smoke_created.stdout | from_json).metadata.uid }}"
+
+- name: Identify the isolated smoke run
+  ansible.builtin.debug:
+    msg: "{{ _smoke_case }} namespace={{ _smoke_ns }} uid={{ _smoke_ns_uid }}. On failure inspect before cleanup."
+
+- name: Create each smoke object once and capture UIDs
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['create', '-f', '-', '-o', 'json'] }}"
+    stdin: "{{ item | to_json }}"
+  loop: "{{ lookup('template', playbook_dir + '/../templates/capa-smoke-chain.yaml.j2') | from_yaml_all | list }}"
+  loop_control:
+    label: "{{ item.kind }}"
+  register: _smoke_created_chain
+  changed_when: true
+  no_log: true
+
+- name: Record only the identities returned by create
+  ansible.builtin.set_fact:
+    _smoke_uids: "{{ dict(_objects | map(attribute='kind') | zip(_objects | map(attribute='metadata.uid'))) }}"
+  vars:
+    _objects: "{{ _smoke_created_chain.results | map(attribute='stdout') | map('from_json') | list }}"
+
+- name: Bind infrastructure to the exact objects created by this run
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['-n', _smoke_ns, 'patch', item.resource, '--type=merge', '--patch-file=/dev/stdin'] }}"
+    stdin: >-
+      {{ {'metadata': {'uid': _smoke_uids[item.kind],
+          'ownerReferences': [{'apiVersion': 'cluster.x-k8s.io/v1beta2', 'kind': item.parent,
+          'uid': _smoke_uids[item.parent], 'name': item.name, 'controller': true, 'blockOwnerDeletion': true}]}} | to_json }}
+  loop:
+    - {resource: alibabacloudcluster/smoke-test, kind: AlibabaCloudCluster, parent: Cluster, name: smoke-cluster}
+    - {resource: alibabacloudmachine/smoke-test-worker, kind: AlibabaCloudMachine, parent: Machine, name: smoke-machine}
+  changed_when: true
+
+- name: Require the original machine, provider ID and finalizer
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['-n', _smoke_ns, 'get', 'alibabacloudmachine/smoke-test-worker', '-o', 'json'] }}"
+  register: _smoke_machine
+  changed_when: false
+  retries: 30
+  delay: 10
+  until:
+    - _m.metadata.uid == _smoke_uids.AlibabaCloudMachine
+    - _m.metadata.deletionTimestamp is not defined
+    - _smoke_uids.Machine in (_m.metadata.ownerReferences | map(attribute='uid') | list)
+    - "'alibabacloudmachine.infrastructure.cluster.x-k8s.io' in _m.metadata.finalizers | default([])"
+    - _m.status.instanceID | default('') is match('^i-[a-zA-Z0-9-]+$')
+    - _m.spec.providerID | default('') == 'alicloud://' ~ smoke_region ~ '.' ~ _m.status.instanceID
+    - _m.status.instanceState | default('') == 'Running'
+  vars:
+    _m: "{{ _smoke_machine.stdout | from_json }}"
+
+- name: Save the exact instance handle
+  ansible.builtin.set_fact:
+    _smoke_iid: "{{ (_smoke_machine.stdout | from_json).status.instanceID }}"
+
+- name: Prove ownership by both machine UID and instance ID
+  ansible.builtin.include_tasks: proof.yml
+  vars:
+    _own_capa:
+      uid: "{{ _smoke_uids.AlibabaCloudCluster }}"
+      namespace: "{{ _smoke_ns }}"
+      workers: "{{ {_smoke_uids.AlibabaCloudMachine: _smoke_iid} }}"
+    _own_vpc: "{{ smoke_vpc }}"
+    _own_mid: "{{ _smoke_uids.AlibabaCloudMachine }}"
+    _own_present: "{{ [_smoke_uids.AlibabaCloudMachine] }}"
+
+- name: Simulate out-of-band loss only for the verified instance
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DeleteInstance, --InstanceId, "{{ _smoke_iid }}", --RegionId,
+           "{{ smoke_region }}", --Force, "true", --profile, "{{ aliyun_profile }}"]
+  delegate_to: local
+  changed_when: true
+  when: _smoke_case == 'disappeared'
+
+- name: Request deletion of the exact infrastructure machine
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['delete', '--raw=/apis/infrastructure.cluster.x-k8s.io/v1beta1/namespaces/' ~ _smoke_ns ~ '/alibabacloudmachines/smoke-test-worker', '-f', '-'] }}"
+    stdin: >-
+      {{ {'kind': 'DeleteOptions', 'apiVersion': 'v1', 'preconditions': {'uid': _smoke_uids.AlibabaCloudMachine,
+          'resourceVersion': (_smoke_machine.stdout | from_json).metadata.resourceVersion}} | to_json }}
+  changed_when: true
+  when: _smoke_case == 'terminated'
+
+- name: Observe the deletion finalizer while the machine exists
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['-n', _smoke_ns, 'get', 'alibabacloudmachine/smoke-test-worker', '-o', 'json'] }}"
+  register: _smoke_held
+  changed_when: false
+  failed_when: >-
+    _smoke_held.rc != 0 or _held.metadata.uid != _smoke_uids.AlibabaCloudMachine or
+    _held.metadata.deletionTimestamp is not defined or
+    'alibabacloudmachine.infrastructure.cluster.x-k8s.io' not in _held.metadata.finalizers
+  vars:
+    _held: "{{ _smoke_held.stdout | from_json }}"
+  when: _smoke_case == 'terminated'
+
+- name: Verify termination by both ID and UID
+  ansible.builtin.include_tasks: ../regression/ecs.yml
+  vars:
+    _reg_gone: true
+    _reg_attempts: 40
+    _reg_delay: 10
+    _reg_acm: "{{ _smoke_machine.stdout | from_json }}"
+
+- name: Trigger a fresh reconcile of the original machine after cloud loss
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['-n', _smoke_ns, 'patch', 'alibabacloudmachine/smoke-test-worker', '--type=merge', '--patch-file=/dev/stdin'] }}"
+    stdin: "{{ {'metadata': {'uid': _smoke_uids.AlibabaCloudMachine, 'annotations': {'smoke.nudge': _smoke_iid}}} | to_json }}"
+  changed_when: true
+  when: _smoke_case == 'disappeared'
+
+- name: Wait for the expected terminal failure or confirmed finalization
+  ansible.builtin.command:
+    argv: "{{ _smoke_oc + ['-n', _smoke_ns, 'get', 'alibabacloudmachine/smoke-test-worker', '--ignore-not-found', '-o', 'json'] }}"
+  register: _smoke_end
+  changed_when: false
+  retries: 40
+  delay: 10
+  until: >-
+    _smoke_end.rc == 0 and
+    ((_smoke_end.stdout | trim == '') if _smoke_case == 'terminated' else
+     (_end.metadata.uid == _smoke_uids.AlibabaCloudMachine and _end.status.failureReason | default('') == 'InstanceDisappeared'))
+  vars:
+    _end: "{{ _smoke_end.stdout | default('{}', true) | from_json }}"
+
+- name: Clean up only the successfully verified namespace
+  ansible.builtin.include_tasks: ../regression/cleanup.yml
+  vars:
+    _reg_oc: "{{ _smoke_oc }}"
+    _reg_path: "/api/v1/namespaces/{{ _smoke_ns }}"
+    _reg_get: "{{ _smoke_oc + ['get', 'namespace', _smoke_ns] }}"
+    _reg_uid: "{{ _smoke_ns_uid }}"
+    _reg_attempts: 40
+    _reg_delay: 10

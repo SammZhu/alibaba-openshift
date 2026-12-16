@@ -259,25 +259,9 @@ EOF
 
 ### 工作流 5：Teardown + 重建
 
-**Teardown**（默认 keep_image=true）：
-
-```bash
-ansible-playbook ansible/playbooks/99-teardown.yml -e teardown_from=3 -e teardown_confirmed=true
-```
-
-- 销毁整个 ROS stack（含 mirror ECS）
-- **OSS tarball 不动**
-- `state.yml` 清空 mirror_* 字段
-- AI cluster + infra-env + ECS image 保留
-
-**重建**（不需要重新 build tarball）：
-
-```bash
-# state.yml 还在但 mirror_* 已清空，mirror_enabled 仍然 true
-ansible-playbook ansible/playbooks/03-create-stack-LEGACY.yml   # ~30 min（cloud-init 再跑一遍）
-ansible-playbook ansible/playbooks/05-verify-mirror.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
-```
+split 模式按[销毁手册](TEARDOWN.md)先登记、预览并交互确认。
+保留 mirror 选 `teardown_target=cluster`。重建使用原安装入口。
+单栈历史流程仅见 [Legacy 指南](../QUICKSTART-LEGACY.md)。
 
 ---
 

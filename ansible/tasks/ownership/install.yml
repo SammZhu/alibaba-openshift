@@ -1,0 +1,17 @@
+---
+- name: Record OpenShift identity for split installations
+  when: cluster_stack_id | default('') | length > 0
+  block:
+    - name: Read the installed cluster after successful installation
+      ansible.builtin.include_tasks: target.yml
+      vars:
+        _own_mode: install
+
+    - name: Save immutable installation identity without discarding a prior worker record
+      ansible.builtin.include_tasks: ../save_state.yml
+      vars:
+        new_state:
+          ownership:
+            stack: "{{ _own_stack }}"
+            cluster_id: "{{ (_own_cv.stdout | from_json).spec.clusterID }}"
+            capa: "{{ pipeline_state.ownership.capa | default({}) }}"

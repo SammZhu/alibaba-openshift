@@ -99,23 +99,28 @@ ansible-playbook playbooks/06-create-cluster-stack.yml  # 短命 cluster-stack�
 ansible-playbook playbooks/07-install-cluster.yml       # 驱动 AI 装到 install-complete
 ```
 
-任何一步失败重跑同一条命令即可（所有 playbook 幂等，`state.yml` 透传 ID）。
+发生归属检查失败时先核查原始安装和实际资源，再决定是否重试。
 
 ---
 
 ## 3. 销毁
 
+仅限专用集群。先按[销毁手册](docs/TEARDOWN.md)核对身份、刷新 Worker 记录并备份数据。
+以下命令在 `ansible/` 内执行。首次运行请在选定命令末尾追加 `-e teardown_plan_only=true`。
+正式执行将清理集群范围的服务和存储，并要求交互确认。
+
+
 cluster-stack 销毁后，mirror-stack 保留 → 下次重建直接从 Phase 06 起跑，省 30 min：
 
 ```sh
 cd ansible
-ansible-playbook playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_confirmed=true
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster
 ```
 
 清整套（mirror + cluster + jump host）：
 
 ```sh
-ansible-playbook playbooks/99-teardown.yml -e teardown_target=both -e teardown_confirmed=true
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=both
 ```
 
 完整 teardown 模式矩阵（`teardown_target × teardown_preserves_ai × delete_mirror_snapshots`）见

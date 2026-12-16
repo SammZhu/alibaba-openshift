@@ -1,0 +1,11 @@
+---
+- name: Recheck the individual ECS immediately before offline release
+  ansible.builtin.include_tasks: proof.yml
+  vars:
+    _own_vpc: "{{ mirror_vpc_id }}"
+
+- name: Release one registered ECS during explicit offline recovery
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DeleteInstance, --RegionId, "{{ region }}", --InstanceId,
+           "{{ _own_capa.workers[_own_mid] }}", --Force, "true", --profile, "{{ aliyun_profile }}"]
+  changed_when: true

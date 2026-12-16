@@ -79,7 +79,7 @@ def run(case):
         if case in ("wrong", "stale", "inspect", "occupied"):
             assert not events and not report["checks"], report
         elif case == "tag":
-            assert events == ["create-md", "scale-1", "delete-md"], events
+            assert events == ["create-md", "scale-1"], events
         else:
             assert events[:4] == ["create-md", "scale-1", "scale-0", "delete-md"], events
             if case == "conflict":

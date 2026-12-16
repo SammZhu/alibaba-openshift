@@ -97,6 +97,9 @@
             content: >-
               {{ {'run': _reg_id, 'platform': cloud_platform, 'installer': hostvars.local._platform_install.stdout,
                   'mode': regression_mode | default('inspect'), 'passed': _reg_pass, 'failed_task': _reg_failed | default(''),
+                  'worker_pool_uid': _reg_pool_uid | default(''),
+                  'worker_machine_uid': _reg_acm.metadata.uid | default(''),
+                  'worker_ecs': _reg_acm.status.instanceID | default(''),
                   'cluster': _reg_cluster_id | default(''), 'ocp': _reg_ocp | default(''),
                   'images': _reg_images | default({}), 'checks': _reg_results,
                   'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}

@@ -41,6 +41,29 @@ jobs:
       - name: Exercise the live playbook with simulated cloud and OpenShift clients
         run: python3 scripts/platform_regression_test.py ${{ matrix.cases }}
 
+  resource-ownership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cases:
+          - plan mirror wrong denied outage reachable unregistered
+          - vpc bad-tag truncated replaced enroll
+          - lifecycle hidden
+          - online apsara
+          - offline offline-conflict
+          - smoke-disappeared smoke-terminated smoke-conflict
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the offline test dependencies
+        run: python3 -m pip install ansible-core PyYAML
+      - name: Exercise the live playbook with simulated cloud and OpenShift clients
+        run: python3 scripts/ownership_test.py ${{ matrix.cases }}
+
   ansible-shell-quote-balance:
     runs-on: ubuntu-latest
     timeout-minutes: 5
