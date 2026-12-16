@@ -175,4 +175,4 @@
       vars:
         _reg_path: "/apis/cluster.x-k8s.io/v1beta2/namespaces/{{ _reg_ns }}/machinedeployments/{{ _reg_id }}"
         _reg_uid: "{{ _md_uid }}"
-        _reg_get: "{{ _md_args + ['get', _reg_md, _reg_id] }}"
+        _reg_get: "{{ _reg_oc + ['-n', _reg_ns, 'get', _reg_md, _reg_id] }}"
