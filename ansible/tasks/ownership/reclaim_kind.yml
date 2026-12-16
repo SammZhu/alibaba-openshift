@@ -1,0 +1,10 @@
+---
+- name: Request UID-constrained deletion without force or finalizer removal
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", delete,
+           "--raw=/api/v1/namespaces/{{ item.namespace }}/{{ _td_kind }}/{{ item.name }}", -f, "-"]
+    stdin: "{{ {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': item.uid}} | to_json }}"
+  delegate_to: ownership_target
+  loop: "{{ _td_plan[_td_kind] }}"
+  changed_when: true
+  no_log: true

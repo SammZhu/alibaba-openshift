@@ -969,47 +969,14 @@
           kubeconfig_path: "{{ output_dir }}/auth/kubeconfig"
           kubeadmin_password_path: "{{ output_dir }}/auth/kubeadmin-password"
 
-    # The discovery ISO ECS image (openshift-<cluster>-iso) only exists to boot the
-    # nodes for the assisted install. Once the cluster is installed it is pure
-    # garbage (workers boot from a separate image), so reclaim it HERE — on success —
-    # instead of leaving it for teardown to (not) clean. On a FAILED install this is
-    # never reached, so the image is preserved for the retry (avoids re-ImportImage).
-    # DeleteImage does NOT cascade SnapshotForImage, so query backing snapshots →
-    # delete image → delete snapshots. Best-effort; 02's stale-image check re-imports
-    # if a later run needs it (state keeps ecs_image_id; it's invalidated when the
-    # cloud image is gone).
-    - name: ISO image reclaim (install succeeded — image no longer needed)
-      when: ecs_image_id is defined and ecs_image_id | length > 0
-      block:
-        - name: Look up the ISO image's backing snapshots (for cascade delete)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
-                   --ImageId, "{{ ecs_image_id }}", --profile, "{{ aliyun_profile }}"]
-          register: _iso_img_desc
-          changed_when: false
-          failed_when: false
+    - name: Bind the completed installation to the OpenShift cluster ID
+      ansible.builtin.include_tasks: ../tasks/ownership/install.yml
 
-        - name: Delete the discovery ISO ECS image
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DeleteImage, --RegionId, "{{ region }}",
-                   --ImageId, "{{ ecs_image_id }}", --Force, "true",
-                   --profile, "{{ aliyun_profile }}"]
-          changed_when: true
-          failed_when: false
+    - name: Retire only the verified discovery image after successful installation
+      ansible.builtin.include_tasks: ../tasks/ownership/retire_import.yml
+      when: ecs_image_id | default('') | length > 0 and pipeline_state.boot_import.id | default('') == ecs_image_id
 
-        - name: Delete the ISO image's backing snapshots (DeleteImage does not cascade)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --SnapshotId, "{{ item }}",
-                   --Force, "true", --profile, "{{ aliyun_profile }}"]
-          loop: "{{ ((_iso_img_desc.stdout | default('{}') | from_json).Images.Image
-                    | default([]) | first | default({})).DiskDeviceMappings.DiskDeviceMapping
-                    | default([]) | map(attribute='SnapshotId') | list }}"
-          loop_control:
-            label: "{{ item }}"
-          changed_when: true
-          failed_when: false
-
-    - name: Phase 04 done
+    - name: Phase 07 done
       ansible.builtin.debug:
         msg: |
           Cluster installed.
@@ -1024,6 +991,3 @@
           This chains 08 (CAPI provider + CSI) -> 10 (worker boot image) -> 12
           (declarative multi-AZ pools). Run a single phase directly if needed,
           e.g. ansible/playbooks/08-deploy-post-install.yml
-
-    - name: Bind the completed installation to the OpenShift cluster ID
-      ansible.builtin.include_tasks: ../tasks/ownership/install.yml

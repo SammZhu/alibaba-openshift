@@ -2,6 +2,9 @@
 
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
+> split 安装的 site-post、单独部署、CSI 维护和烟测都要求登记目标。直连环境必须保留安装目录的 `auth/kubeconfig`。
+> 99 按确认的 UID 和云资源创建记录回收。Retain 卷、未处理的快照内容和归属冲突会阻止在线销毁。
+> 旧快照、外部 NAS、未登记的网络和 OSS 残留需单独核查。CSI v0.1.16 仍可能接管无控制器属主的同名对象。
 > 旧安装先按[归属登记与销毁预览](docs/TEARDOWN.md)核对历史 Worker。公有云和 Apsara 均待实机验收。
 > 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 联网准备时在 `ansible/` 运行 `ansible-playbook -i inventory.yml playbooks/platform-sync.yml`。
@@ -577,7 +580,7 @@ alibaba-openshift/
 From the operator host use the Ansible entry points in QUICKSTART.md and
 ansible/README.md; `site-post.yml` includes all four worker-plane prerequisites.
 Credential Secrets are passed through stdin with no_log, not shell arguments.
-Run `python3 scripts/credential_secrets_test.py` and
+Run `python3 scripts/scope_test.py`, `python3 scripts/credential_secrets_test.py` and
 `python3 scripts/capi_overrides_test.py` (Ansible + PyYAML) before shipping
 post-install changes. These tests use fake oc and create no cloud resources.
 The CAPI override architecture remains subject to [CAPI-UPGRADES](docs/CAPI-UPGRADES.md).

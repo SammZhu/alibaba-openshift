@@ -113,6 +113,8 @@ if kind == "alibabacloudcsidriver":
         status=dict(observedGeneration=1 if case in ("diagnostics", "degraded") else 2, conditions=[
             dict(type="Available", status="True", reason="Enabled", message="DO_NOT_EXPORT"),
             dict(type="Progressing", status="False"), dict(type="Degraded", status="False")]))
+if kind in ("pvc", "svc", "pods", "pv", "volumesnapshotcontents.snapshot.storage.k8s.io") and case not in ("audit", "audit-mismatch"):
+    out(items=[])
 if kind == "pv":
     out(items=[dict(spec=dict(csi=dict(driver="diskplugin.csi.alibabacloud.com",volumeHandle="d-123")))])
 if kind == "volumesnapshotcontents.snapshot.storage.k8s.io":

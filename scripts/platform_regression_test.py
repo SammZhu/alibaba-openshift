@@ -38,6 +38,9 @@ def run(case):
         platform = "public" if case in ("public", "wrong", "inspect", "tag", "mirror-drift") else "apsara"
         state = dict(mirror_private_ip="192.0.2.1", mirror_vpc_id="vpc-test",
                      jump_host_ip="192.0.2.2" if platform == "public" else "")
+        stack = dict(stack="cluster", mirror="mirror", region="test", platform=platform, vpc="vpc-test", endpoint="api", name="demo")
+        state.update(cluster_stack_id="cluster", mirror_stack_id="mirror", api_lb_endpoint="api",
+                     ownership=dict(cluster_id="target", stack=stack))
         for key in ("capa", "csi"):
             state[key+"_image_built_sha"] = pins[key+"_apsara_sha"]
             state[key+"_image_built_digest"] = "sha256:" + "a"*64
@@ -51,7 +54,7 @@ def run(case):
             path.chmod(0o700)
         opts = dict(cloud_platform=platform, cloud_cli="cloudcli" if platform == "apsara" else "aliyun",
                     cloud_env={"CLOUD_PLATFORM": platform, "ENDPOINT_ECS": "example.invalid"},
-                    region="test", aliyun_profile="test", ssh_priv_key_file="/unused",
+                    region="test", cluster_name="demo", aliyun_profile="test", ssh_priv_key_file="/unused",
                     ansible_connection="local", regression_delay=0, regression_retries=1,
                     regression_confirm_cluster="other" if case == "wrong" else "target",
                     regression_confirm_platform=platform, regression_isolated=True,

@@ -155,9 +155,7 @@
         seconds: 30
       when: role_check.rc != 0
 
-    # ── ImportImage (idempotent by image name) ────────────────────────────
-    # Always look up by name first — state may have been lost on a previous
-    # failed run but the image could already exist (InvalidImageName.Duplicated).
+    # Name discovery is only a collision check.
     - name: Look up existing image by name
       ansible.builtin.command:
         argv:
@@ -174,14 +172,17 @@
           - "{{ aliyun_profile }}"
       register: image_lookup
       changed_when: false
-      failed_when: false
 
-    - name: Adopt existing image if found
-      ansible.builtin.set_fact:
-        ecs_image_id: "{{ (image_lookup.stdout | from_json).Images.Image[0].ImageId }}"
-      when:
-        - image_lookup.rc == 0
-        - (image_lookup.stdout | from_json).Images.Image | length > 0
+    - name: Reject ambiguous or unrecorded discovery image reuse
+      ansible.builtin.assert:
+        that:
+          - not _page.NextToken | default('') and _page.PageNumber | default(1) == 1
+          - _page.TotalCount == _images | length and _images | length <= 1
+          - not _images or (_images[0].ImageId == pipeline_state.boot_import.id | default('') and _images[0].ImageId == ecs_image_id | default(''))
+        fail_msg: Check the existing discovery image and original import record. Name alone cannot prove ownership.
+      vars:
+        _page: "{{ image_lookup.stdout | from_json }}"
+        _images: "{{ _page.Images.Image }}"
 
     # Invalidate stale ecs_image_id from state.yml when cloud-side image is gone.
     # Otherwise: state has m-xxx → load_state sets ecs_image_id → image_lookup
@@ -291,6 +292,10 @@
       ansible.builtin.include_tasks: ../tasks/save_state.yml
       vars:
         new_state:
+          boot_import: >-
+            {{ {'id': ecs_image_id, 'name': 'openshift-' ~ cluster_name ~ '-iso', 'cluster': cluster_name, 'profile': aliyun_profile,
+                'platform': cloud_platform, 'region': region}
+               if (import_result is not skipped) else pipeline_state.boot_import | default({}) }}
           ecs_image_id: "{{ ecs_image_id }}"
 
     # ── Clean up OSS (ISO is no longer needed after image import) ──────────

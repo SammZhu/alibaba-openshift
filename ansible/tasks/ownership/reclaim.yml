@@ -1,0 +1,33 @@
+---
+- name: Require the confirmed inventory and resolve retained volumes and snapshots first
+  ansible.builtin.assert:
+    that:
+      - _td_storage.pv | rejectattr('policy', 'equalto', 'Delete') | list | length == 0
+      - _td_storage.contents | length == 0
+    fail_msg: Storage or consumers changed, or retained volumes or snapshot contents remain. See docs/TEARDOWN.md.
+
+- name: Save a private record before the Kubernetes resources disappear
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../teardown-{{ pipeline_state.ownership.cluster_id | hash('sha256') }}-{{ _td_plan | to_json | hash('sha256') }}.json"
+    mode: "0600"
+    content: >-
+      {{ {'cluster_id': pipeline_state.ownership.cluster_id, 'stack': _own_stack,
+          'profile': aliyun_profile, 'inventory': _td_plan} | to_nice_json }}
+  no_log: true
+
+- name: Reclaim only confirmed service, claim and pod UIDs
+  ansible.builtin.include_tasks: reclaim_kind.yml
+  loop: [services, persistentvolumeclaims, pods]
+  loop_control:
+    loop_var: _td_kind
+
+- name: Wait for normal claim and volume reclamation before removing workers
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", get, "pv,pvc,volumesnapshotcontents.snapshot.storage.k8s.io", -A, -o, json]
+  delegate_to: ownership_target
+  register: _td_left
+  changed_when: false
+  retries: 18
+  delay: 10
+  until: _td_left.rc == 0 and (_td_left.stdout | from_json)['items'] == [] and not (_td_left.stdout | from_json).metadata.continue | default('')
+  no_log: true

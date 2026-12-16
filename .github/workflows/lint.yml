@@ -68,6 +68,25 @@ jobs:
       - name: Exercise the live playbook with simulated cloud and OpenShift clients
         run: python3 scripts/platform_regression_test.py ${{ matrix.cases }}
 
+  maintenance-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cases:
+          - configure wrong swapped missing override imports
+          - cluster retain snapshot drift zone
+          - network preview snat partial disk
+          - image legacy remap error preserve
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install ansible-core PyYAML
+      - run: python3 scripts/scope_test.py ${{ matrix.cases }}
+
   resource-ownership:
     runs-on: ubuntu-latest
     timeout-minutes: 10

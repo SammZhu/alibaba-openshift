@@ -16,6 +16,7 @@
 # there. Only the oc steps (IDMS, apply, rollout) run on the jump host (play 2).
 - name: Mirror the CAPI core image (operator pulls, pushes to mirror ECS)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   vars_files: [../vars/images.yml]
   vars:
@@ -225,6 +226,7 @@
 
 - name: Self-managed CAPI core controller (offline, service-ca)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars_files: [../vars/images.yml]
   vars:
@@ -234,6 +236,9 @@
     deploy_repo: "{{ playbook_dir }}/../.."
     capi_core_upstream: registry.k8s.io/cluster-api/cluster-api-controller
     capi_core_mirror_repo: cluster-api/cluster-api-controller
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Extract the cluster pull secret (mirror auth for oc image info)
       ansible.builtin.command:

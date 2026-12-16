@@ -2,6 +2,9 @@
 
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
+> split 安装的 site-post、单独部署、CSI 维护和烟测都要求登记目标。直连环境必须保留安装目录的 `auth/kubeconfig`。
+> 99 按确认的 UID 和云资源创建记录回收。Retain 卷、未处理的快照内容和归属冲突会阻止在线销毁。
+> 旧快照、外部 NAS、未登记的网络和 OSS 残留需单独核查。CSI v0.1.16 仍可能接管无控制器属主的同名对象。
 > 旧安装先按[归属登记与销毁预览](../docs/TEARDOWN.md)核对历史 Worker。公有云和 Apsara 均待实机验收。
 > 部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
@@ -47,9 +50,9 @@ ansible/
 │   │
 │   │  ── split 流程（推荐）─────────────────────────────────────
 │   ├── 03-create-mirror-stack.yml      # 建持久 mirror-stack（VPC + RAM + 跳板 + mirror ECS）
-│   │                                   #   有 snapshot+image 时自动走 fast-path
+│   │                                   #   可从版本匹配的数据盘快照恢复
 │   ├── 04-prepare-mirror.yml           # oc-mirror d2m → 推 Quay（幂等，可重跑）
-│   ├── 05-verify-mirror.yml            # mirror 健康检查 + smoke-test pull + 拍 vda/vdb 快照
+│   ├── 05-verify-mirror.yml            # mirror 健康检查 + smoke-test pull + 拍 vdb 快照
 │   ├── 06-create-cluster-stack.yml     # 建短命 cluster-stack（SG + NLB + DNS + masters/workers）
 │   ├── 07-install-cluster.yml          # 注册 infra-env → 等节点 → 注入 manifest → 等装完 → 拉 kubeconfig
 │   ├── 08-deploy-post-install.yml      # 在跳板上跑：CAPA、CSI、OADP 等 post-install
@@ -125,7 +128,7 @@ ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=c
 ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster
 ```
 
-仅用于专用集群。在线销毁会清理全群负载均衡服务、PVC 和相关命名空间中的 Pod。
+仅用于专用集群。在线销毁会清理全群负载均衡服务、PVC 和直接引用这些 PVC 的 Pod。
 07 记录集群身份，12 记录 Worker 归属。旧安装或更换 Worker 后，先按[销毁手册](../docs/TEARDOWN.md)登记或刷新。
 `both` 同时拆 mirror，`mirror` 只允许在集群已拆除后使用。
 
@@ -147,7 +150,7 @@ ansible-playbook playbooks/99-teardown-LEGACY.yml -e teardown_from=3 -e teardown
 
 > **不要混跑** split 和 legacy：state.yml 字段不同
 > （split: `mirror_stack_id` + `cluster_stack_id` vs legacy: `ros_stack_id`），
-> 但 mirror_enabled 公共字段会冲突。切换流程前先清空 `state.yml`。
+> 但 mirror_enabled 公共字段会冲突。不同流程使用独立安装目录和状态备份。
 
 ## Disconnected install via private mirror（cn-* region）
 
@@ -168,14 +171,14 @@ ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 每个 playbook 都做了幂等：
 
 - `01`：cluster + infra-env 按 name+domain 查现有，没有再建；ISO 按大小校验已下载就跳过
-- `02`：image 已 Available 就跳过；OSS 对象按大小校验
-- `03`（mirror-stack 或 LEGACY）：stack 按名字查现有，状态对就 adopt；mirror-stack 有 snapshot+image 时走 fast-path
+- `02`：只复用与导入记录一致的 image；OSS 对象按大小校验
+- `03`（mirror-stack 或 LEGACY）：stack 按名字查现有，状态对就 adopt；mirror-stack 可使用版本匹配的数据盘快照恢复
 - `04`：oc-mirror d2m + push 全程幂等，重跑只补差量
-- `05`：smoke-test + 拍快照；旧快照会先删后建
+- `05`：smoke-test + 拍快照；保留历史快照供核查
 - `06`：cluster-stack 按名字查现有；mirror-stack outputs 缺失会 assert fail
 - `07`：manifest POST 接受 409（已存在），install 接受 409（已在装）
 
-任何一步失败重跑同一条命令即可。`state.yml` 记录所有中间 ID，跨 playbook 透传。
+发生归属冲突或部分删除时先停止操作并独立复核。`state.yml` 记录所有中间 ID，跨 playbook 透传。
 
 ## 与 `scripts/` 的关系
 

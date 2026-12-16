@@ -24,6 +24,7 @@
 #   ansible-playbook -i ansible/inventory.yml ansible/playbooks/10-prepare-worker-bootimage.yml
 - name: Build aliyun-platform RHCOS worker boot image
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   # apsara: supply AK/SK + endpoints to the OSS calls (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
@@ -109,7 +110,7 @@
         - name: Read RHCOS openstack qcow2 URL from coreos-bootimages
           ansible.builtin.shell: |
             set -euo pipefail
-            export KUBECONFIG=/root/kubeconfig
+            export KUBECONFIG={{ _own_kc | quote }}
             oc -n openshift-machine-config-operator get cm coreos-bootimages \
               -o jsonpath='{.data.stream}' | python3 -c '
             import sys, json
@@ -571,6 +572,10 @@
       ansible.builtin.include_tasks: ../tasks/save_state.yml
       vars:
         new_state:
+          worker_import: >-
+            {{ {'id': worker_boot_image_id, 'name': worker_image_name, 'cluster': cluster_name, 'profile': aliyun_profile,
+                'platform': cloud_platform, 'region': region}
+               if (not _worker_img_ready) else pipeline_state.worker_import | default({}) }}
           worker_boot_image_id: "{{ worker_boot_image_id }}"
           worker_rhcos_version: "{{ _worker_rhcos_version | default('') }}"
       when: not (skip_upload_until_gate | bool)

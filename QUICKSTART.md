@@ -94,7 +94,7 @@ ansible-playbook playbooks/01-prepare-iso.yml           # Discovery ISO + 注入
 ansible-playbook playbooks/02-import-image.yml          # OSS 上传 + ImportImage
 ansible-playbook playbooks/03-create-mirror-stack.yml   # 持久 mirror-stack（VPC+RAM+跳板+mirror ECS）
 ansible-playbook playbooks/04-prepare-mirror.yml        # oc-mirror d2m → Quay（mirror_enabled 时）
-ansible-playbook playbooks/05-verify-mirror.yml         # 健康检查 + 拍 vda/vdb 快照
+ansible-playbook playbooks/05-verify-mirror.yml         # 健康检查 + 拍 vdb 快照并保留历史快照
 ansible-playbook playbooks/06-create-cluster-stack.yml  # 短命 cluster-stack（SG+NLB+DNS+masters/workers）
 ansible-playbook playbooks/07-install-cluster.yml       # 驱动 AI 装到 install-complete
 ```
@@ -106,21 +106,21 @@ ansible-playbook playbooks/07-install-cluster.yml       # 驱动 AI 装到 insta
 ## 3. 销毁
 
 仅限专用集群。先按[销毁手册](docs/TEARDOWN.md)核对身份、刷新 Worker 记录并备份数据。
-以下命令在 `ansible/` 内执行。首次运行请在选定命令末尾追加 `-e teardown_plan_only=true`。
-正式执行将清理集群范围的服务和存储，并要求交互确认。
+以下命令在 `ansible/` 内执行。下列命令默认只预览，核对计划后去掉 `-e teardown_plan_only=true` 再执行。
+正式执行会要求交互确认，在线回收全集群 LoadBalancer 服务、PVC 和直接引用这些 PVC 的 Pod。
+非 Delete 策略的 PV 和未处理的快照内容会阻止执行。旧安装请先按销毁手册登记目标。
 
 
-cluster-stack 销毁后，mirror-stack 保留 → 下次重建直接从 Phase 06 起跑，省 30 min：
+仅拆除集群栈，保留镜像栈。重建时重新使用原安装入口。
 
 ```sh
-cd ansible
-ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_plan_only=true
 ```
 
 清整套（mirror + cluster + jump host）：
 
 ```sh
-ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=both
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=both -e teardown_plan_only=true
 ```
 
 完整 teardown 模式矩阵（`teardown_target × teardown_preserves_ai × delete_mirror_snapshots`）见

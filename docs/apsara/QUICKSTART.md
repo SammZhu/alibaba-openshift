@@ -353,8 +353,9 @@ oc whoami --show-console
 ## 6. 拆除
 
 仅限专用集群。先按[销毁手册](../TEARDOWN.md)核对身份、刷新 Worker 记录并备份数据。
-以下命令在 `ansible/` 内执行。首次运行请在选定命令末尾追加 `-e teardown_plan_only=true`。
-正式执行将清理集群范围的服务和存储，并要求交互确认。
+以下命令在 `ansible/` 内执行。下列命令默认只预览，核对计划后去掉 `-e teardown_plan_only=true` 再执行。
+正式执行会要求交互确认，在线回收全集群 LoadBalancer 服务、PVC 和直接引用这些 PVC 的 Pod。
+非 Delete 策略的 PV 和未处理的快照内容会阻止执行。旧安装请先按销毁手册登记目标。
 
 
 拆除永远是显式的,不包含在任何一键入口里。
@@ -362,22 +363,22 @@ oc whoami --show-console
 ```bash
 # 只拆集群,保留 mirror(下次重建省掉一两个小时)
 ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
-  -e teardown_target=cluster
+  -e teardown_target=cluster -e teardown_plan_only=true
 ```
 
 ```bash
 # 全部拆掉
 ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
-  -e teardown_target=both
+  -e teardown_target=both -e teardown_plan_only=true
 ```
 
 **OSS 镜像内容和 mirror 数据盘快照会保留。** 常规重建保留 mirror-build 步骤，
 由它核对 OCP 补丁版本、oc-mirror 次版本和组件镜像。旧包缺少记录时会重建。
 快照按 OCP 版本选择，恢复后仍需执行 04 补齐组件。升级时请按[专有云操作指南](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)重建两张私有镜像。
 
-⚠ 专有云常常是**多租户共用**的。拆除只会动本次部署建出来、并且**有归属证据**的
-资源;归属不明的一律留着并打印出来,请人工确认。这个约束是有来历的:一次
-NAS 清理曾经差点按名字删掉另一个租户的文件系统。
+CloudDns PrivateZone 可能与其他 VPC 共用，99 会保留区域并记录 ID。
+在拆除镜像栈前，按[专有云操作指南](DEPLOY.md)核对绑定和共享使用方。
+NAS 和未登记的云资源需要单独核查，预览不会枚举全部残留。
 
 拆除的完整模式矩阵见 [../TEARDOWN.md](../TEARDOWN.md)。
 

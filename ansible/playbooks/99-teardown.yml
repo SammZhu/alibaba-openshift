@@ -11,8 +11,7 @@
 #
 # teardown_target values:
 #   cluster — delete cluster_stack_id, clear cluster_* fields in state.
-#             mirror-stack stays.  Next: re-run 06-create-cluster-stack
-#             + 07-install-cluster.  Saves ~30 min vs full rebuild.
+#             mirror-stack stays. Rebuild through the original installer.
 #   mirror  — delete mirror_stack_id + AI cluster + infra-env + ECS image.
 #             Forces a full rebuild (Phase 01 → 02 → 03 → 04 → 05 → 06 → 07).
 #             Use when changing mirror tarball contents or VPC topology.
@@ -22,18 +21,12 @@
   hosts: local
   gather_facts: false
   # apsara: dispatch every {{ cloud_cli }} call to apsara-rpc (public: no-op).
-  # NOTE: the `{{ oss_cli }} rm` call remains OSS (ossutil) — handled separately.
   environment: "{{ cloud_env | default({}) }}"
   vars:
     teardown_target: cluster        # cluster | mirror | both
     teardown_confirmed: false
     teardown_preserves_ai: false    # mirror teardown — preserve AI cluster + infra-env + ECS image?
     delete_mirror_snapshots: false  # also delete mirror snapshots?
-    # Delete NAS filesystems that have no mount target at all?  Such a filesystem
-    # cannot be shown to belong to this cluster, and on a SHARED deployment it may
-    # well belong to someone else.  Only turn this on where the account is known to
-    # be exclusively ours.
-    teardown_sweep_orphan_nas: false
     cluster_includes_ai: false      # cluster teardown — also tear down AI cluster + infra-env + ECS image?
                                     # Use for OCP version changes: mirror preserved, AI cluster must
                                     # be rebuilt (AI v2 API does not allow PATCHing openshift_version
@@ -100,103 +93,21 @@
         that: teardown_confirmed | bool or _confirm.user_input == 'yes'
         fail_msg: "Aborted"
 
-    - name: Revalidate OpenShift before cluster-wide reclaim
-      ansible.builtin.include_tasks: ../tasks/ownership/target.yml
-      vars:
-        _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
-      when: teardown_target in ['cluster', 'both']
+    - name: Save the confirmed resource selection for comparison
+      ansible.builtin.set_fact:
+        _td_confirmed: "{{ [_td_plan, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort] }}"
 
-    # ── 0. OSS transit sweep (backstop) ──────────────────────────────────
-    # tasks/ship_via_oss.yml deletes each transit object right after the mirror
-    # pulls it, but an aborted 04/06a run can leave oss://<bucket>/transit/*
-    # objects.  Sweep them best-effort on every teardown (cheap; bucket may not
-    # exist or be empty → ignored).
-    - name: Sweep leftover OSS transit objects
-      ansible.builtin.shell: |
-        set -uo pipefail
-        # No credentials on the command line.  apsara-oss reads AK/SK from the
-        # environment (cloud_env); `aliyun oss` reads the CLI config.  They used
-        # to be resolved here and passed as flags, which parked them in
-        # /proc/<pid>/cmdline (0444) for the life of the call.
-        {{ oss_cli }} rm "oss://{{ oss_bucket }}/transit/" --recursive -f \
-          --region="{{ region }}" --endpoint="{{ _oss_pub_endpoint }}" || true
-      register: _oss_transit_sweep
-      changed_when: "'Succeed' in (_oss_transit_sweep.stdout | default('')) or 'removed' in (_oss_transit_sweep.stdout | default('')|lower)"
-      failed_when: false
-      # Best-effort backstop — must never abort the teardown.  Skip unless OSS is
-      # fully configured: _oss_pub_endpoint is a computed group_var (see
-      # all.yml.example); when it is missing the {{ }} used to raise an
-      # undefined-variable error that failed_when: false does NOT rescue (template
-      # errors on args are fatal), which killed the whole teardown.  No no_log here:
-      # AK/SK are interpolated from env/shell vars ($AK/$SK), never printed, so the
-      # real OSS error is worth surfacing over a blanket censor.
-      when:
-        - oss_bucket | default('') | length > 0
-        - _oss_pub_endpoint is defined
+    - name: Verify the same stacks, cloud objects and cluster after confirmation
+      ansible.builtin.include_tasks: ../tasks/ownership/plan.yml
 
-    # Reclaim PVCs before CAPI removes the CSI workers.
-    - name: Cluster-wide reclaim on the verified OpenShift installation
+    - name: Require the confirmed inventory to remain unchanged
+      ansible.builtin.assert:
+        that: _td_confirmed == [_td_plan, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort]
+
+    - name: Reclaim confirmed Kubernetes resources through their controllers
+      ansible.builtin.include_tasks: ../tasks/ownership/reclaim.yml
       when: teardown_target in ['cluster', 'both'] and not _own_offline
-      block:
-        - name: Delete LoadBalancer Services (free leaked NLB/SLB before DeleteStack)
-          ansible.builtin.shell: |
-            set -euo pipefail
-            oc --kubeconfig {{ _own_kc | quote }} get svc -A \
-              -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
-            | while read -r ns name; do
-                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" delete svc "$name" --wait=false
-              done
-          args: { executable: /bin/bash }
-          delegate_to: ownership_target
-          changed_when: true
-        - name: Mark every PVC for deletion (CSI reclaims NAS/disk via the node role)
-          ansible.builtin.shell: |
-            set -euo pipefail
-            oc --kubeconfig {{ _own_kc | quote }} get pvc -A \
-              -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
-            | while read -r ns name; do
-                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" delete pvc "$name" --wait=false
-              done
-          args: { executable: /bin/bash }
-          delegate_to: ownership_target
-          changed_when: true
-        # A PVC that a Pod still mounts keeps the kubernetes.io/pvc-protection
-        # finalizer, so the delete above only marks it Terminating: the PV is
-        # never released, CSI DeleteVolume is never called, and the cloud disk
-        # outlives the cluster.  Deleting the consumers is safe here — the
-        # cluster is being destroyed — and it is what makes PVC-delete-first
-        # the primary path rather than a no-op deferring to a backstop that
-        # does not cover disks at all.
-        #
-        # Order matters: PVCs are deleted FIRST, above.  Do it the other way
-        # and the owning Deployment/StatefulSet recreates the Pod, which
-        # remounts the PVC and restores the finalizer.  With the PVC already
-        # Terminating a recreated Pod just stays Pending, so the PV drains.
-        #
-        # Observed 2026-09-06: a single 20Gi PVC held by one running Pod made
-        # the wait below run its full three minutes and leave the disk behind,
-        # Available and billing, with nothing in the teardown reporting it.
-        - name: Delete the Pods holding those PVCs, so pvc-protection can clear
-          ansible.builtin.shell: |
-            set -euo pipefail
-            oc --kubeconfig {{ _own_kc | quote }} get pvc -A \
-              -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' \
-            | sort -u \
-            | while read -r ns; do
-                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" \
-                  delete pods --all --force --grace-period=0 --wait=false
-              done
-          args: { executable: /bin/bash }
-          delegate_to: ownership_target
-          changed_when: true
-        - name: Wait (bounded ~3m) for PVs to drain as CSI DeleteVolume completes
-          ansible.builtin.command: oc --kubeconfig {{ _own_kc | quote }} get pv -o name
-          delegate_to: ownership_target
-          register: _td_pv_left
-          changed_when: false
-          retries: 18
-          delay: 10
-          until: _td_pv_left.rc == 0 and (_td_pv_left.stdout | trim | length) == 0
+
     - name: Drain verified CAPI pools or explicitly recover registered ECS
       ansible.builtin.include_tasks: ../tasks/ownership/release.yml
       when: teardown_target in ['cluster', 'both'] and _own_capa | length > 0
@@ -207,15 +118,6 @@
         - teardown_target in ['cluster', 'both']
         - cluster_stack_id is defined and cluster_stack_id | length > 0
       block:
-        # apsara: the private DNS is a CloudDns PrivateZone (not a ROS resource, so
-        # DeleteStack won't remove it).  Delete it first — DeletePrivateZone cascades
-        # (records + VPC bindings).  Best-effort; tolerates an already-gone zone.
-        - name: Apsara — delete CloudDns PrivateZone
-          ansible.builtin.include_tasks: ../tasks/apsara_privatezone_teardown.yml
-          when:
-            - (cloud_platform | default('public')) == 'apsara'
-            - forward_zone_id is defined and forward_zone_id | length > 0
-
         - name: DeleteStack — cluster
           ansible.builtin.command:
             argv:
@@ -232,7 +134,6 @@
               - "{{ aliyun_profile }}"
           register: _cluster_delete
           changed_when: _cluster_delete.rc == 0
-          failed_when: false
 
         - name: Poll cluster-stack until gone
           ansible.builtin.command:
@@ -256,51 +157,13 @@
           failed_when: _cluster_poll.rc != 0 and 'StackNotFound' not in (_cluster_poll.stderr | default(''))
           changed_when: false
 
-        # ── Worker boot image (Route B / P3-IMG.1): the re-stamped aliyun RHCOS
-        #    image materialized by 10-prepare-worker-bootimage.yml. It belongs to
-        #    this cluster, so it dies with the cluster-stack. DeleteImage does NOT
-        #    cascade its SnapshotForImage (same as the ISO image), so:
-        #    query → delete image → delete each backing snapshot. The OSS transit
-        #    object is already gone (deleted right after ImportImage in phase 10).
-        - name: Worker image — look up backing snapshots
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
-                   --ImageId, "{{ worker_boot_image_id }}", --profile, "{{ aliyun_profile }}"]
-          register: _worker_img_desc
-          changed_when: false
-          failed_when: false
-          when: worker_boot_image_id is defined and worker_boot_image_id | length > 0
-
-        - name: Worker image — extract backing snapshot IDs
-          ansible.builtin.set_fact:
-            _worker_img_snaps: >-
-              {{ ((_worker_img_desc.stdout | default('{}') | from_json)
-                  .Images.Image | default([]) | first | default({}))
-                 .DiskDeviceMappings.DiskDeviceMapping | default([])
-                 | map(attribute='SnapshotId') | list }}
-          when:
-            - worker_boot_image_id is defined and worker_boot_image_id | length > 0
-            - _worker_img_desc.stdout is defined
-
-        - name: Worker image — delete custom image
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DeleteImage, --RegionId, "{{ region }}",
-                   --ImageId, "{{ worker_boot_image_id }}", --Force, "true",
-                   --profile, "{{ aliyun_profile }}"]
-          when: worker_boot_image_id is defined and worker_boot_image_id | length > 0
-          failed_when: false
-          changed_when: true
-
-        - name: Worker image — cascade-delete backing snapshots (aliyun has no auto cascade)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --RegionId, "{{ region }}",
-                   --SnapshotId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-          loop: "{{ _worker_img_snaps | default([]) }}"
+        - name: Retire the imported worker image after stack deletion
+          ansible.builtin.include_tasks: ../tasks/ownership/image.yml
+          loop: "{{ _td_images | selectattr('id', 'equalto', pipeline_state.worker_boot_image_id | default('')) }}"
           loop_control:
-            label: "{{ item }} (was backing worker image {{ worker_boot_image_id }})"
-          when: (_worker_img_snaps | default([])) | length > 0
-          failed_when: false
-          changed_when: true
+            loop_var: _image
+          vars:
+            _td_execute: true
 
         - name: Clear cluster_* fields in state
           ansible.builtin.include_tasks: ../tasks/save_state.yml
@@ -309,11 +172,14 @@
               cluster_stack_id: ''
               ownership: {}
               worker_boot_image_id: ''
+              worker_import: {}
               api_lb_endpoint: ''
               worker_sg: ''
               master_ip1: ''
               master_ip2: ''
               master_ip3: ''
+              retained_private_zones: >-
+                {{ (pipeline_state.retained_private_zones | default([]) + _td_zones) | unique | list }}
               forward_zone_id: ''
               reverse_zone_id1: ''
               reverse_zone_id2: ''
@@ -380,7 +246,6 @@
           when:
             - cluster_id is defined and cluster_id | length > 0
             - installation_method | default('Assisted') | lower not in ['agent', 'agent-based']
-          failed_when: false
 
         - name: AI — delete infra-env
           ansible.builtin.uri:
@@ -391,246 +256,25 @@
           when:
             - infra_env_id is defined and infra_env_id | length > 0
             - installation_method | default('Assisted') | lower not in ['agent', 'agent-based']
-          failed_when: false
 
-        # aliyun `DeleteImage --Force=true` does NOT cascade-delete the
-        # underlying SnapshotForImage entries.  Manually: query → delete
-        # image → delete each backing snapshot.  Without this, every
-        # 02-import-image cycle leaves a 2 GB SnapshotForImage-* orphan
-        # in the region — accumulates ~¥0.24/月 per orphan, indefinitely.
-        # Observed 2026-06-04: 5 stale ISO snapshots from prior runs.
-        - name: ECS — look up backing snapshots of the custom image (for cascade delete)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DescribeImages
-              - --RegionId
-              - "{{ region }}"
-              - --ImageId
-              - "{{ ecs_image_id }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          register: _ecs_image_desc
-          when: ecs_image_id is defined and ecs_image_id | length > 0
-          changed_when: false
-          failed_when: false
-
-        - name: ECS — extract backing snapshot IDs
-          ansible.builtin.set_fact:
-            _ecs_image_backing_snaps: >-
-              {{ ((_ecs_image_desc.stdout | default('{}') | from_json)
-                  .Images.Image | default([]) | first | default({}))
-                 .DiskDeviceMappings.DiskDeviceMapping | default([])
-                 | map(attribute='SnapshotId') | list }}
-          when:
-            - ecs_image_id is defined and ecs_image_id | length > 0
-            - _ecs_image_desc.stdout is defined
-
-        - name: ECS — delete custom image
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteImage
-              - --RegionId
-              - "{{ region }}"
-              - --ImageId
-              - "{{ ecs_image_id }}"
-              - --Force
-              - "true"
-              - --profile
-              - "{{ aliyun_profile }}"
-          when: ecs_image_id is defined and ecs_image_id | length > 0
-          failed_when: false
-          changed_when: true
-
-        - name: ECS — cascade-delete backing snapshots (aliyun has no auto cascade)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ _ecs_image_backing_snaps | default([]) }}"
+        - name: Retire only the planned discovery or agent import
+          ansible.builtin.include_tasks: ../tasks/ownership/image.yml
+          loop: "{{ _td_images | selectattr('id', 'equalto', pipeline_state.ecs_image_id | default('')) }}"
           loop_control:
-            label: "{{ item }} (was backing image {{ ecs_image_id }})"
-          when: (_ecs_image_backing_snaps | default([])) | length > 0
-          failed_when: false
-          changed_when: true
+            loop_var: _image
+          vars:
+            _td_execute: true
 
-    # ── 3. Mirror-stack teardown ─────────────────────────────────────────
-    # 守卫为什么不是「stack 还在」:这个 block 里除了 DeleteStack 本身,还装着
-    # **删快照**和**按名兜底的 stale-sweep** —— 而那两件事按定义是 stack 没了之后
-    # 才做得成的(本块内注释原话:"Now that DeleteStack above freed the ECS +
-    # disks, those old snapshots are finally deletable")。把它们锁在「stack 还在」
-    # 里面,就造出一个回不去的状态:
-    #
-    #   delete_mirror_snapshots=false 拆一次 → 快照留着,但 id 从 state 清掉
-    #     → 快照成了无人引用的孤儿
-    #   事后 delete_mirror_snapshots=true 再拆 → 按 id 删:id 没了,跳过
-    #                                          → 按名兜底:被这条守卫挡在门外
-    #     → 整块 skipped,changed=0,审计正确地报「≤0 期望 / 实际 1」然后失败
-    #
-    # 2026-09-17 ste2 实测撞上:target=both 拆完留了 1 个 mirror 快照,再用
-    # target=mirror + delete_mirror_snapshots=true 去删,什么也删不掉。
-    #
-    # 所以:要删快照时,即便 stack 已经没了也要进来。真正依赖 stack 的那两个
-    # 任务(DeleteStack / Poll until gone)各自带守卫。
     - name: Delete mirror-stack
-      when:
-        - teardown_target in ['mirror', 'both']
-        - (mirror_stack_id is defined and mirror_stack_id | length > 0)
-          or (delete_mirror_snapshots | default(false) | bool)
+      when: teardown_target in ['mirror', 'both']
       block:
-        # CSI dynamically provisions NAS filesystems + mount targets in the cluster
-        # VPC (filesystem-mode NAS SC / live-migration RWX). They are NOT stack-
-        # managed and their mount targets sit in the mirror stack's vSwitch, so
-        # DeleteVSwitch / the mirror DeleteStack fail with DependencyViolation.Nas
-        # (observed 2026-06-14). Reclaim them first. NOTE: the NAS was created by the
-        # NODE RAM role (nas:*); the teardown RAM user ({{ aliyun_profile }}) must
-        # ALSO have nas:DescribeFileSystems / DeleteMountTarget / DeleteFileSystem or
-        # this is a no-op (best-effort) and you must delete the NAS from the console.
-        # This is the BACKSTOP. The PRIMARY reclaim is the PVC-delete-first block (0a
-        # above): `oc delete pvc` while the cluster is up, so CSI reclaims via the node
-        # role (no nas:Delete needed on the teardown user). This sweep catches what 0a
-        # could not: cluster already gone, or PVCs still pinned by running pods.
-        - name: Reclaim CSI-orphaned NAS (mirror-VPC + orphaned filesystems)
-          ansible.builtin.shell: |
-            python3 - <<'PY'
-            import os, json, subprocess, time
-            vpc = os.environ["VPC"]; R = os.environ["R"]; P = os.environ["P"]
-            SWEEP_ORPHANS = os.environ.get("SWEEP_ORPHANS", "") == "true"
-            q = subprocess.run(["{{ cloud_cli }}", "nas", "DescribeFileSystems", "--RegionId", R,
-                                "--PageSize", "100", "--profile", P],
-                               capture_output=True, text=True)
-            data = json.loads(q.stdout or "{}")
-            for fs in data.get("FileSystems", {}).get("FileSystem", []):
-                fsid = fs["FileSystemId"]
-                all_mts = fs.get("MountTargets", {}).get("MountTarget", [])
-                mirror_mts = [m for m in all_mts if m.get("VpcId") == vpc]
-                other_mts = [m for m in all_mts if m.get("VpcId") != vpc]
-                # Mount targets in a DIFFERENT VPC -> belongs to another cluster, leave it.
-                if other_mts:
-                    continue
-                # No mount targets at all proves nothing about ownership. It can be
-                # our own leak (a CSI DeleteVolume that removed the mount target and
-                # leaked the filesystem), or it can be someone else's filesystem that
-                # simply has no mount target right now. On a shared deployment the
-                # second reading is real: ste2 on 2026-09-13 carried a filesystem
-                # created 2026-08-28 -- two weeks before this cluster's VPC existed
-                # -- with no mount targets, and this sweep would have deleted it.
-                # Requires an explicit opt-in, and says what it skipped either way.
-                if not all_mts and not SWEEP_ORPHANS:
-                    print("skipping NAS filesystem", fsid,
-                          "- no mount target, so it cannot be shown to be ours;",
-                          "re-run with teardown_sweep_orphan_nas=true on a dedicated account",
-                          flush=True)
-                    continue
-                # Delete this cluster's mount targets (they block DeleteVSwitch / the
-                # mirror DeleteStack with DependencyViolation.Nas).
-                for m in mirror_mts:
-                    print("deleting NAS mount target", m["MountTargetDomain"], "of", fsid, flush=True)
-                    subprocess.run(["{{ cloud_cli }}", "nas", "DeleteMountTarget", "--RegionId", R,
-                                    "--FileSystemId", fsid, "--MountTargetDomain",
-                                    m["MountTargetDomain"], "--profile", P])
-                # Delete the filesystem. Two leak shapes land here: (a) FS whose mount
-                # targets we just deleted, and (b) ORPHANED FS with no mount targets at
-                # all -- a CSI DeleteVolume that removed the mount target but leaked the
-                # FS (observed from 13-csi-smoke nas-rwx; the old sweep's `if not mts:
-                # continue` skipped these). Mount-target deletion is async, so retry
-                # while DeleteFileSystem still reports a lingering mount target. (On a
-                # dedicated test account; an orphaned FS has no mount target so it is
-                # attached to nothing -- safe to delete.)
-                for _ in range(6):
-                    d = subprocess.run(["{{ cloud_cli }}", "nas", "DeleteFileSystem", "--RegionId", R,
-                                        "--FileSystemId", fsid, "--profile", P],
-                                       capture_output=True, text=True)
-                    if d.returncode == 0:
-                        print("deleted NAS filesystem", fsid, flush=True)
-                        break
-                    if "ountTarget" in (d.stderr or ""):
-                        time.sleep(10); continue
-                    print("could not delete NAS filesystem", fsid, ":",
-                          (d.stderr or "").strip()[:160], flush=True)
-                    break
-            PY
-          environment:
-            VPC: "{{ mirror_vpc_id }}"
-            R: "{{ region }}"
-            P: "{{ aliyun_profile }}"
-            SWEEP_ORPHANS: "{{ teardown_sweep_orphan_nas | default(false) | bool | lower }}"
-          changed_when: true
-          failed_when: false
-          when: mirror_vpc_id is defined and mirror_vpc_id | length > 0
-
-        # Phase 12's ensure_vswitch creates capa-worker-<zone> vSwitches INSIDE the
-        # mirror stack's VPC. They are NOT stack-managed, so once site-post's 12 has
-        # run, DeleteStack on the mirror stack fails (the VPC still has vSwitches) —
-        # i.e. testing site-post made teardown impossible. Sweep them first.
-        - name: List leftover capa-worker vSwitches in the mirror VPC
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", vpc, DescribeVSwitches, --RegionId, "{{ region }}",
-                   --VpcId, "{{ mirror_vpc_id }}", --PageSize, "50",
-                   --profile, "{{ aliyun_profile }}"]
-          register: _capa_vsw_q
-          changed_when: false
-          failed_when: false
-          when: mirror_vpc_id is defined and mirror_vpc_id | length > 0
-
-        # Phase 12's ensure_vswitch also adds a NAT SnatEntry (egress) for each
-        # capa-worker vSwitch it creates. Those entries are NOT stack-managed and keep
-        # the NAT EIP in use, so the mirror DeleteStack fails deleting EIPAssociation
-        # with "The removed ip address has been used by snat table" (observed
-        # 2026-06-14). Clear the whole NAT SNAT table before DeleteStack to free the
-        # EIP. The stack's own a/b entries going first is harmless (ROS treats an
-        # already-deleted SnatEntry as DELETE_COMPLETE); deleting all — rather than
-        # matching by capa-worker vSwitch — also catches an ORPHANED entry whose
-        # vSwitch a prior partial teardown already removed.
-        - name: Clear NAT SNAT entries before DeleteStack (frees the EIP)
-          ansible.builtin.shell: |
-            python3 - <<'PY'
-            import os, json, subprocess
-            vpc = os.environ["VPC"]; R = os.environ["R"]; P = os.environ["P"]
-            ng = subprocess.run(["{{ cloud_cli }}", "vpc", "DescribeNatGateways", "--RegionId", R,
-                                 "--VpcId", vpc, "--profile", P], capture_output=True, text=True)
-            tables = []
-            for g in json.loads(ng.stdout or "{}").get("NatGateways", {}).get("NatGateway", []):
-                tables += g.get("SnatTableIds", {}).get("SnatTableId", [])
-            for tid in tables:
-                q = subprocess.run(["{{ cloud_cli }}", "vpc", "DescribeSnatTableEntries", "--RegionId", R,
-                                    "--SnatTableId", tid, "--profile", P], capture_output=True, text=True)
-                for e in json.loads(q.stdout or "{}").get("SnatTableEntries", {}).get("SnatTableEntry", []):
-                    print("deleting SNAT entry", e.get("SnatEntryId"), e.get("SourceCIDR"), flush=True)
-                    subprocess.run(["{{ cloud_cli }}", "vpc", "DeleteSnatEntry", "--RegionId", R,
-                                    "--SnatTableId", tid, "--SnatEntryId", e["SnatEntryId"],
-                                    "--profile", P])
-            PY
-          environment:
-            VPC: "{{ mirror_vpc_id }}"
-            R: "{{ region }}"
-            P: "{{ aliyun_profile }}"
-          changed_when: true
-          failed_when: false
-          when: mirror_vpc_id is defined and mirror_vpc_id | length > 0
-
-        - name: Delete each leftover capa-worker vSwitch (Phase 12, not stack-managed)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", vpc, DeleteVSwitch, --RegionId, "{{ region }}",
-                   --VSwitchId, "{{ item.VSwitchId }}", --profile, "{{ aliyun_profile }}"]
-          loop: "{{ (_capa_vsw_q.stdout | default('{}') | from_json).VSwitches.VSwitch
-                    | default([]) | selectattr('VSwitchName', 'defined')
-                    | selectattr('VSwitchName', 'match', '^capa-worker-') | list }}"
+        - name: Revalidate and remove recorded Phase 12 dependencies
+          ansible.builtin.include_tasks: ../tasks/ownership/network.yml
+          loop: "{{ _td_networks }}"
           loop_control:
-            label: "{{ item.VSwitchName }} ({{ item.VSwitchId }})"
-          changed_when: true
-          failed_when: false
-          when: _capa_vsw_q.stdout is defined
+            loop_var: _net
+          vars:
+            _td_execute: true
 
         # apsara: tear down the mirror<->operator VPC peering BEFORE DeleteStack —
         # the Router Interface blocks VPC deletion (DependencyViolation.RouteInterface),
@@ -656,7 +300,6 @@
               - --profile
               - "{{ aliyun_profile }}"
           changed_when: true
-          failed_when: false
 
         - name: Poll mirror-stack until gone
           when: mirror_stack_id is defined and mirror_stack_id | length > 0
@@ -680,294 +323,12 @@
           failed_when: _mirror_poll.rc != 0 and 'StackNotFound' not in (_mirror_poll.stderr | default(''))
           changed_when: false
 
-        # ── Always delete the derived custom image (regardless of delete_mirror_snapshots) ──
-        # This image is a transient artefact created by 03's fast-path
-        # (derived from the vda snapshot); ROS uses it once as the ECS
-        # ImageId then never references it again.  The next 03 fast-path
-        # will CreateImage from the snapshot fresh (~10 min extra but
-        # keeps the image list tidy).
-        #
-        # Note: DeleteImage requires --ImageId (it does not accept --ImageName);
-        # so DescribeImages first to look up the ID by name, then Delete.
-        # DescribeImages already returns DiskDeviceMappings → SnapshotId, so we
-        # can capture the backing SnapshotForImage entries in the same call
-        # and explicitly delete them after DeleteImage (aliyun CLI has no
-        # cascade; the console "delete associated snapshots" checkbox is
-        # not exposed via API).
-        - name: Look up the snapshot-derived custom image by name (+ backing snapshots)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DescribeImages
-              - --RegionId
-              - "{{ region }}"
-              - --ImageName
-              - "{{ cluster_name }}-mirror-system-from-snap"
-              - --ImageOwnerAlias
-              - self
-              - --profile
-              - "{{ aliyun_profile }}"
-          register: _snap_image_lookup
-          changed_when: false
-          failed_when: false
-
-        - name: Collect SnapshotIds backing the snapshot-derived image (cascade fodder)
-          ansible.builtin.set_fact:
-            _snap_image_backing_snaps: >-
-              {{ (_snap_image_lookup.stdout | default('{}') | from_json).Images.Image | default([])
-                 | map(attribute='DiskDeviceMappings')
-                 | map(attribute='DiskDeviceMapping')
-                 | flatten
-                 | map(attribute='SnapshotId')
-                 | list }}
-
-        - name: Delete the snapshot-derived custom image (default behaviour — always)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteImage
-              - --RegionId
-              - "{{ region }}"
-              - --ImageId
-              - "{{ item.ImageId }}"
-              - --Force
-              - "true"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ (_snap_image_lookup.stdout | default('{}') | from_json).Images.Image | default([]) }}"
-          loop_control:
-            label: "{{ item.ImageId }} ({{ item.ImageName }})"
-          failed_when: false
-          changed_when: true
-
-        - name: Cascade-delete SnapshotForImage entries from the snapshot-derived image
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ _snap_image_backing_snaps | default([]) }}"
-          loop_control:
-            label: "{{ item }} (was backing {{ cluster_name }}-mirror-system-from-snap)"
-          when: (_snap_image_backing_snaps | default([])) | length > 0
-          failed_when: false
-          changed_when: true
-
-        # ── Optional: also delete mirror snapshots (default keep, for fast-path rebuild) ──
-        # Usage: -e delete_mirror_snapshots=true
-        # Default (keep): the next 03 run will CreateImage from the same-named
-        #                 snapshot (~10 min waiting for image Available) and
-        #                 take the fast-path to bring up ECS.
-        # Deleted:        the next 03 detects no snapshot id (cleared from
-        #                 state) → falls through to the fresh bring-up path;
-        #                 Phase 04 then runs the full ~1-hour import.
-        - name: Delete mirror snapshots (only when delete_mirror_snapshots=true)
-          when:
-            - delete_mirror_snapshots | default(false) | bool
-            - item is defined
-            - item | length > 0
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop:
-            - "{{ mirror_snapshot_system_id | default('') }}"
-            - "{{ mirror_snapshot_data_id   | default('') }}"
-          failed_when: false
-          changed_when: true
-
-        # ── Stale same-named mirror snapshot sweep (P3-FIX.7) ──────────────
-        # 05-verify-mirror's "overwrite" dedup CANNOT delete the snapshot the
-        # current mirror ECS was restored FROM, because that snapshot is the
-        # SourceSnapshotId of the live ECS's data disk (error
-        # SnapshotCreatedDisk) or backs the from-snap image.  So on every
-        # restore→rebuild cycle, the OLD source pair survives until the ECS is
-        # gone.  Now that DeleteStack above freed the ECS + disks, those old
-        # snapshots are finally deletable.  Sweep all same-named mirror
-        # snapshots EXCEPT the active pair state.yml points at (unless
-        # delete_mirror_snapshots already removed those above, in which case
-        # there's nothing to preserve).  Observed 2026-06-05: 200 GB old
-        # aliocp1-mirror-data lingered, locked by the live ECS's vdb disk.
-        - name: Stale-sweep — list all same-named mirror snapshots
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DescribeSnapshots
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotName
-              - "{{ item }}"
-              - --PageSize
-              - "100"
-              - --profile
-              - "{{ aliyun_profile }}"
-          register: _stale_mirror_snaps
-          changed_when: false
-          failed_when: false
-          loop:
-            - "{{ cluster_name }}-mirror-system"
-            - "{{ cluster_name }}-mirror-data"
-
-        - name: Stale-sweep — compute deletable IDs (keep active unless delete_mirror_snapshots)
-          ansible.builtin.set_fact:
-            _stale_mirror_snap_ids: >-
-              {{ _stale_mirror_snaps.results
-                 | map(attribute='stdout') | map('default', '{}', true) | map('from_json')
-                 | map(attribute='Snapshots.Snapshot', default=[]) | flatten
-                 | map(attribute='SnapshotId') | list
-                 | difference(
-                     []
-                     if (delete_mirror_snapshots | default(false) | bool)
-                     else [ mirror_snapshot_system_id | default(''),
-                            mirror_snapshot_data_id   | default('') ]
-                   )
-                 | select | list }}
-
-        - name: Stale-sweep — delete leftover source-locked snapshots
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ _stale_mirror_snap_ids | default([]) }}"
-          loop_control:
-            label: "{{ item }} (stale same-named mirror snapshot)"
-          when: (_stale_mirror_snap_ids | default([])) | length > 0
-          failed_when: false
-          changed_when: true
-
-        # ── Orphan CSI disk-snapshot sweep ─────────────────────────────────
-        # 13-csi-smoke (any VolumeSnapshot) creates an ECS snapshot named
-        # snapshot-<uuid> via the external-snapshotter. If its DeleteSnapshot did not
-        # finish before the cluster went away (e.g. a PVC was still restoring from the
-        # snapshot, or the CSI controller was torn down first) the ECS snapshot leaks
-        # (observed 2026-06-13/14: two 20 GB snapshot-<uuid> orphans billing per GB).
-        # The deletionPolicy is already Delete; this is the teardown backstop. Match
-        # the external-snapshotter name pattern only — mirror snapshots are named
-        # <cluster>-mirror-* and the active pair is excluded for belt-and-suspenders.
-        - name: Orphan sweep — delete leaked CSI VolumeSnapshot ECS snapshots
-          ansible.builtin.shell: |
-            python3 - <<'PY'
-            import os, json, re, subprocess
-            R = os.environ["R"]; P = os.environ["P"]
-            keep = set(x for x in os.environ.get("KEEP", "").split(",") if x)
-            pat = re.compile(r"^snapshot-[0-9a-f]{8}-[0-9a-f-]{20,}$")
-            q = subprocess.run(["{{ cloud_cli }}", "ecs", "DescribeSnapshots", "--RegionId", R,
-                                "--PageSize", "100", "--profile", P],
-                               capture_output=True, text=True)
-            for s in json.loads(q.stdout or "{}").get("Snapshots", {}).get("Snapshot", []):
-                name = s.get("SnapshotName") or ""
-                sid = s.get("SnapshotId")
-                if pat.match(name) and sid not in keep:
-                    print("deleting orphan CSI snapshot", sid, name, flush=True)
-                    subprocess.run(["{{ cloud_cli }}", "ecs", "DeleteSnapshot", "--RegionId", R,
-                                    "--SnapshotId", sid, "--Force", "true", "--profile", P])
-            PY
-          environment:
-            R: "{{ region }}"
-            P: "{{ aliyun_profile }}"
-            KEEP: "{{ [mirror_snapshot_system_id | default(''), mirror_snapshot_data_id | default('')] | select | join(',') }}"
-          changed_when: true
-          failed_when: false
-
-        # ── Orphan SnapshotForImage sweep ──────────────────────────────────
-        # The cascade DeleteSnapshot tasks above only catch snapshots backing
-        # images we delete in THIS teardown.  Snapshots whose parent image
-        # was deleted in a PREVIOUS teardown (before the cascade fix landed)
-        # remain orphaned with no parent — accumulating ~¥0.24/月 per orphan.
-        # Observed 2026-06-04: 5 stale SnapshotForImage-openshift-aliocp1-iso.
-        # Sweep them by name pattern; safe because by this point all our
-        # cluster_name-tagged images are gone, so any matching SnapshotForImage
-        # is necessarily orphaned.
-        # `DescribeSnapshots` default PageSize=10.  When a project has
-        # accumulated >10 orphan SnapshotForImage entries (observed
-        # 2026-06-05: 16 entries), the API silently truncates to 10 and
-        # the next 6+ get missed every teardown forever.  Use --PageSize
-        # 100 (max).  Future-proof: if a project ever exceeds 100, this
-        # task would still miss the tail — would need a pagination loop.
-        - name: Orphan sweep — find SnapshotForImage entries for this cluster
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DescribeSnapshots
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotName
-              - "{{ item }}"
-              - --PageSize
-              - "100"
-              - --profile
-              - "{{ aliyun_profile }}"
-          register: _orphan_query
-          changed_when: false
-          failed_when: false
-          loop:
-            - "SnapshotForImage-openshift-{{ cluster_name }}-iso"
-            - "SnapshotForImage-{{ cluster_name }}-mirror-system-from-snap"
-
-        # Defensive flatten: each iteration's .stdout MAY be "" if the
-        # describe call errored (failed_when:false above masks that).
-        # `default('{}', true)` gives us a valid empty JSON object to
-        # parse instead of an empty string that crashes from_json.
-        - name: Orphan sweep — flatten to ID list
-          ansible.builtin.set_fact:
-            _orphan_snap_ids: >-
-              {{ _orphan_query.results
-                 | map(attribute='stdout')
-                 | map('default', '{}', true)
-                 | map('from_json')
-                 | map(attribute='Snapshots.Snapshot', default=[])
-                 | flatten
-                 | map(attribute='SnapshotId')
-                 | list }}
-
-        - name: Orphan sweep — report what will be deleted
-          ansible.builtin.debug:
-            msg: >-
-              Orphan SnapshotForImage entries to delete: {{ _orphan_snap_ids | length }}
-              (PageSize=100 cap).  IDs: {{ _orphan_snap_ids }}
-
-        - name: Orphan sweep — delete each
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ _orphan_snap_ids | default([]) }}"
-          loop_control:
-            label: "{{ item }} (orphan SnapshotForImage)"
-          when: (_orphan_snap_ids | default([])) | length > 0
-          failed_when: false
-          changed_when: true
+        - name: Revalidate the exact Phase 05 snapshot before removal
+          ansible.builtin.include_tasks: ../tasks/ownership/snapshot.yml
+          when: _td_snapshot | length > 0
+          vars:
+            _snap: "{{ pipeline_state.mirror_snapshot_receipt }}"
+            _td_execute: true
 
         - name: Clear mirror_* + AI fields in state
           ansible.builtin.include_tasks: ../tasks/save_state.yml
@@ -1002,6 +363,8 @@
               # been cleared here — predates the prefixed set, and the same
               # stale-digest failure applies to it.
               ccm_image_digest: ''
+              worker_networks: []
+              mirror_snapshot_receipt: "{{ {} if delete_mirror_snapshots | bool else pipeline_state.mirror_snapshot_receipt | default({}) }}"
               mirror_stack_id: ''
               mirror_vpc_id: ''
               mirror_vpc_cidr: ''
@@ -1037,318 +400,27 @@
               ecs_image_id: "{{ ecs_image_id | default('') if (teardown_preserves_ai | default(false) | bool) else '' }}"
               iso_path:     "{{ iso_path     | default('') if (teardown_preserves_ai | default(false) | bool) else '' }}"
 
-    # ── Post-teardown sanity (P3-FIX.4) ──────────────────────────────────
-    # Audit the actual cloud state against what teardown_target promised.
-    # The history before this block: at multiple layers (aliyun API,
-    # ansible logic, sweep query, error masking, NO verification), bugs
-    # let resources accumulate while PLAY RECAP still showed failed=0.
-    # 2026-06-05 audit found 17 stale snapshots wasting ~¥38/month that
-    # had silently leaked across many teardown cycles.  This block
-    # converts "teardown said OK" into "teardown actually cleaned up".
-    #
-    # Asserts depend on target + delete_mirror_snapshots:
-    #   - target in [cluster,both]: cluster-stack ROS + cluster ECS gone
-    #   - target in [mirror,both]:  mirror-stack ROS + mirror ECS + NAT
-    #                               + EIP + (image cascade) all gone
-    #   - delete_mirror_snapshots:  mirror data/system snapshots gone
-    #                               else expect ≤ 2 (1 system + 1 data)
-    #   - any target:               SnapshotForImage orphans for our
-    #                               cluster_name must be 0
-    # OUTSIDE the mirror-stack block on purpose. That block is gated on
-    # mirror_stack_id still having a value, so it is skipped once the stack is
-    # gone — and an access group left behind by a teardown that ran before this
-    # cleanup existed could then never be reached by re-running teardown. The
-    # group's existence does not depend on the stack's, so neither should its
-    # removal. ste2 on 2026-09-13 is exactly that case: torn down first, the
-    # cleanup written afterwards.
-    # An access group cannot be deleted while it still has rules — the gateway
-    # answers OperationDenied.HasAccessRule. Deleting the group alone therefore
-    # never worked; it just reported the refusal. 08 creates exactly one rule
-    # (the cluster VPC CIDR), but read them rather than assume: a group that
-    # somehow gained a second rule should still end up gone, not half-cleaned.
-    - name: "Read this cluster's NAS access rules"
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, DescribeAccessRules, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_created }}",
-               --profile, "{{ aliyun_profile }}"]
-      register: _td_nas_rules
-      changed_when: false
-      failed_when: false
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - teardown_target in ['mirror', 'both']
-        - (nas_access_group_created | default('')) | length > 0
+    - name: Audit only the original infrastructure UID after stack removal
+      ansible.builtin.include_tasks: ../tasks/ownership/check.yml
+      vars:
+        _own_allow_gone: true
+      when: teardown_target in ['cluster', 'both'] and _own_capa | length > 0
 
-    - name: Delete this cluster's NAS access rules
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, DeleteAccessRule, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_created }}",
-               --AccessRuleId, "{{ item }}",
-               --profile, "{{ aliyun_profile }}"]
-      loop: >-
-        {{ ((_td_nas_rules.stdout | default('{}') | from_json).AccessRules | default({})).AccessRule | default([])
-           | map(attribute='AccessRuleId') | list }}
-      changed_when: true
-      failed_when: false
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - teardown_target in ['mirror', 'both']
-        - (nas_access_group_created | default('')) | length > 0
+    - name: Confirm that the recorded workers are gone
+      ansible.builtin.assert:
+        that: _own_present | length == 0
+      when: teardown_target in ['cluster', 'both']
 
-    - name: Delete this cluster's NAS access group
-      ansible.builtin.command:
-        argv: ["{{ cloud_cli }}", nas, DeleteAccessGroup, --RegionId, "{{ region }}",
-               --AccessGroupName, "{{ nas_access_group_created }}",
-               --profile, "{{ aliyun_profile }}"]
-      register: _td_nas_ag
-      changed_when: _td_nas_ag.rc == 0
-      failed_when: false
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - teardown_target in ['mirror', 'both']
-        - (nas_access_group_created | default('')) | length > 0
-
-    - name: "NAS access group"
+    - name: Report manual review items separately from verified stack deletion
       ansible.builtin.debug:
-        msg: >-
-          {{ ('no access group recorded as created by us — nothing deleted, and a
-              group of the expected name is left alone because nothing proves it
-              is ours')
-             if (nas_access_group_created | default('')) | length == 0
-             else (nas_access_group_created ~ ': ' ~
-                   ('deleted' if _td_nas_ag.rc | default(1) == 0
-                    else ('nothing to delete' if 'NotFound' in (_td_nas_ag.stderr | default('') ~ _td_nas_ag.stdout | default(''))
-                          else 'NOT deleted — ' ~ ((_td_nas_ag.stderr | default('')) | trim | truncate(120))))) }}
-      when:
-        - (cloud_platform | default('public')) == 'apsara'
-        - teardown_target in ['mirror', 'both']
-
-    - name: Post-teardown sanity — query actual cloud state
-      block:
-        - name: Audit — ROS stacks still bearing this cluster's names
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ros, ListStacks, --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
-          register: _audit_stacks
-          changed_when: false
-          failed_when: false
-
-        - name: Audit — ECS instances still bearing this cluster's names
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}",
-                   --InstanceName, "{{ cluster_name }}-*",
-                   --PageSize, "100",
-                   --profile, "{{ aliyun_profile }}"]
-          register: _audit_ecs
-          changed_when: false
-          failed_when: false
-
-        - name: Audit only the original infrastructure UID
-          ansible.builtin.include_tasks: ../tasks/ownership/check.yml
-          vars:
-            _own_allow_gone: true
-          when: teardown_target in ['cluster', 'both'] and _own_capa | length > 0
-
-        - name: Audit — orphan SnapshotForImage (ISO + mirror-from-snap)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeSnapshots, --RegionId, "{{ region }}",
-                   --SnapshotName, "{{ item }}",
-                   --PageSize, "100",
-                   --profile, "{{ aliyun_profile }}"]
-          register: _audit_orphan
-          changed_when: false
-          failed_when: false
-          loop:
-            - "SnapshotForImage-openshift-{{ cluster_name }}-iso"
-            - "SnapshotForImage-{{ cluster_name }}-mirror-system-from-snap"
-
-        - name: Audit — mirror data/system snapshots
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeSnapshots, --RegionId, "{{ region }}",
-                   --SnapshotName, "{{ item }}",
-                   --PageSize, "100",
-                   --profile, "{{ aliyun_profile }}"]
-          register: _audit_mirror_snap
-          changed_when: false
-          failed_when: false
-          loop:
-            - "{{ cluster_name }}-mirror-system"
-            - "{{ cluster_name }}-mirror-data"
-
-        - name: Audit — derive observed counts
-          ansible.builtin.set_fact:
-            _obs_cluster_stack: >-
-              {{ ((_audit_stacks.stdout | default('{}') | from_json).Stacks | default([]))
-                 | selectattr('StackName', 'equalto', cluster_name + '-cluster')
-                 | list | length }}
-            _obs_mirror_stack: >-
-              {{ ((_audit_stacks.stdout | default('{}') | from_json).Stacks | default([]))
-                 | selectattr('StackName', 'equalto', cluster_name + '-mirror')
-                 | list | length }}
-            _obs_ecs: >-
-              {{ ((_audit_ecs.stdout | default('{}') | from_json).Instances.Instance | default([]))
-                 | length }}
-            _obs_capa_workers: "{{ 'skipped' if teardown_target == 'mirror' else _own_present | length }}"
-            _obs_orphans: >-
-              {{ _audit_orphan.results
-                 | map(attribute='stdout') | map('default', '{}', true) | map('from_json')
-                 | map(attribute='Snapshots.Snapshot', default=[]) | flatten | length }}
-            _obs_mirror_snaps: >-
-              {{ _audit_mirror_snap.results
-                 | map(attribute='stdout') | map('default', '{}', true) | map('from_json')
-                 | map(attribute='Snapshots.Snapshot', default=[]) | flatten | length }}
-
-        # SnapshotForImage entries are legitimately backing a preserved ECS
-        # image whenever the teardown KEEPS that image.  Images are deleted by:
-        #   - the "Delete Assisted cluster + infra-env + ECS image" block
-        #     (target in [mirror,both] and NOT preserves_ai), OR
-        #     (target==cluster and cluster_includes_ai)
-        #   - the "Delete snapshot-derived custom image" task (target in
-        #     [mirror,both], always)
-        # We can only assert orphans==0 when images were actually deleted.
-        # When images are preserved, SnapshotForImage by-name lookup matches
-        # the LIVE backing snapshot (not an orphan), so asserting 0 would
-        # false-positive.  Observed 2026-06-05: teardown_target=cluster left
-        # openshift-aliocp1-iso image + its backing snapshot (correctly
-        # preserved), but the assert flagged it as an orphan.
-        # NOTE: must mirror the EXACT gate of the "Delete Assisted cluster +
-        # infra-env + ECS image" block.  preserves_ai=true KEEPS the ISO image
-        # (and its backing SnapshotForImage), so for mirror/both teardowns the
-        # image is deleted ONLY when NOT preserving AI.  Omitting preserves_ai
-        # here false-positives the orphan assert on a snapshot-restore teardown
-        # (observed 2026-06-06: target=both preserves_ai=true delete_snapshots=
-        # false correctly kept openshift-aliocp1-iso + its snapshot).
-        - name: Audit — derive whether ECS images were deleted this teardown
-          ansible.builtin.set_fact:
-            _images_deleted: >-
-              {{ (teardown_target in ['mirror', 'both'] and not (teardown_preserves_ai | default(false) | bool))
-                 or (teardown_target == 'cluster' and (cluster_includes_ai | default(false) | bool)) }}
-
-        - name: Audit — derive expected counts per target / flags
-          ansible.builtin.set_fact:
-            _exp_cluster_stack: "{{ 0 if (teardown_target in ['cluster', 'both']) else (_obs_cluster_stack | int) }}"
-            _exp_mirror_stack:  "{{ 0 if (teardown_target in ['mirror',  'both']) else (_obs_mirror_stack  | int) }}"
-            _exp_ecs:           "{{ 0 if (teardown_target == 'both') else (_obs_ecs | int) }}"
-            _exp_orphans:       "{{ 0 if (_images_deleted | bool) else (_obs_orphans | int) }}"
-            _exp_mirror_snaps: >-
-              {{ 0
-                 if ((teardown_target in ['mirror','both']) and (delete_mirror_snapshots | default(false) | bool))
-                 else 2 if (teardown_target in ['mirror','both'])
-                 else (_obs_mirror_snaps | int) }}
-
-        # Disks were the one resource this audit never looked at, and the one
-        # that leaked: a CSI-provisioned disk is a separate cloud disk with
-        # DeleteWithInstance=false, so deleting the ECS detaches it and leaves it
-        # Available and billing.  On 2026-09-06 exactly that happened and the
-        # teardown reported ✓ throughout — the audit could not contradict it,
-        # because it was not looking.  Any disk left by the CSI plugin is a leak:
-        # the mirror's own disks stay attached to the mirror ECS.
-        - name: "Audit — orphan CSI cloud disks (Available, created by the CSI plugin)"
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeDisks, --RegionId, "{{ region }}",
-                   --Status, Available,
-                   --PageSize, "100",
-                   --profile, "{{ aliyun_profile }}"]
-          register: _audit_disks
-          changed_when: false
-          failed_when: false
-
-        - name: Audit — extract CSI-created orphan disk ids
-          ansible.builtin.set_fact:
-            # Keyed on DiskName, not on the createdby tag: Tags.Tag is a list of
-            # dicts, which selectattr's string tests cannot see into.  The CSI
-            # plugin names every volume pvc-<uuid>, and the orphan-snapshot sweep
-            # above already identifies its own leftovers the same way.
-            _orphan_disk_ids: >-
-              {{ (_audit_disks.stdout | default('{}') | from_json).Disks.Disk
-                 | default([])
-                 | selectattr('DiskName', 'defined')
-                 | selectattr('DiskName', 'match', '^pvc-')
-                 | map(attribute='DiskId') | list }}
-          failed_when: false
-
-        - name: Audit — no CSI disk may outlive the cluster
-          ansible.builtin.assert:
-            that: (_orphan_disk_ids | default([])) | length == 0
-            fail_msg: >-
-              ❌ {{ (_orphan_disk_ids | default([])) | length }} CSI-provisioned
-              cloud disk(s) survived the teardown, Available and billing:
-              {{ (_orphan_disk_ids | default([])) | join(', ') }}.
-              PVC-delete-first did not reclaim them — check whether the PVCs were
-              still held by running Pods, which keeps the pvc-protection finalizer
-              and stops the PV ever being released. Delete them by hand
-              (ecs DeleteDisk), then fix the path rather than the symptom.
-            success_msg: "✓ no CSI cloud disks left behind"
-
-        - name: Audit — assert observed == expected
-          ansible.builtin.assert:
-            that:
-              - (_obs_cluster_stack | int) == (_exp_cluster_stack | int)
-              - (_obs_mirror_stack  | int) == (_exp_mirror_stack  | int)
-              - (_obs_ecs           | int) == (_exp_ecs           | int)
-              - (_obs_capa_workers  | int) == 0
-              - (_obs_orphans       | int) == (_exp_orphans       | int)
-              - (_obs_mirror_snaps  | int) <= (_exp_mirror_snaps  | int)
-            fail_msg: |
-              ❌ post-teardown sanity FAILED for cluster '{{ cluster_name }}' in {{ region }}.
-              Target={{ teardown_target }}  delete_snapshots={{ delete_mirror_snapshots }}
-              ┌──────────────────────────────┬────────┬────────┐
-              │ Item                         │ Expect │ Actual │
-              ├──────────────────────────────┼────────┼────────┤
-              │ cluster-stack ROS            │ {{ _exp_cluster_stack }}      │ {{ _obs_cluster_stack }}      │
-              │ mirror-stack ROS             │ {{ _exp_mirror_stack }}      │ {{ _obs_mirror_stack }}      │
-              │ ECS instances ({{ cluster_name }}-*)│ {{ _exp_ecs }}      │ {{ _obs_ecs }}      │
-              │ CAPA worker ECS (recorded UID)│ 0      │ {{ _obs_capa_workers }}      │
-              │ SnapshotForImage orphans     │ {{ _exp_orphans }}      │ {{ _obs_orphans }}      │
-              │ mirror data/system snapshots │ ≤{{ _exp_mirror_snaps }}     │ {{ _obs_mirror_snaps }}      │
-              └──────────────────────────────┴────────┴────────┘
-              Likely root cause: a deletion step inside this teardown errored
-              and `failed_when:false` swallowed it.  Run with -v or check
-              prior tasks marked OK but "changed=false".
-
-              Quick manual cleanup commands:
-                {{ cloud_cli }} ecs DescribeSnapshots --SnapshotName 'SnapshotForImage-openshift-{{ cluster_name }}-iso' --PageSize 100 --RegionId {{ region }} --profile {{ aliyun_profile }} | jq -r '.Snapshots.Snapshot[].SnapshotId' | xargs -n1 -I{} {{ cloud_cli }} ecs DeleteSnapshot --SnapshotId {} --RegionId {{ region }} --profile {{ aliyun_profile }}
-            success_msg: |
-              ✓ post-teardown sanity PASSED.
-                cluster-stack={{ _obs_cluster_stack }}/{{ _exp_cluster_stack }}
-                mirror-stack={{ _obs_mirror_stack }}/{{ _exp_mirror_stack }}
-                ECS={{ _obs_ecs }}/{{ _exp_ecs }}
-                capa-workers={{ _obs_capa_workers }}/0
-                orphan-snapshots={{ _obs_orphans }}/{{ _exp_orphans }}
-                mirror-snapshots={{ _obs_mirror_snaps }}/≤{{ _exp_mirror_snaps }}
+        msg:
+          retained_nas_group: "{{ pipeline_state.nas_access_group_created | default('') }}"
+          review: "Review cloud billing and unresolved dependencies against the saved inventory. No account-wide sweeps."
 
     - name: Teardown done
       ansible.builtin.debug:
         msg: |
           ✓ split-teardown complete (target={{ teardown_target }}, preserves_ai={{ teardown_preserves_ai }}, delete_snapshots={{ delete_mirror_snapshots }}, cluster_includes_ai={{ cluster_includes_ai }}).
 
-          {% if teardown_target == 'cluster' and (cluster_includes_ai | bool) %}
-          cluster-stack + AI cluster + infra-env + ECS image all gone (mirror PRESERVED).
-          Typical case: OCP openshift_version change.  Re-run:
-            ansible-playbook ansible/playbooks/01-prepare-iso.yml         # new AI cluster + infra-env with new version
-            ansible-playbook ansible/playbooks/02-import-image.yml        # new ECS image from new infra-env's ignition
-            ansible-playbook ansible/playbooks/04-prepare-mirror.yml      # re-PATCH new install-config (mirror itself skips heavy work)
-            ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-            ansible-playbook ansible/playbooks/07-install-cluster.yml
-          {% elif teardown_target == 'cluster' %}
-          mirror-stack is untouched.  Re-run:
-            ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-            ansible-playbook ansible/playbooks/07-install-cluster.yml
-          {% elif teardown_target == 'mirror' and (teardown_preserves_ai | bool) %}
-          mirror gone, AI cluster + infra-env + ECS image PRESERVED for snapshot-restore flow.
-          Next run (mirror snapshots untouched → 03 fast-path → 04 already_ready skip → 06 → 07):
-            ansible-playbook ansible/playbooks/03-create-mirror-stack.yml
-            ansible-playbook ansible/playbooks/04-prepare-mirror.yml
-            ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-            ansible-playbook ansible/playbooks/07-install-cluster.yml
-          Prerequisite: snapshots are still in the cloud (DescribeSnapshots to verify); if any are missing, 03 will auto-downgrade to fresh-path.
-          {% elif teardown_target == 'mirror' %}
-          mirror gone (along with AI cluster + ECS image).  Full rebuild:
-            ansible-playbook ansible/playbooks/01-prepare-iso.yml
-            ansible-playbook ansible/playbooks/02-import-image.yml
-            ansible-playbook ansible/playbooks/03-create-mirror-stack.yml
-            ansible-playbook ansible/playbooks/04-prepare-mirror.yml
-            ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-            ansible-playbook ansible/playbooks/07-install-cluster.yml
-          {% else %}
-          Both stacks gone, state mostly cleared.  Full rebuild from Phase 01 → 02 → 03 → 04 → 05 → 06 → 07.
-          {% endif %}
+          Review unresolved dependencies, storage and billing in docs/TEARDOWN.md.
+          Rebuild through the original install entry point, including any retired discovery image.

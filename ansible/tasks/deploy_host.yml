@@ -34,25 +34,30 @@
       (Phase 03) first.
   when: deploy_host_require_mirror | default(true) | bool
 
-- name: deploy_host — is the cluster kubeconfig still there?
-  # Teardown runs this too, by which point the cluster may already be gone.
-  ansible.builtin.stat:
-    path: "{{ output_dir }}/auth/kubeconfig"
-  delegate_to: localhost
-  register: _dh_kubeconfig_src
+- name: Verify registered split installation before staging credentials
+  ansible.builtin.include_tasks: ownership/target.yml
+  vars:
+    _own_mode: verify
 
-- name: "deploy_host — no jump host: stage kubeconfig at /root/kubeconfig on the operator"
-  # 08+ hardcode /root/kubeconfig in places; with the operator acting as the
-  # deploy host that path has to exist there too.
-  ansible.builtin.copy:
-    src: "{{ output_dir }}/auth/kubeconfig"
-    dest: /root/kubeconfig
-    mode: "0600"
-    remote_src: true
-  delegate_to: localhost
-  when:
-    - not (_dh_via_jump | bool)
-    - _dh_kubeconfig_src.stat.exists
+- name: Require the local installation kubeconfig on a direct route
+  when: not (_dh_via_jump | bool)
+  block:
+    - name: Check the verified source
+      ansible.builtin.stat:
+        path: "{{ _own_kc }}"
+      register: _dh_kubeconfig_src
+
+    - name: Refuse fallback to an unrelated root kubeconfig
+      ansible.builtin.assert:
+        that: _dh_kubeconfig_src.stat.isreg | default(false)
+
+    - name: Stage only the verified local kubeconfig for legacy commands
+      ansible.builtin.copy:
+        src: "{{ _own_kc }}"
+        dest: /root/kubeconfig
+        mode: "0600"
+        remote_src: true
+      no_log: true
 
 - name: deploy_host — which host runs oc
   ansible.builtin.debug:

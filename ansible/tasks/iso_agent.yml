@@ -758,84 +758,9 @@
   ansible.builtin.set_fact:
     _abi_iso_rebuilt: "{{ _cb_build_iso | default(agent_iso_force_rebuild | default(false)) | bool }}"
 
-- name: ABI — WARN retiring the stale agent image so the rebuilt ISO is imported
-  ansible.builtin.debug:
-    msg: >-
-      Agent image {{ ecs_image_id }} already holds the name
-      openshift-{{ cluster_name }}-agent but the ISO was rebuilt this run —
-      deleting it so ImportImage picks up the new ISO. Without this the rebuild
-      would be discarded and the node would boot the previous configuration.
-  when:
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-
-- name: ABI — delete the stale agent image (mirror ECS / RAM role)
-  when:
-    - (cloud_platform | default('public')) != 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.shell: |
-    {{ _ssh_root_mirror }} '{{ cloud_cli }} ecs DeleteImage --region {{ region }} --RegionId {{ region }} --ImageId {{ ecs_image_id }} --Force true --mode EcsRamRole --ram-role-name $(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/)'
-  changed_when: true
-
-# DeleteImage does NOT cascade to the snapshot backing the image — teardown
-# says so explicitly and does the cascade itself, but this path did not, so
-# every ISO rebuild left a SnapshotForImage-* snapshot behind with no image to
-# account for it.  One such orphan survived a full cluster teardown before this
-# was noticed.  Read the mapping BEFORE deleting the image; afterwards it is
-# gone and the snapshot is unattributable.
-- name: ABI — read the stale image's backing snapshots (before deleting it)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
-           --ImageId, "{{ ecs_image_id }}", --profile, "{{ aliyun_profile }}"]
-  register: _abi_stale_img
-  changed_when: false
-  failed_when: false
-
-- name: ABI — extract those snapshot ids
-  ansible.builtin.set_fact:
-    _abi_stale_snaps: >-
-      {{ (((_abi_stale_img.stdout | default('{}') | from_json).Images | default({})).Image
-          | default([]) | first | default({})).DiskDeviceMappings | default({})
-         | dict2items | map(attribute='value') | flatten
-         | selectattr('SnapshotId', 'defined') | map(attribute='SnapshotId') | list }}
-  when: _abi_stale_img is not skipped and (_abi_stale_img.rc | default(1)) == 0
-
-- name: ABI — delete the stale agent image (apsara, local cloudcli)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DeleteImage, --RegionId, "{{ region }}",
-           --ImageId, "{{ ecs_image_id }}", --Force, "true",
-           --profile, "{{ aliyun_profile }}"]
-  changed_when: true
-
-- name: ABI — cascade-delete the stale image's snapshots (aliyun does not)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - (_abi_stale_snaps | default([]) | length) > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --RegionId, "{{ region }}",
-           --SnapshotId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-  loop: "{{ _abi_stale_snaps | default([]) }}"
-  loop_control:
-    label: "{{ item }} (backed the retired agent image)"
-  changed_when: true
-  failed_when: false
-
-- name: ABI — clear the adopted image id so ImportImage runs
-  ansible.builtin.set_fact:
-    ecs_image_id: ""
-  when:
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
+- name: ABI — retire only the verified prior import
+  ansible.builtin.include_tasks: ownership/retire_import.yml
+  when: _abi_iso_rebuilt | bool and ecs_image_id | default('') | length > 0
 
 - name: ABI — ImportImage the agent ISO (mirror ECS / RAM role) when needed
   when:
@@ -923,6 +848,10 @@
   ansible.builtin.include_tasks: ../tasks/save_state.yml
   vars:
     new_state:
+      boot_import: >-
+        {{ {'id': ecs_image_id, 'name': 'openshift-' ~ cluster_name ~ '-agent', 'cluster': cluster_name, 'profile': aliyun_profile,
+            'platform': cloud_platform, 'region': region}
+           if (_abi_import is not skipped or _abi_import_ap is not skipped) else pipeline_state.boot_import | default({}) }}
       ecs_image_id: "{{ ecs_image_id }}"
       agent_iso_built_at: "{{ agent_iso_built_at }}"
       # What the ISO was actually built from.  agent_iso_built_at answers "how

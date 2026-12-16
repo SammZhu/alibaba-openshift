@@ -4,7 +4,10 @@
 > and teardown](../TEARDOWN.md) for upgrades and recovery. Use the original
 > Apsara operator and cloudcli configuration. Preview before confirming any
 > removal. The [isolated CAPA smoke](../CAPA-SMOKE.md#current-smoke) requires
-> the mirrored Apsara controller build.
+> the mirrored Apsara controller build. Keep the original installation's
+> `auth/kubeconfig` on direct routes. Maintenance checks the registered identity
+> before staging it and on the actual writer. Review NAS, network dependencies
+> and historic snapshots separately. Unverified cloud resources are preserved.
 
 
 > **Installing for the first time?** Start at [QUICKSTART.md](QUICKSTART.md) —
@@ -436,3 +439,9 @@ approver rejects for having no matching Machine.
 `cloud_env` must carry `ENDPOINT_SLB` (dyz7: `slb-vpc.cloud.dyz7.com`); nothing
 needed it before, so older configs do not have it and `08e` asserts on it.
 Note dyz7 has SLB but **no NLB** — every `nlb-*` hostname fails DNS.
+
+### 销毁时保留 CloudDns 区域
+
+先按[销毁指南](../TEARDOWN.md)预览。安装时可能复用已有区域，99 保留整个 PrivateZone。
+从计划和 state.yml 的 `retained_private_zones` 核对区域 ID。拆除镜像栈前请 DNS 管理员核查
+现有记录、关联 VPC 和其他使用方，只解除本次安装的依赖。共享区域不能整体删除。

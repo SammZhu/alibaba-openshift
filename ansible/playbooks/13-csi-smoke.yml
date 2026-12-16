@@ -30,6 +30,7 @@
 #   -e csi_smoke_image=image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
 - name: Resolve jump host from state (Phase 13 runs standalone)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   tasks:
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
@@ -58,6 +59,7 @@
 # /root/kubeconfig); the operator box cannot reach the cluster API directly.
 - name: Phase 13 — CSI storage live smoke
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars:
     # Plain values — overridable with -e (extra-vars outrank play vars). They must
@@ -108,6 +110,9 @@
     # required failure keeps it regardless — inspect the recorded namespace and UID.
     csi_smoke_keep_ns: false
     nas_wait_timeout: 120s
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Run isolated CSI acceptance
       block:

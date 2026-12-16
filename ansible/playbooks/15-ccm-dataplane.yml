@@ -22,6 +22,7 @@
 # Clean up on success. Failures retain the namespace and potentially billable SLB.
 - name: Resolve the deploy host and record the cloud's load balancers (15)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   environment: "{{ cloud_env | default({}) }}"
   tasks:
@@ -66,12 +67,16 @@
 
 - name: Serve traffic through the load balancer (executed on the deploy host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars:
     kubeconfig_file: /root/kubeconfig
     ccm_keep: false
     _svc: ccm-dataplane-lb
     lb_wait_seconds: 240
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     # Same resolution 13 uses, and for the same reason: the node pulls, and its
     # resolver cannot see *.svc, so the in-cluster registry is not an option.

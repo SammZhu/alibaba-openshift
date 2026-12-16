@@ -1,0 +1,33 @@
+---
+- name: Require a matching Phase 05 receipt before deleting a mirror snapshot
+  ansible.builtin.assert:
+    that:
+      - _snap.id == _td_snapshot and _snap.disk | length > 0
+      - _snap.cluster == cluster_name and _snap.region == region
+      - _snap.platform == cloud_platform and _snap.profile == aliyun_profile
+      - _snap.mirror == mirror_stack_id and _snap.vpc == mirror_vpc_id
+    fail_msg: Unverified or inherited snapshot. Preserve it for manual review.
+
+- name: Read the specific mirror snapshot
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DescribeSnapshots, --RegionId, "{{ region }}",
+           --SnapshotIds, "{{ [_td_snapshot] | to_json }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: false
+  register: _snap_query
+
+- name: Require an exact snapshot and source disk match
+  ansible.builtin.assert:
+    that:
+      - _page.TotalCount == 1 and _page.PageNumber | default(1) == 1 and not _page.NextToken | default('')
+      - _rows | length == 1 and _rows[0].SnapshotId == _td_snapshot
+      - _rows[0].SourceDiskId == _snap.disk
+  vars:
+    _page: "{{ _snap_query.stdout | from_json }}"
+    _rows: "{{ _page.Snapshots.Snapshot }}"
+
+- name: Delete only the verified data snapshot without force
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --RegionId, "{{ region }}",
+           --SnapshotId, "{{ _td_snapshot }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+  when: _td_execute

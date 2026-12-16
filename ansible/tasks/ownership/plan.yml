@@ -38,6 +38,10 @@
   ansible.builtin.set_fact:
     _own_capa: "{{ pipeline_state.ownership.capa | default({}) }}"
     _own_present: []
+    # Apsara can reuse a shared zone. Deleting it would also unbind every VPC.
+    _td_zones: >-
+      {{ [pipeline_state.forward_zone_id] if cloud_platform == 'apsara' and teardown_target != 'mirror'
+          and pipeline_state.forward_zone_id | default('') else [] }}
     _own_offline: "{{ teardown_offline_cluster is defined }}"
 
 - name: Verify OpenShift and all worker identities before reclaim
@@ -66,6 +70,17 @@
       vars:
         _own_allow_gone: "{{ _own_offline }}"
 
+    - name: Inventory storage before confirmation
+      ansible.builtin.include_tasks: storage.yml
+      when: not _own_offline
+
+- name: Freeze the planned storage identities
+  ansible.builtin.set_fact:
+    _td_plan: "{{ _td_storage if teardown_target != 'mirror' and not _own_offline else {} }}"
+
+- name: Check the specific cloud resources before confirmation
+  ansible.builtin.include_tasks: peripherals.yml
+
 - name: Show the teardown scope before confirmation
   ansible.builtin.debug:
     msg:
@@ -79,3 +94,9 @@
       recorded_workers: "{{ _own_capa.workers | default({}) }}"
       present_worker_uids: "{{ _own_present }}"
       cluster_wide_reclaim: "{{ teardown_target != 'mirror' and not _own_offline }}"
+      retained_private_zones: "{{ _td_zones }}"
+      networks: "{{ _td_networks }}"
+      image_snapshots: "{{ _td_mappings }}"
+      mirror_snapshot_to_delete: "{{ _td_snapshot }}"
+      storage: "{{ _td_plan }}"
+      manual_review: "Unrecorded resources, NAS access groups, orphan snapshots, disks, NAS and OSS leftovers are never swept."

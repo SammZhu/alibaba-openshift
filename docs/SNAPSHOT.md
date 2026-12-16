@@ -15,208 +15,41 @@ playbook 里，又跟自定义 image、AI cluster、ECS image 互相耦合 —�
 > - `ansible/playbooks/03-create-mirror-stack.yml` — fast-path 恢复实现
 > - `ansible/playbooks/99-teardown.yml` — snapshot / image / state 联动删除
 
-## TL;DR
+## 现行流程
 
-- **两份 snapshot**：vda（system）+ vdb（data），都在 Phase 05 末尾创建。
-  名字固定为 `<ClusterName>-mirror-system` / `-mirror-data`。
-- **生命周期**：05 创建 → 03 fast-path 用 → 99 按 flag 选择性删。**幂等**：
-  05 重跑会先删同名旧 snapshot 再建新的；03 fast-path 缺失会自动降级。
-- **fast-path 不重打 snapshot（P3-COST.7）**：05 只在本次**真的重建了 mirror
-  内容**时才打 snapshot。纯 fast-path 恢复（03 snapshot-restore + 04 命中
-  mirror-ready marker、跳过 import）下 vdb 跟恢复用的种子 snapshot 一致，05 跳过
-  re-snapshot，`mirror_snapshot_data_id` 继续指向现有种子。信号：04 按
-  `already_ready.rc` 设 `mirror_imported`（fast-path=false），05 门控
-  `mirror_imported | default(true)`。这避免了"恢复用的旧种子 usage=disk 删不掉
-  （P3-FIX.7）+ 新打一个 → 两个 ~200G 同名 snapshot 并存"。
-- **fast-path 起 ECS**：03 把 vda snapshot 通过 `CreateImage` 转成自定义
-  image，传给 ROS 当 `MirrorOverrideImageId`；vdb snapshot 直接通过 ROS 的
-  `MirrorDataDiskSnapshotId` 参数附到 DiskMappings。
-- **`mirror_snapshot_enabled=false`** 跳过 05 的创建步骤（不推荐，除非
-  你确定下次会从 tarball 全量重建）。
-- **`delete_mirror_snapshots=true`**（99 teardown）连同 vda+vdb snapshot
-  和派生 image 一起删。**跟 `teardown_preserves_ai=true` 互斥**。
+05 只拍 vdb 数据盘。Quay 数据、容器存储、Postgres 和恢复所需的服务文件随数据盘保存。
+03 从标准系统镜像启动 vda，通过 `MirrorDataDiskSnapshotId` 恢复数据盘。
+设计背景见 [vdb 持久化](mirror-vdb-persistence.md)。
 
-## 两份 snapshot 各装什么
-
-| 名字 | 来源盘 | 内容 | 大小 |
-|---|---|---|---|
-| `<cluster>-mirror-system` | `/dev/vda` (40 GB cloud_essd) | RHEL OS + mirror-registry installer 树 (`/opt/mirror-registry`) + Postgres 数据卷 + `/etc/quay-config/ssl.cert` (Quay CA) + Quay 容器 layer 缓存 | ~10–15 GB used |
-| `<cluster>-mirror-data` | `/dev/vdb` (200 GB cloud_essd) | Quay 的 blob 存储（镜像 layer） + oc-mirror v2 d2m 暂存 | ~80–100 GB used after import |
-
-关键点：**CA 在 vda 里**。这是为什么 `teardown_preserves_ai=true` 能成立 ——
-snapshot 恢复后 mirror IP 不变（`MirrorPrivateIp` 在 ROS 模板里写死
-`10.0.16.4`），CA 也不变 → AI cluster 引用的 `additionalTrustBundle` /
-`ImageDigestMirrorSet` 仍然有效。
-
-## 生命周期时序
-
-```
-Phase 05 verify-mirror
-  ├── 严格 sanity check（见下节）—— 任一项缺失就拒绝拍快照
-  ├── 找 mirror ECS 的 vda + vdb disk-id
-  ├── DescribeSnapshots --SnapshotName <new-name>   # 找同名旧 snap
-  ├── CreateSnapshot vda   → state.mirror_snapshot_system_id
-  ├── CreateSnapshot vdb   → state.mirror_snapshot_data_id
-  ├── 轮询 Progress=100% (最长 30 min)
-  └── 删旧同名 snapshot（仅在新的 100% 之后；失败死在前面 → 旧的保留）
-
-Phase 03 create-mirror-stack（下次重建时）
-  ├── if state.mirror_snapshot_*_id 都存在 且 -e mirror_restore_from_snapshot != false:
-  │     ├── DescribeSnapshots 验证云上 snapshot 仍存在
-  │     │     └── 缺一个 → 降级到 fresh-path（自动），打印降级原因
-  │     ├── DescribeImages by-name <cluster>-mirror-system-from-snap
-  │     │     └── 有就复用，没有则 CreateImage --SnapshotId <vda-snap>
-  │     ├── 等 image Available（最长 15 min）
-  │     └── ROS Parameters：
-  │           MirrorOverrideImageId      = <派生 image id>
-  │           MirrorDataDiskSnapshotId   = <vdb snapshot id>
-  └── else: 走 fresh bring-up，ROS 用 mirror_base_image_id + 空 vdb
-
-Phase 04 prepare-mirror（fast-path 后）
-  └── 检测到 mirror-registry 已就绪（systemd unit active + Quay
-      /health/instance 200）→ 整段 download/install/import skip。
-
-Phase 99 teardown（mirror 或 both）
-  ├── 总是删派生的 mirror-system-from-snap image
-  │     （ROS 用完一次就没人引用了；下次 fast-path 会重新 CreateImage）
-  ├── if delete_mirror_snapshots=true:
-  │     ├── DeleteSnapshot <vda>
-  │     ├── DeleteSnapshot <vdb>
-  │     └── state.mirror_snapshot_*_id 清空
-  └── else (默认):
-        snapshot 保留 + state 保留 → 下次 03 自动走 fast-path
-```
-
-## Phase 05 的 sanity check（防止把坏状态固化）
-
-历史教训（2026-05）：曾出现 snapshot 名字标的是 "system (Postgres + cert
-+ Quay container layers)"，但实际 vda 上 `/opt/mirror-registry` 不存在、
-Postgres 数据卷不存在、systemd unit 不存在 —— 起源是 `/health/instance`
-+ 仓库列表 HTTP 200 检查只能证明 Quay 容器活着，**不能证明 mirror-registry
-installer 还在**。这种残缺 snapshot 覆盖了之前的好 snapshot，下次 fast-path
-起 ECS、cloud-init 完成后系统盘是空壳，必须全量重做 04 (~70 min)。
-
-修复后的检查项（任一缺失 → 拒绝拍快照，原 snapshot 完好保留）：
-
-1. `/opt/mirror-registry/` 存在（mirror-registry installer 树，升级/重装要用）
-2. `/var/lib/quay-postgres-storage/` 存在（Postgres 数据卷）
-3. `quay-app.service` 存在且 systemd 知道（管理层）
-4. Quay `/health/instance` 200（容器层活着）
-5. mirror-registry 仓库列表 API 200（应用层活着）
-
-实现在 `05-verify-mirror.yml` 的 "严格文件树 sanity" block。
-
-## Snapshot ↔ Image 关系
-
-派生 image `<cluster>-mirror-system-from-snap` 是 03 fast-path 通过
-`CreateImage --SnapshotId <vda-snap>` 临时产物，被 ROS 当
-`ALIYUN::ECS::Instance` 的 `ImageId` 使用一次后就没人引用了。
-
-**Aliyun 把这个 image 跟原 vda snapshot 视为强关联**：
-
-- 控制台手工删 image 时勾"同时删除快照" → 会把原 vda snapshot 也带走。
-- CLI `DeleteImage --Force true` 默认**不**级联删 snapshot（这是我们的
-  代码依赖的行为）。
-- `DeleteImage` 必须用 `--ImageId`，不接受 `--ImageName` → 代码先
-  `DescribeImages --ImageName` 查 ID，再删。
-
-teardown 删除顺序总是：先 `DeleteImage`（image-only），后
-`DeleteSnapshot`（如果 `delete_mirror_snapshots=true`）。
-
-## 互斥规则：`teardown_preserves_ai` × `delete_mirror_snapshots`
-
-```
-                       │ delete_mirror_snapshots=false │ delete_mirror_snapshots=true
-───────────────────────┼───────────────────────────────┼──────────────────────────────
-preserves_ai=false     │ ✅ 默认                       │ ✅ 全清 + fresh 重建 (~70 min)
-preserves_ai=true      │ ✅ 最快 fast-path (~10 min)  │ ❌ assert 拒绝
-```
-
-为什么右下格被拒绝：`preserves_ai=true` 假设你下次走 snapshot 恢复
-（AI 的 install-config / `additionalTrustBundle` / `ImageDigestMirrorSet`
-都引用旧 mirror 的 CA + IP，snapshot 恢复后这些值不变 → AI 可以继续
-用）。但 `delete_snapshots=true` 把恢复源也删了 ——
-AI 留着也对不上新 mirror 的（重新生成的）CA。
-
-## 典型场景
-
-### 场景 1 — 频繁重装 cluster，mirror 不动（最常见）
-
-```sh
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
-  -e teardown_target=cluster
-# mirror-stack / snapshot 都没动
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
-# ~30 min 重装完成
-```
-
-### 场景 2 — 拆整套但下次想快速重建（snapshot 留着）
-
-```sh
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
-  -e teardown_target=both
-# snapshot 默认保留；ECS / VPC / RAM 都删
-
-# 下次：
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/00-preflight.yml      # ~1 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/01-prepare-iso.yml    # ~5 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/02-import-image.yml   # ~5 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml       # skip 整段 ~1 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/05-verify-mirror.yml        # 重打 snapshot ~10 min
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
-# 总 ~70 min（vs fresh 全做 ~3 h）
-```
-
-### 场景 3 — 拆 mirror，下次还想用同一个 AI cluster（最快）
-
-```sh
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
-  -e teardown_target=mirror -e teardown_preserves_ai=true
-# mirror-stack ECS 删，但 snapshot + AI cluster + infra-env + ECS image 全留
-
-# 下次（cluster 也是新建）：
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
-# 跳过 01/02/04 全部
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
-# 总 ~30 min
-```
-
-### 场景 4 — 彻底清理（迁 region / 换 OCP 版本 / 不再用）
-
-```sh
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
-  -e teardown_target=both -e delete_mirror_snapshots=true
-# 所有云资源都删，snapshot + image 全清
-```
-
-## 故障排查
-
-| 现象 | 原因 / 解法 |
+| 阶段 | 预期行为 |
 |---|---|
-| Phase 05 跑到 "严格文件树 sanity" 失败，旧 snapshot 没动 | 设计如此 —— mirror ECS 状态不健康，拒绝把坏状态固化。修好 `/opt/mirror-registry` 等再重跑 05 |
-| Phase 03 报 `InvalidSnapshotId.NotFound` | state.yml 里 snapshot ID 在云上没了。当前版本会自动降级到 fresh-path；老版本需手工 `sed -i '/^mirror_snapshot_.*_id:/d' ansible/state.yml` 后重跑 03 |
-| 想用 snapshot 但 image 也被一起删了 | 控制台手工删 image 时勾了"同时删除快照"。不可逆 —— snapshot 没了只能 fresh bring-up（场景 4） |
-| `teardown_preserves_ai=true 跟 delete_mirror_snapshots=true 互斥` assert | 见上文互斥矩阵右下格，二选一 |
-| 同名 snapshot 多份共存 | 05 在轮询 100% 期间被打断，下次跑会先扫名字一并清理。手工清：`aliyun ecs DescribeSnapshots --SnapshotName <name>` 后 `DeleteSnapshot --SnapshotId <id>` |
-| `mirror_snapshot_enabled=false` 跑过 05 后想补 snapshot | 直接重跑 `05-verify-mirror.yml`（不带 `-e`），sanity check 过了就建 |
+| 03 | 读取 `mirror_snapshot_data_id` 并核对 OCP 版本。版本缺失、不符或确认快照已不存在时走完整导入路径。 |
+| 04 | 检查镜像服务和就绪标记，按需导入。 |
+| 05 | 检查 Quay、容器存储和 `/var/lib/quay-storage/mirror-ready`，等待新快照完成，默认挂载临时盘验证内容。成功后写入 ID、源盘、栈、VPC、地域、配置名及版本。 |
+| 99 | 默认保留快照。仅在显式选择删除且创建记录和实时查询完全匹配时删除当前数据快照。 |
 
-## 成本
+### 重建与历史记录
 
-阿里云 ESSD snapshot 按实际占用空间计费（typical ~¥0.16/GB·月）：
+- 04 确认无需导入并在同一流程传递 `mirror_imported=false` 时，05 复用原种子。
+  单独执行 05 时该变量默认为 true，可能生成新快照。需要跳过创建时使用 `-e mirror_snapshot_enabled=false`。
+- 若想完整重建，按原安装入口给 03 传入 `-e mirror_restore_from_snapshot=false`，提前备齐镜像包。
+  恢复后核对 IP、证书、镜像内容、安装记录和业务依赖，再决定能否复用 Assisted 配置。
+- 重拍前备份状态，留存旧 ID 和恢复证据。05 不会按名称删除历史快照。已保留的历史快照可能继续计费。
+  创建过程失败时检查临时盘和本轮快照，保留原备份，避免反复创建。旧系统盘快照和派生镜像单独核查。
+- 99 在删除前核对快照 ID 和 `SourceDiskId`。无创建记录、跨栈继承的种子、分页不完整或结果冲突都会阻止自动删除。
+  `teardown_preserves_ai=true` 与 `delete_mirror_snapshots=true` 互斥。
+  删除被拒绝时检查原账号、创建日志和备份依赖。不要篡改状态或按名字批量删除。
 
-- vda snapshot：~10–15 GB → ~¥2/月
-- vdb snapshot：~80–100 GB（取决于 ImageSetConfig 体积）→ ~¥15/月
+### 只读核对
 
-每个 cluster 一对 snapshot ≈ ¥17/月，换 ~60 min 重建时间。绝大多数场景
-值得保留；只在彻底放弃这个 cluster 时才用 `delete_mirror_snapshots=true`。
+仅限集群已经退役、mirror 栈仍存在的环境。在安装仓库根目录运行，核对预览中的
+`mirror_snapshot_to_delete` 与 05 记录一致。其他目标和执行步骤见[销毁手册](TEARDOWN.md)。
 
----
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-teardown-plan.yml -e teardown_target=mirror -e delete_mirror_snapshots=true
+```
 
-## P3-COST.6 — fast-path 的 invariant：marker 必须入 snapshot
+## 历史故障记录 P3-COST.6 — fast-path 的 invariant：marker 必须入 snapshot
 
 ### 现象
 
@@ -241,31 +74,7 @@ snapshot 是否真节省时间，取决于 **marker 是否在 snapshot 里**。M
 quay 502 抓 CAPA 时），05 不会执行（site.yml 顺序），但操作员手工补救
 后单独再跑 05 时 marker 仍未写 → snapshot 里没 marker。
 
-### 防线
+### 现行检查
 
-**`04-prepare-mirror.yml`** 现在加了 watchdog warn：snapshot ID 在 state
-但 marker 不在 mirror ECS → log 警告 + 继续走 full prep（行为不变）。
-便于 ops 观察到这次 fast-path 失败 +「这次跑完 05 会拍新 snapshot 修正」。
-
-**`05-verify-mirror.yml`** 现在加了 assert：拍 snapshot 前强制
-`test -f /var/lib/mirror-ready`。Missing → 05 fail，明确报错 +
-指引：`Action: re-run Phase 04 until "Stage CA cert + write
-mirror-ready marker" task completes, then re-run Phase 05`。
-
-### 验证
-
-```bash
-# 在 mirror ECS 上
-ssh -i ... root@<jumphost> ssh root@<mirror_ip> test -f /var/lib/mirror-ready && echo "OK marker present"
-
-# snapshot 内容验证（间接）：
-# 1. 99-teardown -e teardown_target=both -e delete_mirror_snapshots=false
-# 2. 重跑 site.yml
-# 3. 04 头部 log 应该看到「mirror-registry is already ready (/var/lib/mirror-ready exists). Skipping...」
-# 4. 而不是 warn「fast-path degraded」
-```
-
-### 恢复路径（marker 不在旧 snapshot 里）
-
-不用慌：当前这次 install 跑完后 05 会拍新 snapshot（含 marker），下次 teardown+restore
-就能真正 fast-path。一次性的修复，不需要手工干预。
+04 和 05 使用数据盘上的 `/var/lib/quay-storage/mirror-ready`。05 拍摄前检查该标记，
+缺失时先查明 04 没有完成的原因，重跑 04 并验证镜像内容，再运行 05。

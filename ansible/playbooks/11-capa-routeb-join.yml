@@ -15,6 +15,7 @@
 #     [-e routeb_capa_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.8]
 - name: Resolve Route B inputs (operator)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   # apsara: dispatch {{ cloud_cli }} calls to apsara-rpc (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
@@ -77,6 +78,7 @@
 
 - name: Route B worker join (jump host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   # apsara: ECS delete here runs ON the jump host — needs cloudcli + apsara-rpc +
   # proxy reachable (deployment prereq).  Public: no-op.
@@ -92,6 +94,9 @@
     # exercises B1. Set -e routeb_manual_csr=true to fall back to approving the
     # CSRs from the playbook (e.g. when testing an older controller image).
     routeb_manual_csr: false
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Show Route B parameters
       ansible.builtin.debug:

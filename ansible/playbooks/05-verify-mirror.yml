@@ -8,7 +8,7 @@
 #     even serve images right now".
 #
 # Usage:
-#   ansible-playbook ansible/playbooks/mirror-verify.yml
+#   ansible-playbook ansible/playbooks/05-verify-mirror.yml
 - name: Verify mirror-registry health + contents
   hosts: local
   environment: "{{ cloud_env | default({}) }}"
@@ -210,27 +210,9 @@
           Safe to proceed with Phase 07:
             ansible-playbook ansible/playbooks/07-install-cluster.yml
 
-    # ─── Snapshot the mirror ECS's two disks (default on, overwrite-in-place) ──
-    # In a known-good state right after 04 verification, capture vda + vdb
-    # snapshots; future cluster rebuilds can restore a fresh mirror ECS
-    # from these and skip Phase 04's ~1-hour import.
-    #
-    # Why both disks are required:
-    #   vdb = image blob storage (~50 GB, all 195 images)
-    #   vda = Postgres metadata + IP-SAN self-signed certificate +
-    #         Quay container layers + /opt installer tree
-    #         (snapshot vdb only → Postgres metadata lost → Quay sees an
-    #          empty registry on restore)
-    #
-    # Overwrite strategy:
-    #   Each run creates a new snapshot with the fixed names
-    #     "{cluster}-mirror-system" and "{cluster}-mirror-data".
-    #   After the new snapshot reaches Progress=100%, the same-named old
-    #   snapshot is deleted.
-    #     Failure before CreateSnapshot → old snapshot survives.
-    #     Failure during polling       → multiple same-named snapshots
-    #                                    coexist; next run cleans them up.
-    #
+    # ─── Snapshot the mirror ECS's data disk (previous snapshots preserved) ──
+    # Phase 05 records the new data snapshot. Earlier snapshots stay
+    # available for manual review, including those with the same name.
     # Skip:    -e mirror_snapshot_enabled=false
     # Rebuild: see docs/SNAPSHOT.md (lifecycle, fast-path, mutex rules,
     #          recovery scenarios)
@@ -422,34 +404,6 @@
               mirror-ready marker" task completes, then re-run Phase 05.
               See docs/SNAPSHOT.md (P3-COST.6).
 
-        - name: Look up same-named old snapshots (deleted after new ones succeed)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DescribeSnapshots
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotName
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          register: _old_snaps_query
-          changed_when: false
-          loop:
-            - "{{ _snap_data_name }}"
-
-        - name: Collect old snapshot ID list
-          ansible.builtin.set_fact:
-            _old_snap_ids: >-
-              {{ _old_snaps_query.results
-                 | map(attribute='stdout')
-                 | map('from_json')
-                 | map(attribute='Snapshots.Snapshot')
-                 | flatten
-                 | map(attribute='SnapshotId')
-                 | list }}
-
         - name: Create snapshot of data disk (vdb — now carries ALL Quay state)
           ansible.builtin.command:
             argv:
@@ -496,7 +450,7 @@
     # but if Quay came back up AND snapshot creation succeeded, this
     # should continue.  Gating on whether _new_vda_snap_id /
     # _new_vdb_snap_id are defined is sufficient.
-    - name: Post-snapshot handling (wait + overwrite + save state)
+    - name: Post-snapshot handling (wait + verify + save state)
       when:
         - mirror_snapshot_enabled | default(true) | bool
         - _new_vdb_snap_id is defined
@@ -539,7 +493,7 @@
         # taken" verification: convert the new snapshot into a temp data
         # disk → attach it to the live mirror ECS → mount read-only → check
         # the filesystem tree → unmount/delete.  Only after this passes do
-        # we proceed to "delete old snapshots + save state".
+        # we proceed to "save state".
         #
         # Why verify again (we already have a pre-sanity check):
         #   - Defend against bugs in Aliyun's snapshot creation itself
@@ -551,7 +505,7 @@
         #
         # On failure, rescue deletes both new snapshots (no half-good state
         # left behind); the OLD snapshots have not been deleted yet (that
-        # happens in the "delete same-named old snapshots" task below), so
+        # happens in the manual review after this play), so
         # the user's mirror can still be restored from the old snapshots —
         # no data loss.
         - name: Verify snapshot contents (attach to live ECS + mount RO + check filesystem tree)
@@ -690,7 +644,6 @@
                   - "{{ _new_vdb_snap_id }}"
                   - --profile
                   - "{{ aliyun_profile }}"
-              failed_when: false
 
             - name: Abort — old snapshot is preserved; re-run 05 to retake
               ansible.builtin.fail:
@@ -800,28 +753,23 @@
                      | default([]) | length) == 0
                   changed_when: false
 
-        - name: Delete same-named old snapshots (overwrite semantics)
-          ansible.builtin.command:
-            argv:
-              - "{{ cloud_cli }}"
-              - ecs
-              - DeleteSnapshot
-              - --RegionId
-              - "{{ region }}"
-              - --SnapshotId
-              - "{{ item }}"
-              - --profile
-              - "{{ aliyun_profile }}"
-          loop: "{{ _old_snap_ids }}"
-          when: item != _new_vdb_snap_id
-          register: _delete_old
-          failed_when: false
-          changed_when: _delete_old.rc == 0
+        - name: Report the previous snapshot for independent review
+          ansible.builtin.debug:
+            msg: "Preserved previous ID {{ pipeline_state.mirror_snapshot_data_id | default('none') }}. Verify backups and billing."
 
         - name: Save snapshot ID to state.yml (P3-FIX.9 — vdb only; retire system id)
           ansible.builtin.include_tasks: ../tasks/save_state.yml
           vars:
             new_state:
+              mirror_snapshot_receipt:
+                id: "{{ _new_vdb_snap_id }}"
+                disk: "{{ _vdb_disk_id }}"
+                mirror: "{{ mirror_stack_id | default('') }}"
+                vpc: "{{ mirror_vpc_id | default('') }}"
+                profile: "{{ aliyun_profile }}"
+                cluster: "{{ cluster_name }}"
+                platform: "{{ cloud_platform }}"
+                region: "{{ region }}"
               mirror_snapshot_data_id:   "{{ _new_vdb_snap_id }}"
               # Which release's content this snapshot holds.  03 refuses the
               # fast-path when it does not match the version being installed —
@@ -836,7 +784,7 @@
         - name: Snapshot complete summary
           ansible.builtin.debug:
             msg: |
-              OK: mirror ECS vdb snapshot ready (overwrite-in-place, old one cleaned)
+              OK: mirror ECS vdb snapshot ready (previous snapshots preserved)
                 data (vdb) : {{ _new_vdb_snap_id }}  — "{{ _snap_data_name }}"
               vdb now carries ALL Quay state (blobs + pg catalog + container
               images + stashed units), so this single snapshot fully restores
