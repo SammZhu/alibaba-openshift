@@ -1,5 +1,12 @@
 # Deploying on Apsara Stack — operator host setup + run
 
+> Phase 07 records the installed OpenShift Cluster ID. Follow [registration
+> and teardown](../TEARDOWN.md) for upgrades and recovery. Use the original
+> Apsara operator and cloudcli configuration. Preview before confirming any
+> removal. The [isolated CAPA smoke](../CAPA-SMOKE.md#current-smoke) requires
+> the mirrored Apsara controller build.
+
+
 > **Installing for the first time?** Start at [QUICKSTART.md](QUICKSTART.md) —
 > one config file, one command.  This file is the reference underneath it: what
 > each step actually does, and why the order is what it is.

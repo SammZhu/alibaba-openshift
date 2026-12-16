@@ -1,0 +1,81 @@
+---
+- name: Verify the selected ROS stack identifiers before any action
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - teardown_target in ['cluster', 'mirror', 'both']
+      - mirror_stack_id | default('') | length > 0
+      - mirror_vpc_id | default('') | length > 0
+      - (teardown_target == 'mirror') == (cluster_stack_id | default('') | length == 0)
+      - teardown_target != 'mirror' or not pipeline_state.ownership | default({})
+      - teardown_target != 'mirror' or teardown_offline_cluster is not defined
+    fail_msg: Mirror removal requires a retired cluster. Check state.yml and docs/TEARDOWN.md.
+
+- name: Read the stacks in the selected cloud profile
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ros, GetStack, --RegionId, "{{ region }}", --StackId, "{{ item.id }}", --profile, "{{ aliyun_profile }}"]
+  loop: >-
+    {{ [{'kind': 'mirror', 'id': mirror_stack_id}] +
+       ([] if teardown_target == 'mirror' else [{'kind': 'cluster', 'id': cluster_stack_id}]) }}
+  register: _own_ros
+  changed_when: false
+  no_log: true
+
+- name: Require the recorded stacks, mirror VPC and cluster endpoint
+  ansible.builtin.assert:
+    that:
+      - _stack.StackId == item.item.id
+      - _stack.StackName == cluster_name ~ '-' ~ item.item.kind
+      - _stack.Outputs | selectattr('OutputKey', 'equalto', _key) | map(attribute='OutputValue') | list == [_value]
+  vars:
+    _stack: "{{ item.stdout | from_json }}"
+    _key: "{{ 'VpcId' if item.item.kind == 'mirror' else 'ApiLBEndpoint' }}"
+    _value: "{{ mirror_vpc_id if item.item.kind == 'mirror' else api_lb_endpoint }}"
+  loop: "{{ _own_ros.results }}"
+  no_log: true
+
+- name: Initialize a scoped plan
+  ansible.builtin.set_fact:
+    _own_capa: "{{ pipeline_state.ownership.capa | default({}) }}"
+    _own_present: []
+    _own_offline: "{{ teardown_offline_cluster is defined }}"
+
+- name: Verify OpenShift and all worker identities before reclaim
+  when: teardown_target in ['cluster', 'both']
+  block:
+    - name: Bind teardown to the installed cluster
+      ansible.builtin.include_tasks: target.yml
+      vars:
+        _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
+
+    - name: Inspect the live Phase 12 chain
+      ansible.builtin.include_tasks: live.yml
+      vars:
+        _own_ns: "{{ _own_capa.namespace | default('default') }}"
+      when: not _own_offline
+
+    - name: Refuse drift or an unregistered pool
+      ansible.builtin.assert:
+        that:
+          - _own_offline or _own_live == _own_capa
+          - not _own_offline or _own_capa | length > 0
+        fail_msg: Verify the live pool and refresh via platform-ownership.yml before teardown.
+
+    - name: Verify the cloud inventory including every page
+      ansible.builtin.include_tasks: check.yml
+      vars:
+        _own_allow_gone: "{{ _own_offline }}"
+
+- name: Show the teardown scope before confirmation
+  ansible.builtin.debug:
+    msg:
+      target: "{{ teardown_target }}"
+      cluster_id: "{{ pipeline_state.ownership.cluster_id | default('') }}"
+      cluster_stack: "{{ cluster_stack_id | default('') }}"
+      mirror_stack: "{{ mirror_stack_id }}"
+      vpc: "{{ mirror_vpc_id }}"
+      offline: "{{ _own_offline }}"
+      pools: "{{ _own_capa.pools | default({}) }}"
+      recorded_workers: "{{ _own_capa.workers | default({}) }}"
+      present_worker_uids: "{{ _own_present }}"
+      cluster_wide_reclaim: "{{ teardown_target != 'mirror' and not _own_offline }}"

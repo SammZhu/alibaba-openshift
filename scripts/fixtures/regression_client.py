@@ -40,7 +40,7 @@ if Path(__file__).name != "oc":
     private = os.environ["CLOUD_PLATFORM"] == "apsara"
     assert Path(__file__).name == ("cloudcli" if private else "aliyun")
     tags = {"machine-uid": "wrong" if case == "tag" else "infra", "cluster-uid": "cluster", "namespace": "default"}
-    instance = dict(InstanceId="i-123", VpcAttributes=dict(VpcId="vpc-test"),
+    instance = dict(RegionId="test", InstanceId="i-123", VpcAttributes=dict(VpcId="vpc-test"),
                     Tags=dict(Tag=[dict(TagKey="k8s.io/cluster-api-"+k, TagValue=v) for k, v in tags.items()]))
     if "--VpcId" not in args:
         assert ("--Tag.1.Value" in args and "infra" in args) or json.loads(args[args.index("--InstanceIds")+1]) == ["i-123"]

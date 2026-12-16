@@ -1,0 +1,44 @@
+---
+- name: Verify the installed cluster before reconciling worker pools
+  ansible.builtin.include_tasks: target.yml
+  vars:
+    _own_mode: verify
+
+- name: Check the existing worker dependencies
+  ansible.builtin.include_tasks: live.yml
+  vars:
+    _own_ns: "{{ ns | default('default') }}"
+
+- name: Reject unregistered or replaced infrastructure and pools
+  ansible.builtin.assert:
+    that:
+      - _old.uid | default('') == _own_live.uid | default('')
+      - _old.pools | default({}) == _own_live.pools | default({})
+      - not _old or _old.namespace == ns | default('default')
+    fail_msg: Check cluster ownership and register older installations via platform-ownership.yml.
+  vars:
+    _old: "{{ pipeline_state.ownership.capa | default({}) }}"
+
+- name: Check all current instances before changing the pool template
+  ansible.builtin.include_tasks: check.yml
+  vars:
+    _own_capa: "{{ _own_live }}"
+
+- name: Refuse an untracked cluster or pool even if its cluster label is missing
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, "{{ ns | default('default') }}", get, "{{ item }}", --ignore-not-found, -o, json]
+  delegate_to: ownership_target
+  loop:
+    - clusters.cluster.x-k8s.io/caworkers
+    - machinedeployments.cluster.x-k8s.io/caworkers-a
+    - machinedeployments.cluster.x-k8s.io/caworkers-b
+    - machinedeployments.cluster.x-k8s.io/caworkers-c
+  register: _own_exact
+  changed_when: false
+  failed_when: >-
+    _own_exact.rc != 0 or
+    (_own_exact.stdout | trim != '' and
+     (not _own_live or
+      (_own_exact.stdout | from_json).metadata.uid !=
+      ((_own_objects.results[0].stdout | from_json).metadata.uid if item.startswith('clusters.')
+       else _own_live.pools.get(item.split('/')[1], ''))))

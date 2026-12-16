@@ -1,0 +1,22 @@
+---
+- name: Check every recorded worker before changing any resources
+  when: _own_capa | length > 0
+  vars:
+    _own_query: >-
+      {{ [cloud_cli, 'ecs', 'DescribeInstances', '--RegionId', region, '--profile', aliyun_profile,
+          '--Tag.1.Key', 'k8s.io/cluster-api-cluster-uid', '--Tag.1.Value', _own_capa.uid, '--PageSize', '100'] }}
+    _own_vpc: "{{ mirror_vpc_id }}"
+  block:
+    - name: Check the full infrastructure cluster inventory
+      ansible.builtin.include_tasks: cloud.yml
+
+    - name: Verify live workers match their cloud records
+      ansible.builtin.assert:
+        that: _own_present | sort == _own_capa.workers.keys() | sort
+      when: not (_own_allow_gone | default(false) | bool)
+
+    - name: Independently verify each recorded ECS
+      ansible.builtin.include_tasks: proof.yml
+      loop: "{{ _own_capa.workers.keys() | list }}"
+      loop_control:
+        loop_var: _own_mid

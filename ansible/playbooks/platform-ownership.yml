@@ -1,0 +1,15 @@
+---
+- name: Register an independently confirmed existing installation or refresh worker IDs
+  hosts: local
+  gather_facts: false
+  environment: "{{ cloud_env | default({}) }}"
+  tasks:
+    - name: Require an independently verified OpenShift ID
+      ansible.builtin.assert:
+        that: ownership_confirm_cluster | default('') | length > 0
+
+    - name: Record validated identities on the operator only
+      ansible.builtin.include_tasks: ../tasks/ownership/record.yml
+      vars:
+        _own_mode: enroll
+        _own_ns: "{{ ownership_namespace | default('default') }}"

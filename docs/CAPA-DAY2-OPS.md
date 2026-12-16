@@ -194,24 +194,13 @@ new node Ready → pool back to desired, `status.currentHealthy` restored.
 
 ## 5. Delete-safety: no orphan ECS (G8)
 
-When a Machine is deleted (scale-down, rolling, MHC, teardown), `reconcileDelete`
-must free the billable ECS before dropping its finalizer. The controller resolves
-the instance from the most durable signal — `Status.InstanceID`, else
-`Spec.ProviderID` (`alicloud://<region>.<id>`) — and, before releasing the
-finalizer on a "gone" describe, sweeps by the per-machine tag
-(`k8s.io/cluster-api-machine=<name>`) to catch a tagged orphan whose status write
-was lost. `createInstance` also persists the resolved region onto `Spec.RegionID`
-so the region is always recoverable on delete. (Provider v0.1.17 + v0.1.18.)
-
-Audit after any delete-heavy operation:
-```
-# tagged worker ECS should equal the live worker count, none Stopped/orphaned:
-aliyun ecs DescribeInstances --RegionId <region> \
-  --Tag.1.Key openshift-worker-pool --Tag.1.Value capa-multiaz
-# no detached disks (DeleteWithInstance=true):
-aliyun ecs DescribeDisks --RegionId <region> --Status Available
-```
-Pass: tagged ECS count == live workers, all Running; `Available` disks = 0.
+Before reducing a pool, pause competing changes and match every Machine to
+its AlibabaCloudMachine, instance ID, provider ID, namespace, infrastructure
+cluster UID, machine UID, region and VPC. Query ECS independently by ID
+and machine UID. After deletion verify both queries are empty and account
+for disks and ENIs. A display name or a pool tag cannot authorize cleanup.
+For the supported Ansible paths see [registration and teardown](TEARDOWN.md)
+and [isolated worker validation](PLATFORM-REGRESSION.md).
 
 Note: `oc delete machine <name>` blocks until cordon+drain+ECS-delete+node-removal
 finish (the terminal "hangs" — that is the drain completing, not a failure).

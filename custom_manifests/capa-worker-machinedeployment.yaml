@@ -27,6 +27,7 @@ metadata:
   namespace: {{ ns }}
 spec:
   region: {{ region }}
+  vpcID: {{ worker_vpc }}
   bootImageID: {{ boot_image }}
   controlPlaneEndpoint: {host: {{ cp_host }}, port: 6443}
   # Worker placement zones. The MachineSet spreads / pins replicas across these;

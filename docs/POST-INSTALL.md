@@ -1,5 +1,12 @@
 # Post-install components: CAPI / CSI / optional OADP
 
+> Existing installations must [register their verified identity](TEARDOWN.md)
+> before rerunning Phase 12 or 09. New split installs bind the cluster in Phase 07.
+> Pause other writers. Phase 12 reconciles in place, checks ownership and saves
+> the converged worker identities. Investigate conflicts before retrying.
+> Controller-side deletion changes require a future release beyond v0.1.25.
+
+
 > **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。

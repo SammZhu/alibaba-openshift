@@ -1,5 +1,64 @@
 # 99-teardown.yml 参考手册
 
+## 操作前先确认归属
+
+以下命令从仓库根目录执行，使用安装时的操作机、配置、云账号、地域和受保护的
+`ansible/state.yml`。适用于公有云和 Apsara 的 split 部署。先备份数据，暂停自动扩缩、
+修复和并发部署，核对计费资源。不要上传状态文件、kubeconfig 或原始日志。
+
+1. 新安装的 07（Assisted 或 Agent）记录 OpenShift `ClusterVersion.spec.clusterID`、平台、
+   两个 ROS 栈、地域、VPC 和 API 端点。12 收敛后记录基础设施集群 UID、命名空间、
+   池 UID 与 AlibabaCloudMachine UID 到 ECS ID 的映射。
+2. 旧安装缺少记录，或同一池中的 Worker 经正常替换、扩缩后，从独立安装记录或控制台
+   核对目标 OpenShift ID、栈、端点和池。不要从当前待验证的 kubeconfig 自动取值，
+   也不要填 Assisted 的 `cluster_id`。确认无误后执行下列登记命令。它读集群和云端，
+   仅写本机状态。非默认命名空间加 `-e ownership_namespace=实际名称`。
+
+```bash
+read -r -p 'Verified OpenShift Cluster ID: ' TARGET_ID
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-ownership.yml -e "ownership_confirm_cluster=${TARGET_ID:?}"
+```
+
+3. 先预览。核对栈 ID、VPC、Cluster ID、池和实例。下列示例保留 mirror。
+   其他模式请将预览与执行命令中的目标和选项同步修改。预览不会写云端、集群或安装状态。
+
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_plan_only=true
+```
+
+4. 确认后去掉 `-e teardown_plan_only=true`，核对提示并输入 `yes`。
+   `teardown_confirmed=true` 只跳过交互。**仅在专用集群执行**。在线 `cluster` 和
+   `both` 会删除全集群 LoadBalancer 服务、全部 PVC 和仍有 PVC 的命名空间内的全部 Pod，
+   等待 PV 排空。Retain 卷、权限错误或超时需要人工复核。随后按 UID 将已登记池缩至零，
+   等待 Machine、AlibabaCloudMachine 和云端实例退出，再删除栈。镜像栈单独销毁要求
+   集群栈和归属记录已清空，不执行 Kubernetes 操作。
+
+### 被拒绝或中断时
+
+- 同名池换 UID、额外的测试池、属主链断开、VPC 或标签不符、重复实例、API 查询失败、
+  ECS 返回不完整均应先停止。核对原始创建记录、CAPI 父对象、实例 ID 和 UID 两路查询。
+  先恢复访问并等控制器稳定，再刷新同一组池。不要删状态、改标签或强制移除 finalizer。
+  旧资源缺失标签时，即使控制器允许逐台人工授权，本流程也不自动接管。
+- 07 前失败、丢失状态或池 UID 已替换时，先对照 ROS 和云端记录人工核查，
+  不靠重跑 99 猜测归属。若回退代码，保留受保护的状态副本，避免用旧版清扫逻辑处理未决资源。
+- **仅限已登记 Worker 且集群确实无法恢复的网络故障**。独立复核安装记录与全部实例，
+  确认接受跳过 Kubernetes 回收及遗留磁盘、负载均衡和费用风险。以下仍为预览。
+  只有确认后去掉预览参数才允许逐台强制释放。每次释放前按 ID 和机器 UID 复查，
+  未登记或冲突的实例不会作为候选。API 可用、权限失败和未知错误不允许此模式。
+
+```bash
+read -r -p 'Verified OpenShift Cluster ID: ' TARGET_ID
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e teardown_target=cluster -e "teardown_offline_cluster=${TARGET_ID:?}" -e teardown_plan_only=true
+```
+
+### 离线复核
+
+在安装了 ansible-core 和 PyYAML 的环境运行 `python3 scripts/ownership_test.py`。
+使用临时状态和模拟客户端，覆盖登记、预览、池替换、身份冲突、分页、在线缩容、
+离线恢复和隔离烟测。实机验收另见[组合回归指南](PLATFORM-REGRESSION.md)。
+
+
+
 split 架构下 `ansible/playbooks/99-teardown.yml` 的所有模式、行为、组合规则、典型场景。
 
 > 适用：split 架构（`mirror-stack` 持久 + `cluster-stack` 短命）。
@@ -105,34 +164,38 @@ state.yml 里 `mirror_snapshot_*_id` 可能跟云上不一致（控制台手工�
 
 ## 5. 典型使用场景
 
+以下重建步骤针对 Assisted 安装。Agent 和 Apsara 使用原安装入口。
+先用相同参数加 `-e teardown_plan_only=true` 核对计划。只拆 mirror 的场景要求集群已退役。
+本次保护覆盖 split 集群及其 CAPA Worker。镜像快照、网络和 NAS 等仍有独立清理逻辑，
+执行前请确认专用 VPC、快照和桶的范围。
+
 ### 场景 A：调 cluster install 的某个 manifest，反复试
 
 ```bash
 # 拆 cluster（mirror 不动）
-ansible-playbook ansible/playbooks/99-teardown.yml \
-  -e teardown_target=cluster -e teardown_confirmed=true
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
+  -e teardown_target=cluster
 
 # 修代码 / manifest / ROS template ...
 
 # 重建 cluster
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 ```
 
 ### 场景 B：mirror ECS 网络坏了/想换 InstanceType，但 mirror 数据要保留
 
 ```bash
-ansible-playbook ansible/playbooks/99-teardown.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
   -e teardown_target=mirror \
-  -e teardown_preserves_ai=true \
-  -e teardown_confirmed=true
+  -e teardown_preserves_ai=true
 
 # 调 mirror-stack.yaml ROS 模板 / group_vars 之类
 # 重建 mirror（fast-path 用 snapshot 恢复 + AI 沿用）
-ansible-playbook ansible/playbooks/03-create-mirror-stack.yml
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml       # 走 already_ready 直接跳过
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml       # 走 already_ready 直接跳过
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 ```
 
 ### 场景 C：换 OCP 版本（patch 内：4.20.22 → 4.20.23）
@@ -144,17 +207,16 @@ ansible-playbook ansible/playbooks/07-install-cluster.yml
 
 # 2) 如果新 patch 的 image 不在当前 mirror 里 → 重 build tarball + 重做完整 mirror（场景 D）。
 #    如果新 patch 已在 mirror（罕见，但可能 build 时多 mirror 了几个 patch）→ 直接走 cluster_includes_ai 路径：
-ansible-playbook ansible/playbooks/99-teardown.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
   -e teardown_target=cluster \
-  -e cluster_includes_ai=true \
-  -e teardown_confirmed=true
+  -e cluster_includes_ai=true
 
 # 3) mirror 不动；只重做 AI/image/cluster 链
-ansible-playbook ansible/playbooks/01-prepare-iso.yml         # 新 AI cluster + infra-env
-ansible-playbook ansible/playbooks/02-import-image.yml        # 新 ECS image
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml      # already_ready 跳 import；PATCH 新 install-config + verify version
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/01-prepare-iso.yml         # 新 AI cluster + infra-env
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/02-import-image.yml        # 新 ECS image
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml      # already_ready 跳 import；PATCH 新 install-config + verify version
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 ```
 
 ### 场景 C2：换 OCP 大版本（4.20 → 4.21）
@@ -162,32 +224,30 @@ ansible-playbook ansible/playbooks/07-install-cluster.yml
 新大版本 = 新 RHCOS discovery agent 版本 = mirror 里没相应 image = 必须重 build mirror。
 
 ```bash
-ansible-playbook ansible/playbooks/99-teardown.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
   -e teardown_target=mirror \
-  -e delete_mirror_snapshots=true \
-  -e teardown_confirmed=true
+  -e delete_mirror_snapshots=true
 
 # 改 group_vars/all.yml 里 openshift_version "4.21.x"
 # 重 build mirror tarball
-./scripts/build-mirror-tarball.sh   # 用对应 OPENSHIFT_VERSION 环境变量
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/mirror-build.yml
 
 # 全套重跑
-ansible-playbook ansible/playbooks/01-prepare-iso.yml
-ansible-playbook ansible/playbooks/02-import-image.yml
-ansible-playbook ansible/playbooks/03-create-mirror-stack.yml  # fresh path (no snapshot)
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml       # full import ~30 min
-ansible-playbook ansible/playbooks/05-verify-mirror.yml        # 末尾会重新打 snapshot
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/01-prepare-iso.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/02-import-image.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml  # fresh path (no snapshot)
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml       # full import ~30 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/05-verify-mirror.yml        # 末尾会重新打 snapshot
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 ```
 
-### 场景 D：彻底清理云账户（demo 完结/给别人留干净环境）
+### 场景 D：拆除本次部署并删除 mirror 快照
 
 ```bash
-ansible-playbook ansible/playbooks/99-teardown.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
   -e teardown_target=both \
-  -e delete_mirror_snapshots=true \
-  -e teardown_confirmed=true
+  -e delete_mirror_snapshots=true
 
 # 还要手工清理的（playbook 不管）：
 #   - OSS bucket 里的 mirror tarball / installer / version markers
@@ -205,7 +265,7 @@ ansible-playbook ansible/playbooks/99-teardown.yml \
 - 互斥 assert 在 playbook 第一组 task 里跑，配置错了立刻挂掉不会动云
 - 删除 stack 用 `--RetainAllResources false`，stack 里所有资源真删（不保留 disk/EIP 等长尾费用）
 - AI cluster 删除走 `DELETE /clusters/{id}`，status_code 接受 `[202, 204, 404]`（404 = 已经被别人删了，也算成功）
-- 所有 Delete 类操作 `failed_when: false`，部分资源已不存在不会中断 playbook
+- 归属检查、Worker 回收和 ROS 删除确认失败会停止。部分外围资源清理仍需在云端复核。
 
 ---
 
@@ -218,26 +278,11 @@ ansible-playbook ansible/playbooks/99-teardown.yml \
 | 拆 mirror 后想用 snapshot 但发现 image 也被删了 | 控制台手工删 image 时勾了"同时删除快照" | 不可逆，只能 fresh bring-up（场景 C） |
 | `DeleteStack` 卡 `DELETE_IN_PROGRESS` 超过 30 min | NLB / ROS 后端慢，或某个资源依赖循环 | 看 Aliyun ROS 控制台 stack 事件日志；通常 EIP/NLB 卸载需要时间 |
 | `DescribeImages --ImageName ...` 返回空但本地 state 仍有 `ecs_image_id` | 别的渠道删了 image 但没更新 state | Phase 02 现在带 invalidation task（commit `19fe4e0`），下次 02 会自动重 build；手动恢复：`sed -i '/^ecs_image_id:/d' ansible/state.yml` |
-| 拆 cluster 后跑 06 报 stale `cluster_stack_id` | 99 拆 cluster 时 state 没清干净（很罕见） | 手工 sed 删 cluster_* 字段后再 06 |
+| 拆 cluster 后跑 06 报 stale `cluster_stack_id` | 99 拆 cluster 时 state 没清干净（很罕见） | 先核对 ROS GetStack 和状态备份，确认清理结果并恢复可信状态 |
 
 ---
 
 ## 8. 跟 build / OSS 的关系
 
-99-teardown **不**碰：
-- OSS bucket 里的对象（mirror tarball、isc sibling、mirror-registry installer、version markers）—— 这些是 build 产物，跨 cluster 复用
-- 本地 ISO 文件（`/home/.../openshift-install/<cluster>/discovery-*.iso`）—— Phase 01 的产物
-- 本地 mirror-build 目录（`mirror-build/imageset-config.yaml` 等）—— `scripts/build-mirror-tarball.sh` 的产物
-
-要清这些**手工**操作：
-
-```bash
-# OSS：清整个 bucket
-aliyun oss rm oss://openshift-iso-samzhu-test/ --recursive --force \
-  --endpoint=oss-cn-wulanchabu.aliyuncs.com \
-  --access-key-id=... --access-key-secret=...
-
-# 本地
-rm -rf /home/sam/openshift-install/aliocp1/
-rm -rf mirror-build/openshift-mirror/  # 24 GB chunk + working-dir
-```
+99 会尝试清理配置桶内的 `transit/` 临时对象。避免与其他安装共享或并发使用该前缀。
+mirror tarball、版本标记和本地构建目录另行管理。确认保留策略后仅处置已核实的对象。

@@ -44,10 +44,11 @@ they are absent by default so a non-autoscaled cluster keeps full manual control
 
 ## 1. Enable the annotations on the pools
 
-Render the worker pools (Phase 12) with the node-group bounds:
+Pause autoscaling and other writers. Follow [registration](TEARDOWN.md)
+for older installations, then render Phase 12 with the node-group bounds:
 
 ```
-ansible-playbook ansible/playbooks/12-capa-machinedeployment.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/12-capa-machinedeployment.yml \
   -e autoscale_enabled=true \
   -e autoscale_min=0 -e autoscale_max=5
   # capacity is auto-resolved into status.capacity by the controller; the

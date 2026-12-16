@@ -114,12 +114,14 @@ ansible-playbook playbooks/07-install-cluster.yml
 # 留在操作机，完整 worker 平面（08a → 08 → 10 → 12）：
 ansible-playbook -i inventory.yml playbooks/site-post.yml
 
-# 销毁
-ansible-playbook playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_confirmed=true   # 仅 cluster，mirror 保留
-ansible-playbook playbooks/99-teardown.yml -e teardown_target=mirror  -e teardown_confirmed=true   # 仅 mirror（先确保 cluster 已删）
-ansible-playbook playbooks/99-teardown.yml -e teardown_target=both    -e teardown_confirmed=true   # 全部
-# 完整 teardown 矩阵见 docs/TEARDOWN.md
+# split 集群先核对归属和只读计划，确认备份后再交互销毁，保留 mirror
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_plan_only=true
+ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster
 ```
+
+仅用于专用集群。在线销毁会清理全群负载均衡服务、PVC 和相关命名空间中的 Pod。
+07 记录集群身份，12 记录 Worker 归属。旧安装或更换 Worker 后，先按[销毁手册](../docs/TEARDOWN.md)登记或刷新。
+`both` 同时拆 mirror，`mirror` 只允许在集群已拆除后使用。
 
 ## 跑 — legacy 单栈流程
 

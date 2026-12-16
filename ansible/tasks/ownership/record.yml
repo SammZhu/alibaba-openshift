@@ -1,0 +1,35 @@
+---
+- name: Load the latest installation record
+  ansible.builtin.include_tasks: ../load_state.yml
+
+- name: Verify the live installation
+  ansible.builtin.include_tasks: target.yml
+
+- name: Inventory the selected worker namespace
+  ansible.builtin.include_tasks: live.yml
+
+- name: Refuse silent cluster or pool replacement
+  ansible.builtin.assert:
+    that:
+      - _own_mode == 'enroll' or _own_live | length > 0
+      - not _prior or _prior.uid == _own_live.uid
+      - not _prior or _prior.namespace == _own_ns
+      - _own_mode == 'phase12' or not _prior or _prior.pools == _own_live.pools
+      - _own_mode != 'phase12' or _own_live.pools == hostvars.jumphost._expanded_pools
+    fail_msg: Recorded infrastructure differs. Inspect the original resources before proceeding.
+  vars:
+    _prior: "{{ pipeline_state.ownership.capa | default({}) }}"
+
+- name: Verify worker cloud ownership against the Kubernetes hierarchy
+  ansible.builtin.include_tasks: check.yml
+  vars:
+    _own_capa: "{{ _own_live }}"
+
+- name: Save only verified installation and worker identities
+  ansible.builtin.include_tasks: ../save_state.yml
+  vars:
+    new_state:
+      ownership:
+        stack: "{{ _own_stack }}"
+        cluster_id: "{{ (_own_cv.stdout | from_json).spec.clusterID }}"
+        capa: "{{ _own_live }}"

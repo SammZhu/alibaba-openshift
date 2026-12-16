@@ -1,5 +1,8 @@
 # Mirror snapshot lifecycle
 
+> 先按[销毁手册](TEARDOWN.md)完成归属登记、数据备份和同目标预览。只拆 mirror 前必须先退役集群。以下重建示例针对 Assisted 安装。
+
+
 阿里云 ECS snapshot 是这套自动化里**省时间最多**的一环：保留得当，
 mirror 重建从 ~70 min 压到 ~10 min。但快照逻辑分散在 03/04/05/99 四个
 playbook 里，又跟自定义 image、AI cluster、ECS image 互相耦合 ——
@@ -140,53 +143,53 @@ AI 留着也对不上新 mirror 的（重新生成的）CA。
 ### 场景 1 — 频繁重装 cluster，mirror 不动（最常见）
 
 ```sh
-ansible-playbook ansible/playbooks/99-teardown.yml \
-  -e teardown_target=cluster -e teardown_confirmed=true
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
+  -e teardown_target=cluster
 # mirror-stack / snapshot 都没动
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 # ~30 min 重装完成
 ```
 
 ### 场景 2 — 拆整套但下次想快速重建（snapshot 留着）
 
 ```sh
-ansible-playbook ansible/playbooks/99-teardown.yml \
-  -e teardown_target=both -e teardown_confirmed=true
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
+  -e teardown_target=both
 # snapshot 默认保留；ECS / VPC / RAM 都删
 
 # 下次：
-ansible-playbook ansible/playbooks/00-preflight.yml      # ~1 min
-ansible-playbook ansible/playbooks/01-prepare-iso.yml    # ~5 min
-ansible-playbook ansible/playbooks/02-import-image.yml   # ~5 min
-ansible-playbook ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml       # skip 整段 ~1 min
-ansible-playbook ansible/playbooks/05-verify-mirror.yml        # 重打 snapshot ~10 min
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/00-preflight.yml      # ~1 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/01-prepare-iso.yml    # ~5 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/02-import-image.yml   # ~5 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml       # skip 整段 ~1 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/05-verify-mirror.yml        # 重打 snapshot ~10 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 # 总 ~70 min（vs fresh 全做 ~3 h）
 ```
 
 ### 场景 3 — 拆 mirror，下次还想用同一个 AI cluster（最快）
 
 ```sh
-ansible-playbook ansible/playbooks/99-teardown.yml \
-  -e teardown_target=mirror -e teardown_preserves_ai=true -e teardown_confirmed=true
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
+  -e teardown_target=mirror -e teardown_preserves_ai=true
 # mirror-stack ECS 删，但 snapshot + AI cluster + infra-env + ECS image 全留
 
 # 下次（cluster 也是新建）：
-ansible-playbook ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-mirror-stack.yml  # fast-path ~12 min
 # 跳过 01/02/04 全部
-ansible-playbook ansible/playbooks/06-create-cluster-stack.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/06-create-cluster-stack.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 # 总 ~30 min
 ```
 
 ### 场景 4 — 彻底清理（迁 region / 换 OCP 版本 / 不再用）
 
 ```sh
-ansible-playbook ansible/playbooks/99-teardown.yml \
-  -e teardown_target=both -e delete_mirror_snapshots=true -e teardown_confirmed=true
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
+  -e teardown_target=both -e delete_mirror_snapshots=true
 # 所有云资源都删，snapshot + image 全清
 ```
 
