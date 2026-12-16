@@ -1,0 +1,13 @@
+---
+- name: Check effective tags and Apsara rebuild provenance
+  ansible.builtin.assert:
+    that:
+      - capa_image_tag == _ssot.capa_image_tag ~ _suffix
+      - csi_operator_image_tag == _ssot.csi_operator_image_tag ~ _suffix
+      - _suffix == '' or _built.capa_image_built_sha | default('') == _ssot.capa_apsara_sha
+      - _suffix == '' or _built.csi_image_built_sha | default('') == _ssot.csi_apsara_sha
+    fail_msg: >-
+      Unexpected image combination or stale build. Restore the reviewed pair.
+      On Apsara rerun 08b and 08c from pinned sources.
+  vars:
+    _suffix: "{{ '-apsara' if cloud_platform | default('public') == 'apsara' else '' }}"

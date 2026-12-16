@@ -1,0 +1,16 @@
+---
+- name: Compare each disk class with its own declared category
+  ansible.builtin.assert:
+    that:
+      - _matches | length == 1
+      - _matches[0].provisioner == 'diskplugin.csi.alibabacloud.com'
+      - _matches[0].parameters.type | default('') == item.type
+    fail_msg: >-
+      Missing or incompatible {{ item.name }} (expected {{ item.type }}).
+      Inspect operator conditions. For immutable changes choose a new
+      csi_disk_class_suffix and migrate consumers. Never recreate in place.
+  vars:
+    _matches: "{{ (_sc_readback.stdout | from_json)['items'] | selectattr('metadata.name', 'equalto', item.name) | list }}"
+  loop: "{{ (csi_cr_readback.stdout | from_json).spec.disk.storageClasses | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"

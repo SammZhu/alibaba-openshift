@@ -402,8 +402,8 @@ _pin_quay_public_image() {
 }
 
 # CSI operator release version — operator/bundle/catalog images all share it.
-# SSOT is ansible/vars/images.yml csi_operator_image_tag (auto-bumped by the
-# csi-operator CI). This script can't read ansible vars, so keep this in sync
+# SSOT is ansible/vars/images.yml csi_operator_image_tag (reviewed pair).
+# This script can't read ansible vars, so keep this in sync
 # (or override via CSI_OPERATOR_VERSION). NOT the upstream csi-driver imageTag
 # (v1.35.3), which ships inside the operator image.
 CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.13}"

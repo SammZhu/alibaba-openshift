@@ -1,5 +1,9 @@
 # OpenShift on Alibaba Cloud
 
+> **组合版本与 CSI 维护**。部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
+> 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+
 Installing OpenShift Container Platform on Alibaba Cloud using the **External Platform** approach, modeled after [oracle-quickstart/oci-openshift](https://github.com/oracle-quickstart/oci-openshift).
 
 Supports two installation methods via the same ROS template — choose `InstallationMethod` when creating the stack.
@@ -179,11 +183,13 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/site.yml
 # — or — Agent-based Installer (ABI, air-gapped):
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-agent.yml
 
+# Prepare pinned siblings on a connected operator, or stage offline as documented.
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-sync.yml
 # Worker plane (CAPA + CSI), order 08a → 08 → 10 → 12:
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-post.yml
 
 # Cluster rebuild only (mirror survives, ~30 min faster):
-ansible-playbook ansible/playbooks/99-teardown.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
   -e teardown_target=cluster -e teardown_confirmed=true
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site.yml   # or site-agent.yml
 ```

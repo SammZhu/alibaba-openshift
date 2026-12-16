@@ -1,0 +1,25 @@
+---
+- name: Resolve deployment host for CSI maintenance
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Load installation state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+    - name: Resolve deployment connectivity
+      ansible.builtin.include_tasks: ../tasks/deploy_host.yml
+    - name: Register the deploy host
+      ansible.builtin.add_host:
+        name: jumphost
+        ansible_host: "{{ _dh_host }}"
+        ansible_connection: "{{ _dh_connection }}"
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ ssh_priv_key_file }}"
+
+- name: Apply CSI backend switches or retire the installation
+  hosts: jumphost
+  gather_facts: false
+  vars:
+    kubeconfig_file: /root/kubeconfig
+  tasks:
+    - name: Change CSI lifecycle
+      ansible.builtin.include_tasks: ../tasks/csi_lifecycle.yml

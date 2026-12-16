@@ -70,9 +70,9 @@
     # Air-gap-safe: the openshift/tools imagestream is populated from the mirrored
     # release payload, so it is present on any OpenShift cluster without extra mirroring.
     csi_smoke_image: "image-registry.openshift-image-registry.svc:5000/openshift/tools:latest"
-    disk_fs_sc: alicloud-disk-essd
-    disk_block_sc: alicloud-disk-essd-block
-    nas_sc: "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}"
+    disk_fs_sc: "alicloud-disk-essd{{ csi_disk_class_suffix | default('') }}"
+    disk_block_sc: "alicloud-disk-essd-block{{ csi_disk_class_suffix | default('') }}"
+    nas_sc: "alicloud-nas-{{ nas_storage_type | default('Performance') | lower }}{{ csi_nas_class_suffix | default('') }}"
     snap_class: alibaba-cloud-disk-snapclass
     pvc_size: 20Gi
     wait_timeout: 300s
@@ -89,7 +89,7 @@
     # red check for an absent service teaches the reader to ignore red checks.
     # Unlike the snapshot flag below, nothing here is deferred — there is no fix
     # that would make NAS appear on a cloud that does not sell it.
-    csi_smoke_nas: "{{ nas_available | default(true) | bool }}"
+    csi_smoke_nas: "{{ nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool }}"
     # Snapshots are a required check, on every platform.  They PASS on Apsara as
     # of 2026-09-04, once the driver is given static AK/SK instead of the node
     # RAM role's STS token (csi_static_credentials — the operator carries them

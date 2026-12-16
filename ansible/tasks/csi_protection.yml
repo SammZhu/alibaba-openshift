@@ -1,0 +1,16 @@
+---
+- name: Read current CSI owner and protection
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver, cluster, --ignore-not-found, -o, json]
+  register: _csi_owner
+  changed_when: false
+
+- name: Refuse lifecycle operations with an old or terminating operator CR
+  ansible.builtin.assert:
+    that:
+      - "'csi.alibabacloud.com/storage-protection' in (_csi_metadata.finalizers | default([]))"
+      - _csi_metadata.deletionTimestamp is not defined
+    fail_msg: Verify the operator upgrade and wait for protection before draining CSI.
+  vars:
+    _csi_metadata: "{{ (_csi_owner.stdout | default('{}', true) | from_json).metadata | default({}) }}"
+  when: _csi_owner.stdout | trim | length > 0 or not (_allow_initial_install | default(false) | bool)

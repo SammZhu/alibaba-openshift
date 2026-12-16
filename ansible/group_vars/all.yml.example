@@ -95,13 +95,9 @@ apsara_oss_endpoint: ""
 # (verify with skopeo first), e.g. registry.aliyuncs.com/google_containers, so
 # csi-provisioner/attacher/resizer/snapshotter are mirrored in for CSI storage.
 apsara_sig_storage_registry: ""
-# StorageClass parameters are immutable: changing system_disk_category updates the
-# CSI CR but cannot move an existing class onto the new category, so the cluster
-# keeps provisioning the old one while every task reports success.  08 detects
-# that drift and stops.  Set true to let it delete the drifted classes instead so
-# the operator recreates them (safe — a StorageClass holds no data, existing
-# volumes are untouched; PVCs already bound to it keep working).
-csi_storageclass_recreate: false
+# Use a fresh DNS suffix such as -v2 for immutable changes. Migrate consumers separately.
+csi_disk_class_suffix: ""
+csi_nas_class_suffix: ""
 # How long 08 waits for the CSI operator to reconcile the StorageClasses into
 # existence before judging them (retries x 10s; default 30 = 5 min).  On a fresh
 # install they do not exist for the first few seconds, and a drift check that
@@ -418,3 +414,8 @@ worker_exclude_zones: []         # e.g. ["cn-wulanchabu-c"]
 # ── Internal: endpoints (don't change unless instructed) ─────────────────────
 assisted_api:  https://api.openshift.com/api/assisted-install/v2
 sso_url:       https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token
+
+# See docs/PLATFORM-VERSIONS.md before retiring a backend.
+csi_managed: true
+csi_disk_enabled: true
+csi_nas_enabled: true

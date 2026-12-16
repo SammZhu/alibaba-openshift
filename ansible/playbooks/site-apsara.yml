@@ -313,7 +313,7 @@
 # 三步:它们建真盘、真快照、真 LoadBalancer,验完自己删干净。不想跑就
 # -e '{"apsara_skip":["13","14","15"]}'。
 - ansible.builtin.import_playbook: 13-csi-smoke.yml
-  when: "'13' in apsara_phases_selected"
+  when: "'13' in apsara_phases_selected and csi_managed | default(true) | bool and csi_disk_enabled | default(true) | bool"
 
 - ansible.builtin.import_playbook: 14-ccm-smoke.yml
   when:

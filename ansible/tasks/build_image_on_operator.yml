@@ -111,7 +111,7 @@
 - name: "{{ bi_name }} — check out exactly what the remote has"
   ansible.builtin.command:
     chdir: "{{ bi_repo }}"
-    argv: [git, checkout, --force, "-B", "{{ bi_ref }}", "origin/{{ bi_ref }}"]
+    argv: [git, checkout, --detach, FETCH_HEAD]
   when:
     - bi_ref | length > 0
     - (_bi_fetch.rc | default(0)) == 0
@@ -130,9 +130,24 @@
 - name: "{{ bi_name }} — which commit is being built"
   ansible.builtin.command:
     chdir: "{{ bi_repo }}"
-    argv: [git, log, --oneline, -1]
+    argv: [git, log, "--format=%H %s", -1]
   register: _bi_commit
   changed_when: false
+
+- name: Check the build source for local changes
+  ansible.builtin.command:
+    chdir: "{{ bi_repo }}"
+    argv: [git, status, --porcelain]
+  register: _bi_dirty
+  changed_when: false
+  when: bi_state_prefix | default('') in ['capa', 'csi']
+
+- name: Require the pinned clean source even when offline
+  ansible.builtin.assert:
+    that:
+      - _bi_dirty.stdout == ''
+      - _bi_commit.stdout.split()[0] == (capa_apsara_sha if bi_state_prefix == 'capa' else csi_apsara_sha)
+  when: bi_state_prefix | default('') in ['capa', 'csi']
 
 - name: "{{ bi_name }} — building"
   ansible.builtin.debug:

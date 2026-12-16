@@ -1,0 +1,62 @@
+---
+- name: Load reviewed platform versions independently of runtime tags
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../vars/images.yml"
+    name: _platform_lock
+
+- name: Resolve source pins for this platform
+  ansible.builtin.set_fact:
+    _platform_sources:
+      - path: "{{ capi_repo | default(playbook_dir + '/../../../openshift-capi-alicloud') }}"
+        sha: "{{ _platform_lock['capa_' ~ _variant ~ '_sha'] }}"
+      - path: "{{ csi_repo | default(playbook_dir + '/../../../alibaba-cloud-csi-operator') }}"
+        sha: "{{ _platform_lock['csi_' ~ _variant ~ '_sha'] }}"
+  vars:
+    _variant: "{{ 'apsara' if cloud_platform | default('public') == 'apsara' else 'release' }}"
+
+- name: Read actual companion revisions
+  ansible.builtin.command:
+    argv: [git, rev-parse, HEAD]
+    chdir: "{{ item.path }}"
+  loop: "{{ _platform_sources }}"
+  register: _platform_heads
+  changed_when: false
+  check_mode: false
+
+- name: Reject uncommitted manifest or build changes
+  ansible.builtin.command:
+    argv: [git, status, --porcelain, --untracked-files=normal]
+    chdir: "{{ item.path }}"
+  loop: "{{ _platform_sources }}"
+  register: _platform_dirty
+  changed_when: false
+  check_mode: false
+
+- name: Verify both Git pins before installing
+  ansible.builtin.assert:
+    that:
+      - item.stdout == item.item.sha
+      - _platform_dirty.results[idx].stdout == ''
+    fail_msg: >-
+      Expected a clean {{ item.item.path }} at {{ item.item.sha }}.
+      See docs/PLATFORM-VERSIONS.md before upgrading or rebuilding.
+  loop: "{{ _platform_heads.results }}"
+  loop_control:
+    index_var: idx
+    label: "{{ item.item.path }}"
+
+- name: Identify the installation revision
+  ansible.builtin.command:
+    argv: [git, rev-parse, HEAD]
+    chdir: "{{ playbook_dir }}/../.."
+  register: _platform_install
+  changed_when: false
+  check_mode: false
+
+- name: Report platform combination for the acceptance record
+  ansible.builtin.debug:
+    msg: >-
+      installer={{ _platform_install.stdout }}
+      CAPA={{ _platform_lock.capa_image_tag }}@{{ _platform_sources[0].sha }}
+      CSI={{ _platform_lock.csi_operator_image_tag }}@{{ _platform_sources[1].sha }}
+      platform={{ cloud_platform | default('public') }}

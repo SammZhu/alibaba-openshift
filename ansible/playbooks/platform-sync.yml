@@ -1,0 +1,23 @@
+---
+- name: Prepare the two reviewed companion checkouts on the operator
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  vars:
+    _private_cloud: "{{ cloud_platform | default('public') == 'apsara' }}"
+  tasks:
+    - name: Fetch clean companion revisions without discarding local changes
+      ansible.builtin.git:
+        repo: "https://github.com/SammZhu/{{ item.repo }}.git"
+        dest: "{{ item.dest }}"
+        version: "{{ item.sha }}"
+        force: false
+      loop:
+        - repo: openshift-capi-alicloud
+          dest: "{{ capi_repo | default(playbook_dir + '/../../../openshift-capi-alicloud') }}"
+          sha: "{{ capa_apsara_sha if _private_cloud else capa_release_sha }}"
+        - repo: alibaba-cloud-csi-operator
+          dest: "{{ csi_repo | default(playbook_dir + '/../../../alibaba-cloud-csi-operator') }}"
+          sha: "{{ csi_apsara_sha if _private_cloud else csi_release_sha }}"
+    - name: Check the resulting combination
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml

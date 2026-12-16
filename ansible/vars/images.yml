@@ -1,27 +1,19 @@
 ---
 # Single source of truth for component image references.
 #
-# Bump the tag HERE; every playbook pulls it via `vars_files` (04 mirror /
-# 08 deploy / 09 smoke / 11 routeb). Do NOT hardcode an image tag in a playbook
-# or manifest again — that is exactly how 04/08/02 drifted to v0.1.2 while 11
-# was on v0.1.11 and 09 on v0.1.4.
-#
-# Keep in sync (both are outside ansible's var loading, so they can't read this):
-#   - scripts/build-mirror-tarball.sh   OPENSHIFT_CAPI_IMAGE default
-#   - openshift-capi-alicloud config/manager/deployment.yaml  static `image:` fallback
-#     (08 sed-overrides it with capa_image at deploy time, but keep it current)
+# Promote via playbooks/propose-component.yml. Git pins are commit IDs.
+# Apsara rebuilds require features newer than the public image baselines.
+capa_release_sha: "c25a8fdd7206e1fd92bac18a30834021a03ec15f"
+csi_release_sha: "719d486124f9f88e578978625fec70fb374884ff"
+capa_apsara_sha: "c577836a449f74c0caf6c7c5cd6a3392e438c12c"
+csi_apsara_sha: "067e156e232d78eb94bb5ada7d6b9579545c08a1"
 capa_image_repo: "quay.io/samzhu/openshift-capi-alicloud"
 capa_image_tag: "v0.1.24"
 capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 
 # CSI operator release version (the operator's OWN semver, independent of the
 # bundled upstream csi-driver imageTag which stays v1.35.3 in the CR/operator).
-# Auto-bumped by the alibaba-cloud-csi-operator CI sync-deploy-tag job on a v* tag
-# (same mechanism as capa_image_tag). Drives the air-gap mirror pre-pull list in
-# 04-prepare-mirror.yml — the operator, bundle and catalog images all share this tag.
-# The deploy itself (08 `kustomize build .../config/default`) reads the tag from the
-# operator repo's config/manager/kustomization.yaml, bumped in the same release.
-#
+# 08 overrides the rendered operator image with the selected tag or mirror digest.
 # Tag here, digest in the OLM bundle — two consumers, one version. This air-gap /
 # kustomize path is TAG-based on purpose: the mirror re-tags images into the local
 # ACR (acs/*), which gives them NEW digests, so upstream digests are meaningless
