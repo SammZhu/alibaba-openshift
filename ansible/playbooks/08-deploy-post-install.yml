@@ -125,8 +125,8 @@
     # Operator image from reviewed vars/images.yml. Was hardcoded to v1.35.3 (the DRIVER
     # version, wrong) and never wired to images.yml, so the operator deployed at
     # v1.35.3 regardless of the release — its pod specs never picked up code fixes.
-    csi_operator_img: "{{ csi_operator_image_repo }}:{{ csi_operator_image_tag }}"
-    capi_provider_img: "{{ capa_image }}"
+    csi_operator_img: "{{ csi_operator_image_repo }}@{{ csi_release_digest }}"
+    capi_provider_img: "{{ capa_image_repo }}@{{ capa_release_digest }}"
     kubeconfig_file: /root/kubeconfig
     # Repos live on the OPERATOR host (RHEL8, where ansible runs), NOT on the jump
     # host. Manifest rendering reads them via `delegate_to: local`; only `oc apply`
@@ -349,8 +349,7 @@
     # redirects tag pulls to the mirror, but a digest pin is stricter: the
     # install-config ImageDigestMirrorSet resolves it directly, the reference is
     # immutable, and CAPA stays consistent with capi-core. Resolve the digest from
-    # the mirror copy that 04-prepare-mirror pushed. No-op (keeps the tag) when the
-    # mirror is disabled — a connected cluster pulls from quay.io by tag.
+    # the mirror copy that 04-prepare-mirror pushed. Connected clusters use the release digest directly.
     - name: Pin CAPA controller image by digest from the mirror (air-gap)
       when: mirror_private_ip | default('') | length > 0
       block:
@@ -399,6 +398,9 @@
         - name: Override csi_operator_img with the digest-pinned reference
           ansible.builtin.set_fact:
             csi_operator_img: "quay.io/samzhu/alibaba-cloud-csi-operator@{{ (_csi_imginfo.stdout | from_json).digest }}"
+
+    - name: Check both selected manager references before applying resources
+      ansible.builtin.include_tasks: ../tasks/platform_digests.yml
 
     # ── CAPA provider (single kustomize SSOT: provider repo config/default) ──
     # CRDs + RBAC + controller + admission webhooks all come from the provider
@@ -520,17 +522,8 @@
         - mirror_enabled | default(false) | bool
         - not (oadp_enabled | default(false) | bool)
 
-    # Air-gap: the install-config emits only an ImageDigestMirrorSet
-    # (imageDigestSources), which redirects pulls BY DIGEST. But our CAPA and CSI
-    # manifests pin images BY TAG (capa :{{ capa_image_tag }}, csi :v1.35.3), so a
-    # tag pull is NOT redirected and escapes to public quay.io — fine on nodes that
-    # already cached the image, but on any node a pod is rescheduled to (scale /
-    # rolling / drain / MHC remediation) the pull dials quay.io and times out
-    # (capa-controller-manager stuck ImagePullBackOff, HA degraded; observed
-    # 2026-06-11). Apply the companion ImageTagMirrorSet so tag pulls of these
-    # mirrored repos also resolve to the mirror. No-op on non-air-gapped clusters
-    # (mirror_private_ip empty). NOTE: like any IDMS/ITMS change, this is rendered
-    # into registries.conf by the MCO and triggers a rolling node config update.
+    # The managers use digest references. Retain tag routing for CSI
+    # operands and older manifests during upgrades. MCO applies the change.
     - name: Apply ImageTagMirrorSet for tag-pinned CAPA/CSI mirror images
       ansible.builtin.command:
         argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
@@ -701,7 +694,7 @@
         # Rendered on the operator host (delegate_to: local) with `oc kustomize`
         # (RHEL8 has oc, not a standalone kustomize binary). The controller image is
         # the only override: sed swaps the placeholder TAG for {{ csi_operator_img }}
-        # (the ITMS above redirects that tag pull to the mirror on air-gapped clusters).
+        # (IDMS routes the pinned manager digest to the mirror).
         # No `kustomize edit` — that would dirty the repo working tree.
         - name: Render CSI operator kustomize (image override)
           ansible.builtin.shell: >

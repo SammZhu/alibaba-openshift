@@ -75,12 +75,12 @@ v0.1.26 另需人工复核[控制器归属记录](PLATFORM-VERSIONS.md#从旧组
 
 | 环节 | 必须观察到的结果 |
 |---|---|
-| Worker | 临时池按 UID 限制执行 0 → 1 → 0。新 Machine 绑定 Ready Worker，原池 UID、期望及就绪副本数保持一致。 |
+| Worker | 临时池按 UID 限制执行 0 → 1 → 0。新 Machine 绑定 Ready Worker，原池 UID、期望及就绪副本数保持一致。按 Machine UID 比较 Node UID、AlibabaCloudMachine UID 与 ECS ID，任一替换均停止验收。 |
 | ECS 归属 | 核对 MachineSet、Machine 和 AlibabaCloudMachine 的属主关系，Node 与 Machine 的 providerID 一致。按实例 ID 和 UID 标签各查到一个相同 ECS，所在 VPC、命名空间、基础设施集群 UID 和基础设施机器 UID 均一致。 |
 | 防止伪造 | 服务端 dry-run 提交保留标签，必须收到身份标签专用拒绝原因。普通权限错误不算通过。缩容后两种 ECS 查询均返回零个实例，Kubernetes 对象也已退出。 |
 | CSI 数据 | 原卷写入本轮标识并同步，快照 readyToUse 后修改原卷。恢复卷读到修改前的标识，两个 PV 使用不同的 volumeHandle。 |
 | 驱动停用 | 磁盘开关关闭后，本代 Available=False 且 reason=Blocked，Degraded=True 的消息必须精确指向测试 PV。CSIDriver、控制器、节点插件及保护 finalizer 仍在，恢复卷仍可读。 |
-| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 和 TestDelayedRetirement 使用模拟客户端覆盖。 |
+| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。NAS 开启时必须命中 NAS 未停用断言。NAS 关闭时必须因本代不可用而拒绝，前一步另行核对阻塞 PV。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 和 TestDelayedRetirement 使用模拟客户端覆盖。 |
 | 恢复与清理 | 同一 UID 的开关恢复，observedGeneration 追平，Available=True 且 reason=Enabled，Progressing=False、Degraded=False。临时池、命名空间、PV 和快照内容退出。 |
 
 原有 `13-csi-smoke.yml` 单独覆盖裸块卷和可选 NAS，按[安装后指南](POST-INSTALL.md)在本轮清理后另行执行。
@@ -115,6 +115,10 @@ oc --kubeconfig /root/kubeconfig -n "$RUN_ID" get pvc,pod,volumesnapshot
   当前 generation 及其他管理员是否改动。按[CSI 维护](PLATFORM-VERSIONS.md#csi-维护)
   恢复磁盘开关并保持原 NAS 配置，确认就绪后再清理本轮注解和测试命名空间。
   清理只限经 UID 核实的本轮资源。核对 CAPI、ECS、PV 和快照状态后再开始新一轮。
+
+发生云查询超时、不完整分页或身份不一致时，保留临时池和报告，核实后再清理。
+原池替换时临时池可能已缩为零。CSI CR 同名重建时禁止恢复补丁和清理最后一个消费者。
+需要先核对新旧 UID 与资源归属。见[只读巡检和模拟故障用例](PLATFORM-OPERATIONS.md)。
 
 ## 离线验证
 

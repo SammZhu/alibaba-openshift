@@ -9,6 +9,13 @@
   ansible.builtin.assert:
     that: (_reg_infra_cluster.stdout | from_json).spec.region == region
 
+- name: Collect baseline worker identities
+  ansible.builtin.include_tasks: source.yml
+
+- name: Freeze the baseline by Machine UID
+  ansible.builtin.set_fact:
+    _source_before: "{{ _source_inventory }}"
+
 - name: Create a separate zero-replica pool without autoscaler annotations
   ansible.builtin.command:
     argv: "{{ _reg_oc + ['create', '-f', '-', '-o', 'json'] }}"
@@ -173,10 +180,17 @@
       vars:
         _after: "{{ _reg_after.stdout | from_json }}"
 
+    - name: Collect worker identities after scale down
+      ansible.builtin.include_tasks: source.yml
+
+    - name: Reject original worker replacement even at constant replica count
+      ansible.builtin.assert:
+        that: _source_before == _source_inventory
+
     - name: Record verified worker evidence
       ansible.builtin.set_fact:
         _reg_results: >-
-          {{ _reg_results | combine({'worker': {'scale': '0-1-0', 'node': _reg_node, 'ecs': _reg_acm.status.instanceID,
+          {{ _reg_results | combine({'worker': {'scale': '0-1-0', 'source_unchanged': true, 'node': _reg_node, 'ecs': _reg_acm.status.instanceID,
              'infra_uid': _reg_acm.metadata.uid, 'reserved_tag_rejected': true, 'ecs_removed': true}}) }}
 
     - name: Delete only our temporary pool using its UID

@@ -15,6 +15,8 @@
   ansible.builtin.assert:
     that:
       - _page.TotalCount is integer
+      - _page.NextToken | default('') | length == 0
+      - _page.PageNumber | default(1) == 1
       - _page.Instances.Instance is not mapping
       - _page.TotalCount == _want | int
       - _page.Instances.Instance is sequence and _page.Instances.Instance is not string

@@ -39,6 +39,12 @@ if Path(__file__).name != "oc":
     assert args[:2] == ["ecs", "DescribeInstances"]
     private = os.environ["CLOUD_PLATFORM"] == "apsara"
     assert Path(__file__).name == ("cloudcli" if private else "aliyun")
+    if "--VpcId" not in args and case == "api-timeout":
+        sys.exit("API timeout")
+    if "--VpcId" not in args and case == "partial":
+        reply(TotalCount=1, Instances=dict(Instance=[]))
+    if "--VpcId" not in args and case == "next-page":
+        reply(TotalCount=1, NextToken="more", Instances=dict(Instance=[{}]))
     tags = {"machine-uid": "wrong" if case == "tag" else "infra", "cluster-uid": "cluster", "namespace": "default"}
     instance = dict(RegionId="test", InstanceId="i-123", VpcAttributes=dict(VpcId="vpc-test"),
                     Tags=dict(Tag=[dict(TagKey="k8s.io/cluster-api-"+k, TagValue=v) for k, v in tags.items()]))
@@ -50,8 +56,8 @@ if Path(__file__).name != "oc":
 
 if args[0] == "image":
     assert "--filter-by-os=linux/amd64" in args
-    assert ("-apsara" in args[2]) == (case not in ("public", "inspect", "wrong", "tag"))
-    reply(digest=digest)
+    assert ("-apsara" in args[2]) == (case not in ("public", "inspect", "wrong", "tag", "mirror-drift"))
+    reply(digest="sha256:"+"f"*64 if case == "mirror-drift" else digest)
 
 assert args[:2] == ["--kubeconfig", "/root/kubeconfig"]
 args = args[2:]
@@ -89,10 +95,10 @@ if cmd == "get":
         conditions = [dict(type="Available", status=str(on), reason=reason),
                       dict(type="Progressing", status="False", reason=reason),
                       dict(type="Degraded", status=str(not on), reason="ReconcileError", message=message)]
-        reply(metadata=dict(uid="owner", generation=gen, resourceVersion=str(gen),
+        reply(metadata=dict(uid="replacement" if case == "new-cr" and not on else "owner", generation=gen, resourceVersion=str(gen),
                             annotations={} if on else {"regression.alibabacloud.com/run": name},
                             finalizers=["csi.alibabacloud.com/storage-protection"]),
-              spec=dict(disk=dict(enabled=on), nas=dict(enabled=False)),
+              spec=dict(disk=dict(enabled=on), nas=dict(enabled=case == "nas")),
               status=dict(observedGeneration=gen, diskDriverReady=on, conditions=conditions))
     if kind.startswith("storageclass/"):
         reply(provisioner=disk, reclaimPolicy="Delete")
@@ -101,6 +107,11 @@ if cmd == "get":
     if kind == "alibabacloudcluster":
         reply(metadata=dict(uid="cluster"), spec=dict(region="test"))
     if kind == "machines.cluster.x-k8s.io":
+        if any(x.endswith("deployment-name=caworkers-a") for x in args):
+            reply(items=[dict(metadata=dict(uid="old-machine"),
+                             spec=dict(clusterName="caworkers", providerID="alicloud://test.i-old",
+                                       infrastructureRef=dict(name="old-acm")),
+                             status=dict(nodeRef=dict(name="old-node")))])
         assert data["replicas"] == 1
         obj = dict(metadata=dict(uid="machine", labels=dict(pool=name),
                                  ownerReferences=[dict(kind="MachineSet", name="set", uid="set")]),
@@ -110,10 +121,16 @@ if cmd == "get":
     if kind == "machinesets.cluster.x-k8s.io":
         reply(metadata=dict(uid="set", **owner("pool")))
     if kind == "alibabacloudmachine":
+        if args[2] == "old-acm":
+            reply(metadata=dict(uid="old-acm", **owner("old-machine")),
+                  spec=dict(providerID="alicloud://test.i-old"), status=dict(instanceID="i-old"))
         assert args[2] == "different-name"
         reply(metadata=dict(uid="infra", name=args[2], resourceVersion="17", **owner("machine")),
               status=dict(instanceID="i-123"), spec=dict(providerID=provider))
     if kind == "node":
+        if args[2] == "old-node":
+            uid = "replaced" if case == "replace-node" and name else "old-node"
+            reply(metadata=dict(uid=uid), spec=dict(providerID="alicloud://test.i-old"))
         reply(metadata=dict(labels={"node-role.kubernetes.io/worker": ""}), spec=dict(providerID=provider),
               status=dict(conditions=[dict(type="Ready", status="True")]))
     if kind == "volumesnapshot":

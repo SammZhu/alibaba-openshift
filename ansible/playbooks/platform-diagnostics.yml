@@ -1,0 +1,25 @@
+---
+- name: Save a redacted health report even for degraded controllers
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Inspect the platform
+      ansible.builtin.include_tasks: ../tasks/platform_observe.yml
+
+    - name: Allocate a private local report
+      ansible.builtin.tempfile:
+        state: file
+        path: "{{ playbook_dir }}/.."
+        prefix: platform-health-
+        suffix: .json
+      register: _report
+
+    - name: Save only health flags and a timestamp
+      ansible.builtin.copy:
+        dest: "{{ _report.path }}"
+        mode: "0600"
+        content: "{{ _summary | combine({'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}) | to_nice_json }}"
+
+    - name: Identify the new report
+      ansible.builtin.debug:
+        msg: "{{ _report.path }}"

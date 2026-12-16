@@ -3,6 +3,7 @@
 #            (Runs against the cluster-stack created by Phase 06.)
 - name: Install OpenShift via Assisted Installer
   hosts: local
+  vars_files: [../vars/images.yml]
   any_errors_fatal: true
   environment: "{{ cloud_env | default({}) }}"
   gather_facts: false

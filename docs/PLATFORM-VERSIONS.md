@@ -10,7 +10,7 @@ CSI 分阶段回收工作负载、驱动注册和归属本实例的类，卸载�
 用于核对 Bundle。版本锁始终选择标签对应的源码提交。
 CAPA 创建前保存基础设施归属，接管和删除前交叉核对实例 ID、机器 UID、集群 UID、命名空间及已配置的网络。
 安装端的身份登记和销毁保护由安装仓库提供。两端均升级后再进行扩缩容和销毁演练。
-公有云取正式标签。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
+公有云按正式标签对应的 linux/amd64 摘要取镜像。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
 CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不变。
 当前组合的[公有云和 Apsara 实机验收](PLATFORM-REGRESSION.md)待补，旧版本记录见[兼容矩阵](COMPATIBILITY-MATRIX.md)。
 
@@ -52,7 +52,15 @@ ansible-playbook -i inventory.yml playbooks/platform-versions.yml
 site-post 在 08a 前检查两个同级仓库，独立运行 08 也会检查。
 08 拒绝标签覆盖、源码漂移和错误的渲染镜像。专有云升级后须用 08b、08c
 重建两张镜像，旧的短 SHA 记录不足以通过检查。08 核对 state.yml 的基础版本、
-完整提交和私有镜像摘要。公有云源镜像按标签选择，镜像站部署时解析摘要。
+完整提交和私有镜像摘要。公有云直连使用正式摘要，镜像站默认也需匹配。
+`mirror-build.yml` 传入五个发布摘要并在 .buildinfo 校验，04 缺失补拉使用相同来源。
+若转存重写清单，先独立复核来源、配置和层，再将经核对的目标摘要按组件名写入
+`group_vars/all.yml` 中的 `platform_mirror_digests` 映射。键为 capa、csi、ccm，
+值为完整 sha256 摘要。仅填写发生转换的项，每次升级重新核对并移除旧记录。
+08 检查 CAPA 和 CSI，CCM 按指定摘要渲染。独立 OLM 使用前另核对 Bundle 和 Catalog。
+Apsara 使用 08b、08c、08d 写入 state.yml 的构建记录，禁止用公共摘要代替重建结果。
+CCM v2.14.0 的公开摘要、驱动和镜像站六个 sidecar 标签、Core 与 OCP 基线也记录在 images.yml。
+[双平台兼容性检查与巡检](PLATFORM-OPERATIONS.md)说明离线检查边界。
 保留上次的镜像内容和摘要，单靠标签无法回滚被覆盖的镜像。
 
 ## 从旧组合升级
@@ -102,16 +110,23 @@ oc --kubeconfig /root/kubeconfig get alibabacloudmachines -A -o go-template='{{r
 两个组件的标签流水线在配置
 ANSIBLE_REPO_TOKEN 后会向安装工程发起草稿 PR，需要该仓库的内容和 PR 写权限。
 未配置时，在干净的评审分支手工运行下面的流程。以 CSI 为例，先设置 TAG 为真实的新版本，
-并在同级 CSI 仓库获取该标签。CAPA 使用对应仓库并将 component 改为 capa。
+并在同级 CSI 仓库获取该标签。用发布回执独立核对下列查询结果。
+CAPA 使用对应仓库和 linux/amd64 子清单摘要，仅需 component=capa、release_tag、release_sha、release_digest 四项。
 
 ```sh
 : "${TAG:?set TAG to the published stable release}"
 git -C ../../alibaba-cloud-csi-operator fetch origin "refs/tags/$TAG:refs/tags/$TAG"
 SHA=$(git -C ../../alibaba-cloud-csi-operator rev-parse "refs/tags/$TAG^{commit}") &&
-ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi -e "release_tag=$TAG" -e "release_sha=$SHA"
+REPO=quay.io/samzhu/alibaba-cloud-csi-operator &&
+OP=$(oc image info "$REPO:$TAG" --filter-by-os=linux/amd64 -o json | jq -er .digest) &&
+BUNDLE=$(oc image info "$REPO-bundle:$TAG" --filter-by-os=linux/amd64 -o json | jq -er .digest) &&
+CATALOG=$(oc image info "$REPO-catalog:$TAG" --filter-by-os=linux/amd64 -o json | jq -er .digest) &&
+ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi \
+  -e "release_tag=$TAG" -e "release_sha=$SHA" -e "release_digest=$OP" \
+  -e "bundle_digest=$BUNDLE" -e "catalog_digest=$CATALOG"
 ```
 
-候选会同时调整该组件的发布和专有云源码以及独立镜像脚本默认值。核实发布提交包含专有云
+同标签的源码或摘要漂移将被拒绝。新候选会重置两平台验收状态，并同时调整该组件的发布和专有云源码以及独立镜像脚本默认值。核实发布提交包含专有云
 所需改动，否则单独调整专有云锁。检查另一组件、标签与提交的对应关系，更新
 [兼容矩阵](COMPATIBILITY-MATRIX.md)。并行候选需先同步基线再重测。先在隔离环境
 按主指南完成镜像准备和安装，记录 OCP 版本、平台、镜像摘要、worker 扩缩容与

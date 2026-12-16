@@ -86,7 +86,7 @@ def verify_pages(pages, binding, region, vpc):
     for number, page in enumerate(pages, 1):
         rows = page["Instances"]["Instance"]
         require(isinstance(rows, list) and page["TotalCount"] == total and
-                page.get("PageNumber", number) == number, "Inconsistent ECS pagination")
+                not page.get("NextToken") and page.get("PageNumber", number) == number, "Inconsistent ECS pagination")
         for row in rows:
             mid, = [t["TagValue"] for t in row["Tags"]["Tag"] if t["TagKey"] == PREFIX + "machine-uid"]
             require(mid not in seen, "Duplicate ECS identity")

@@ -13,7 +13,7 @@ capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 
 # CSI operator release version (the operator's OWN semver, independent of the
 # bundled upstream csi-driver imageTag which stays v1.35.3 in the CR/operator).
-# Phase 08 uses the selected tag or the local mirror digest. The standalone
+# Phase 08 uses the published or verified mirror digest. The standalone
 # OLM bundle records the published manager digest separately.
 # Keep in sync (outside ansible var loading, can't read this):
 #   - scripts/build-mirror-tarball.sh   CSI image tags
@@ -25,3 +25,22 @@ csi_operator_image_tag: "v0.1.16"
 # gateway's LoadBalancer.Tags shape.
 ccm_image_tag: "v2.14.0"
 ccm_image_mirror_repo: "acs/cloud-controller-manager"
+
+# Published linux/amd64 manifests, independent of mirror and rebuild receipts.
+capa_release_digest: "sha256:63e637b83b3261de9ac0b88503f4f814fa56b11c93029cd9eae72de63b98994f"
+csi_release_digest: "sha256:6d67111b96132f9af55317cfa5942b158ff901727dbc205bd6aa5d8b90776c47"
+csi_bundle_release_digest: "sha256:122eca5a29dce19eb4f9988ed68d02e01e1a171d432258fd4088b0e2c7398467"
+csi_catalog_release_digest: "sha256:4057574a6222b7de55cce154de73a439de2ab8d20cbbd4eb1b9b53e30309e3eb"
+ccm_release_digest: "sha256:75c6d232be78c1ccdf1db87c75ec4afa268eef97bfd9cf0cb14f0178de8a6ee2"
+capi_core_tag: "v1.12.7"
+csi_driver_tag: "v1.35.3"
+csi_mirror_sidecars:
+  csi-provisioner: "v3.5.0"
+  csi-attacher: "v4.3.0"
+  csi-resizer: "v1.8.0"
+  csi-snapshotter: "v6.3.0"
+  csi-node-driver-registrar: "v2.8.0"
+  livenessprobe: "v2.10.0"
+platform_ocp_baseline: "4.20.22"
+public_acceptance: "pending"
+apsara_acceptance: "pending"

@@ -12,6 +12,8 @@
   delay: "{{ _reg_delay }}"
   until:
     - _reg_ecs.rc == 0
+    - _reply.NextToken | default('') | length == 0
+    - _reply.PageNumber | default(1) == 1
     - _reply.TotalCount is integer
     - _reply.Instances.Instance is sequence and _reply.Instances.Instance is not mapping and _reply.Instances.Instance is not string
     - _reply.TotalCount == (0 if _reg_gone else 1)

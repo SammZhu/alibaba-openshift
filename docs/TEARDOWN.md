@@ -1,5 +1,9 @@
 # 99-teardown.yml 参考手册
 
+仅做预览时，从仓库根目录执行
+`ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-teardown-plan.yml -e teardown_target=cluster`。
+此入口不包含任何删除任务。检查范围及存储审计见[只读巡检](PLATFORM-OPERATIONS.md)。
+
 ## 操作前先确认归属
 
 以下命令从仓库根目录执行，使用安装时的操作机、配置、云账号、地域和受保护的

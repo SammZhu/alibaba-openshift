@@ -22,6 +22,12 @@
       - _reg_build[component.key + '_image_built_digest'] == (_reg_info.stdout | from_json).digest
   when: cloud_platform == 'apsara'
 
+- name: Require reviewed public mirror provenance
+  ansible.builtin.assert:
+    that:
+      - (_reg_info.stdout | from_json).digest == (platform_mirror_digests | default({})).get(component.key, _reg_lock[component.key ~ '_release_digest'])
+  when: cloud_platform == 'public'
+
 - name: Read deployed manager
   ansible.builtin.command:
     argv: "{{ _reg_oc + ['-n', component.ns, 'get', 'deployment', component.deployment, '-o', 'json'] }}"
@@ -43,5 +49,5 @@
 - name: Save only the component version and digest
   ansible.builtin.set_fact:
     _reg_images: >-
-      {{ _reg_images | combine({component.key: {'tag': _reg_tag, 'digest': (_reg_info.stdout | from_json).digest,
+      {{ _reg_images | combine({component.key: {'tag': _reg_tag, 'published': _reg_lock[component.key ~ '_release_digest'], 'digest': (_reg_info.stdout | from_json).digest,
           'sha': _reg_lock[component.key + ('_apsara_sha' if cloud_platform == 'apsara' else '_release_sha')]}}) }}

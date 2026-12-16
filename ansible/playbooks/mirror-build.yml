@@ -129,6 +129,11 @@
                'OFFLINE_TOKEN_FILE': offline_token_file,
                'WORK_DIR': repo_root ~ '/mirror-build',
                'OPENSHIFT_CAPI_IMAGE': capa_image_repo ~ ':' ~ capa_image_tag,
+               'CAPA_RELEASE_DIGEST': capa_release_digest,
+               'CSI_RELEASE_DIGEST': csi_release_digest,
+               'CSI_BUNDLE_RELEASE_DIGEST': csi_bundle_release_digest,
+               'CSI_CATALOG_RELEASE_DIGEST': csi_catalog_release_digest,
+               'CCM_RELEASE_DIGEST': ccm_release_digest,
                'CSI_OPERATOR_VERSION': csi_operator_image_tag
              } | combine(
                _mb_oc_mirror_defaults
@@ -196,6 +201,11 @@
         for ref in "capa_image=$OPENSHIFT_CAPI_IMAGE" \
                    "csi_image=quay.io/samzhu/alibaba-cloud-csi-operator:$CSI_OPERATOR_VERSION" \
                    "csi_bundle=quay.io/samzhu/alibaba-cloud-csi-operator-bundle:$CSI_OPERATOR_VERSION" \
+                   "capa_digest=$CAPA_RELEASE_DIGEST" \
+                   "csi_digest=$CSI_RELEASE_DIGEST" \
+                   "csi_bundle_digest=$CSI_BUNDLE_RELEASE_DIGEST" \
+                   "csi_catalog_digest=$CSI_CATALOG_RELEASE_DIGEST" \
+                   "ccm_digest=$CCM_RELEASE_DIGEST" \
                    "csi_catalog=quay.io/samzhu/alibaba-cloud-csi-operator-catalog:$CSI_OPERATOR_VERSION"; do
           if ! grep -Fxq "$ref" "$tmp"; then
             echo "MISS=${ref%%=*}"; rm -f "$tmp"; exit 0

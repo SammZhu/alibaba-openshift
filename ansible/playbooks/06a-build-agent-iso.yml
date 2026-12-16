@@ -11,6 +11,7 @@
 # this builds.  The Assisted playbook is left untouched (zero AI regression).
 - name: Build OpenShift agent ISO + import image (Agent-based Installer)
   hosts: local
+  vars_files: [../vars/images.yml]
   gather_facts: false
   # apsara: carries CLOUD_PLATFORM + AK/SK + endpoints (incl. ENDPOINT_ECS) +
   # APSARA_PROXY + org/rg so the operator-host cloudcli calls (container build's

@@ -339,7 +339,10 @@ echo "[2a/8] Pinning Alibaba CCM image: $ALIBABA_CCM_IMAGE"
 _CCM_REPO="${ALIBABA_CCM_IMAGE%:*}"
 _CCM_TAG="${ALIBABA_CCM_IMAGE##*:}"
 # No auth needed for ACR public images.
-_CCM_DIGEST=$(skopeo inspect --no-tags "docker://$ALIBABA_CCM_IMAGE" 2>/dev/null | jq -r .Digest)
+_CCM_DIGEST="${CCM_RELEASE_DIGEST:-}"
+if [[ -z "$_CCM_DIGEST" ]]; then
+  _CCM_DIGEST=$(skopeo inspect --no-tags "docker://$ALIBABA_CCM_IMAGE" 2>/dev/null | jq -r .Digest)
+fi
 if [[ -z "$_CCM_DIGEST" || "$_CCM_DIGEST" == "null" ]]; then
   echo "ERROR: skopeo inspect failed for $ALIBABA_CCM_IMAGE — can't resolve digest." >&2
   exit 1
@@ -360,7 +363,10 @@ echo "[2c/8] Pinning Alibaba CAPA image: $OPENSHIFT_CAPI_IMAGE"
 _CAPI_REPO="${OPENSHIFT_CAPI_IMAGE%:*}"
 _CAPI_TAG="${OPENSHIFT_CAPI_IMAGE##*:}"
 # Quay public repo — no auth needed.
-_CAPI_DIGEST=$(skopeo inspect --no-tags "docker://$OPENSHIFT_CAPI_IMAGE" 2>/dev/null | jq -r .Digest)
+_CAPI_DIGEST="${CAPA_RELEASE_DIGEST:-}"
+if [[ -z "$_CAPI_DIGEST" ]]; then
+  _CAPI_DIGEST=$(skopeo inspect --no-tags "docker://$OPENSHIFT_CAPI_IMAGE" 2>/dev/null | jq -r .Digest)
+fi
 if [[ -z "$_CAPI_DIGEST" || "$_CAPI_DIGEST" == "null" ]]; then
   echo "ERROR: skopeo inspect failed for $OPENSHIFT_CAPI_IMAGE — can't resolve digest." >&2
   exit 1
@@ -384,8 +390,10 @@ _pin_quay_public_image() {
   printf -v "$var_name" '%s' "$img_ref"
   echo "[${step_label}] Pinning Alibaba CSI image: $img_ref"
   local repo="${img_ref%:*}" tag="${img_ref##*:}"
-  local digest
-  digest=$(skopeo inspect --no-tags "docker://$img_ref" 2>/dev/null | jq -r .Digest)
+  local digest="${4:-}"
+  if [[ -z "$digest" ]]; then
+    digest=$(skopeo inspect --no-tags "docker://$img_ref" 2>/dev/null | jq -r .Digest)
+  fi
   if [[ -z "$digest" || "$digest" == "null" ]]; then
     echo "ERROR: skopeo inspect failed for $img_ref — can't resolve digest." >&2
     exit 1
@@ -403,11 +411,11 @@ _pin_quay_public_image() {
 # (v1.35.3), which ships inside the operator image.
 CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.16}"
 _pin_quay_public_image ALIBABA_CSI_OPERATOR_IMAGE \
-  "quay.io/samzhu/alibaba-cloud-csi-operator:${CSI_OPERATOR_VERSION}"          "2d/8"
+  "quay.io/samzhu/alibaba-cloud-csi-operator:${CSI_OPERATOR_VERSION}"          "2d/8" "${CSI_RELEASE_DIGEST:-}"
 _pin_quay_public_image ALIBABA_CSI_BUNDLE_IMAGE \
-  "quay.io/samzhu/alibaba-cloud-csi-operator-bundle:${CSI_OPERATOR_VERSION}"   "2e/8"
+  "quay.io/samzhu/alibaba-cloud-csi-operator-bundle:${CSI_OPERATOR_VERSION}"   "2e/8" "${CSI_BUNDLE_RELEASE_DIGEST:-}"
 _pin_quay_public_image ALIBABA_CSI_CATALOG_IMAGE \
-  "quay.io/samzhu/alibaba-cloud-csi-operator-catalog:${CSI_OPERATOR_VERSION}"  "2f/8"
+  "quay.io/samzhu/alibaba-cloud-csi-operator-catalog:${CSI_OPERATOR_VERSION}"  "2f/8" "${CSI_CATALOG_RELEASE_DIGEST:-}"
 
 # CSI DRIVER + 6 sidecars (Aliyun ACR). The operator's controller/node Pods pull
 # these from registry.cn-hangzhou.aliyuncs.com/acs/* — tags are HARDCODED in the
@@ -639,6 +647,11 @@ capa_image=${OPENSHIFT_CAPI_IMAGE}
 csi_image=${ALIBABA_CSI_OPERATOR_IMAGE}
 csi_bundle=${ALIBABA_CSI_BUNDLE_IMAGE}
 csi_catalog=${ALIBABA_CSI_CATALOG_IMAGE}
+capa_digest=${CAPA_RELEASE_DIGEST:-}
+csi_digest=${CSI_RELEASE_DIGEST:-}
+csi_bundle_digest=${CSI_BUNDLE_RELEASE_DIGEST:-}
+csi_catalog_digest=${CSI_CATALOG_RELEASE_DIGEST:-}
+ccm_digest=${CCM_RELEASE_DIGEST:-}
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 sha256=$(cat "${TARBALL_PATH}.sha256")
 EOF

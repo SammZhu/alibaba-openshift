@@ -22,6 +22,18 @@
       ansible.builtin.include_vars:
         file: "{{ _images_file }}"
         name: _previous
+    - name: Collect all required linux amd64 push receipts
+      ansible.builtin.set_fact:
+        _receipts: >-
+          {{ {component ~ '_release_digest': release_digest | default('')}
+             | combine({'csi_bundle_release_digest': bundle_digest | default(''),
+                        'csi_catalog_release_digest': catalog_digest | default('')} if component == 'csi' else {}) }}
+    - name: Reject missing receipts or digest changes for an existing tag
+      ansible.builtin.assert:
+        that:
+          - item.value is match('^sha256:[0-9a-f]{64}$')
+          - release_tag != _previous[_component_tags[component]] or item.value == _previous[item.key]
+      loop: "{{ _receipts | dict2items }}"
     - name: Reject downgrades and retagging
       ansible.builtin.assert:
         that:
@@ -37,6 +49,14 @@
         - {key: "{{ _component_tags[component] }}", value: "{{ release_tag }}"}
         - {key: "{{ component }}_release_sha", value: "{{ release_sha }}"}
         - {key: "{{ component }}_apsara_sha", value: "{{ release_sha }}"}
+    - name: Update push receipts and invalidate prior acceptance for new versions
+      ansible.builtin.lineinfile:
+        path: "{{ _images_file }}"
+        regexp: "^{{ item.key }}:"
+        line: '{{ item.key }}: "{{ item.value }}"'
+      loop: >-
+        {{ (_receipts | combine({'public_acceptance': 'pending', 'apsara_acceptance': 'pending'})) | dict2items }}
+      when: release_tag != _previous[_component_tags[component]]
     - name: Align the standalone mirror fallback
       ansible.builtin.lineinfile:
         path: "{{ _mirror_file }}"
