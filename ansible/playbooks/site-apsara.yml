@@ -310,7 +310,7 @@
 
 # ── 验收 ─────────────────────────────────────────────────────────────────────
 # 默认跑。对不熟悉 OpenShift 的人来说,「装完了」和「装对了」之间差的就是这
-# 三步:它们建真盘、真快照、真 LoadBalancer,验完自己删干净。不想跑就
+# 三步:它们建真盘、真快照、真 LoadBalancer,成功后按 UID 清理，失败保留现场并可能持续计费。不想跑就
 # -e '{"apsara_skip":["13","14","15"]}'。
 - ansible.builtin.import_playbook: 13-csi-smoke.yml
   when: "'13' in apsara_phases_selected and csi_managed | default(true) | bool and csi_disk_enabled | default(true) | bool"

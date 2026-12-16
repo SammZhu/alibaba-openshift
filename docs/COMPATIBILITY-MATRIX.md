@@ -18,8 +18,10 @@ each party's version constraint and its provenance, the misfit risks, and the
 ## Current release pair
 
 [images.yml](../ansible/vars/images.yml) selects **CAPA v0.1.26** and **CSI Operator
-v0.1.15** for the public images and pins the same source commits for Apsara rebuilds.
-This release adds controller-side verification before ECS adoption and deletion.
+v0.1.16** for the public images and pins the same source commits for Apsara rebuilds.
+CSI waits for owned resources to disappear before completing retirement.
+The installer checks driver health, rotates Apsara credentials and isolates smoke runs.
+CAPA retains controller-side verification before ECS adoption and deletion.
 For older installs, [register the verified cluster and worker identities](TEARDOWN.md)
 before rerunning the pool or teardown playbooks.
 The provider uses the Cluster API v1.12.11 library. Phase 08a still deploys core

@@ -73,7 +73,7 @@ def find_task(path, name):
 def main():
     specs = [
         ("ansible/playbooks/08-deploy-post-install.yml", "Create/update alibaba-creds secret for the CAPA controller (envFrom)", "_capa_secret", "alibaba-creds", "capa-system"),
-        ("ansible/playbooks/08-deploy-post-install.yml", "08 — credentials Secret for the CSI driver (apsara)", "_csi_creds", "alibaba-csi-creds", "kube-system"),
+        ("ansible/tasks/csi_credentials.yml", "08 — credentials Secret for the CSI driver (apsara)", "_csi_creds", "alibaba-csi-creds", "kube-system"),
         ("ansible/tasks/ccm_credentials_secret.yml", "{{ ccm_secret_caller | default('ccm') }} — credentials Secret", "_ccm_secret", "custom-ccm-creds", "alibaba-cloud-controller-manager"),
         ("ansible/playbooks/11-capa-routeb-join.yml", "Ensure alibaba-creds secret exists", "_routeb_secret", "alibaba-creds", "capa-system"),
     ]

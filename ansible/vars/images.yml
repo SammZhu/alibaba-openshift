@@ -4,9 +4,9 @@
 # Promote via playbooks/propose-component.yml. Git pins are commit IDs.
 # Apsara rebuilds use their own pins, aligned to the release commits for this pair.
 capa_release_sha: "d7c3e779f02b1e78f9741e9726fb0f810fbdca95"
-csi_release_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
+csi_release_sha: "40e316a66c682b6e60788f6547e575220d5b0535"
 capa_apsara_sha: "d7c3e779f02b1e78f9741e9726fb0f810fbdca95"
-csi_apsara_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
+csi_apsara_sha: "40e316a66c682b6e60788f6547e575220d5b0535"
 capa_image_repo: "quay.io/samzhu/openshift-capi-alicloud"
 capa_image_tag: "v0.1.26"
 capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
@@ -18,7 +18,7 @@ capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 # Keep in sync (outside ansible var loading, can't read this):
 #   - scripts/build-mirror-tarball.sh   CSI image tags
 csi_operator_image_repo: "quay.io/samzhu/alibaba-cloud-csi-operator"
-csi_operator_image_tag: "v0.1.15"
+csi_operator_image_tag: "v0.1.16"
 
 # Alibaba cloud-controller-manager. Apsara enables CCM by default. The "-apsara" tag
 # is what 08d builds: upstream v2.14.0 plus a forked SDK that can decode this

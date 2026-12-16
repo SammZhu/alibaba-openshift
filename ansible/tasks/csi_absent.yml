@@ -1,0 +1,35 @@
+---
+# Independently verify backend absence before accepting a completed drain.
+- name: Wait for disabled CSI workloads and registrations to disappear
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, kube-system, get,
+           "deployment/csi-{{ item }}-controller", "daemonset/csi-{{ item }}-node",
+           "csidriver/{{ item }}plugin.csi.alibabacloud.com", --ignore-not-found, -o, name]
+  loop: [disk, nas]
+  when: not _driver.spec[item].enabled
+  changed_when: false
+  register: _csi_remaining
+  retries: "{{ [1, csi_lifecycle_retries | default(60) | int] | max }}"
+  delay: "{{ csi_lifecycle_delay | default(5) }}"
+  until: _csi_remaining.rc == 0 and _csi_remaining.stdout | trim == ''
+
+- name: Inventory storage and snapshot classes on OpenShift
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, "storageclasses,volumesnapshotclasses.snapshot.storage.k8s.io", -o, json]
+  register: _csi_classes
+  changed_when: false
+
+- name: Reject residual classes of this owner on a disabled backend
+  ansible.builtin.assert:
+    that: _driver.spec[_csi_retired_backend].enabled
+    fail_msg: "Still waiting for {{ item.0.kind }}/{{ item.0.metadata.name }}. Inspect finalizers and retry."
+    quiet: true
+  vars:
+    _provisioner: "{{ item.0.provisioner | default(item.0.driver | default('')) }}"
+    _csi_retired_backend: "{{ _provisioner.split('plugin.')[0] }}"
+  loop: "{{ (_csi_classes.stdout | from_json)['items'] | subelements('metadata.ownerReferences', skip_missing=true) }}"
+  loop_control:
+    label: "{{ item.0.metadata.name }}"
+  when:
+    - item.1.uid == _driver.metadata.uid
+    - _provisioner in ['diskplugin.csi.alibabacloud.com', 'nasplugin.csi.alibabacloud.com']

@@ -1,6 +1,6 @@
 # CAPA 与 CSI 组合实机验收
 
-本轮目标为 CAPA v0.1.26 和 CSI Operator v0.1.15。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
+本轮目标为 CAPA v0.1.26 和 CSI Operator v0.1.16。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
 安装或升级完成后，分别在两个隔离集群上使用同一份 [Ansible Playbook](../ansible/playbooks/platform-regression.yml)。
 
 | 平台 | 新组合的实机记录 | 访问路径 |
@@ -79,9 +79,9 @@ v0.1.26 另需人工复核[控制器归属记录](PLATFORM-VERSIONS.md#从旧组
 | ECS 归属 | 核对 MachineSet、Machine 和 AlibabaCloudMachine 的属主关系，Node 与 Machine 的 providerID 一致。按实例 ID 和 UID 标签各查到一个相同 ECS，所在 VPC、命名空间、基础设施集群 UID 和基础设施机器 UID 均一致。 |
 | 防止伪造 | 服务端 dry-run 提交保留标签，必须收到身份标签专用拒绝原因。普通权限错误不算通过。缩容后两种 ECS 查询均返回零个实例，Kubernetes 对象也已退出。 |
 | CSI 数据 | 原卷写入本轮标识并同步，快照 readyToUse 后修改原卷。恢复卷读到修改前的标识，两个 PV 使用不同的 volumeHandle。 |
-| 驱动停用 | 磁盘开关关闭后，本代 Degraded 必须精确指向测试 PV。CSIDriver、控制器、节点插件及保护 finalizer 仍在，恢复卷仍可读。 |
-| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 使用模拟客户端覆盖。 |
-| 恢复与清理 | 同一 UID 的开关恢复，observedGeneration 追平，Available 为 True，Degraded 为 False。临时池、命名空间、PV 和快照内容退出。 |
+| 驱动停用 | 磁盘开关关闭后，本代 Available=False 且 reason=Blocked，Degraded=True 的消息必须精确指向测试 PV。CSIDriver、控制器、节点插件及保护 finalizer 仍在，恢复卷仍可读。 |
+| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 和 TestDelayedRetirement 使用模拟客户端覆盖。 |
+| 恢复与清理 | 同一 UID 的开关恢复，observedGeneration 追平，Available=True 且 reason=Enabled，Progressing=False、Degraded=False。临时池、命名空间、PV 和快照内容退出。 |
 
 原有 `13-csi-smoke.yml` 单独覆盖裸块卷和可选 NAS，按[安装后指南](POST-INSTALL.md)在本轮清理后另行执行。
 本轮不做同名跨命名空间冲突注入、不直接删除 ECS，也不强制解除任何 finalizer。
@@ -124,4 +124,5 @@ oc --kubeconfig /root/kubeconfig -n "$RUN_ID" get pvc,pod,volumesnapshot
 ```sh
 python3 scripts/platform_regression_test.py
 python3 scripts/csi_lifecycle_test.py
+python3 scripts/p1_maintenance_test.py
 ```

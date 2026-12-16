@@ -71,12 +71,13 @@ def run(case):
         assert report["passed"] == expected and report["platform"] == platform, report
         failure = {"wrong": "isolated cluster", "stale": "build provenance", "tag": "Match the ECS",
                    "shared": "shared disk", "corrupt": "Compare the bytes", "unrelated": "new generation",
+                   "wrong-reason": "new generation", "old-status": "protected healthy disk backend",
                    "conflict": "Preserve the last consumer", "occupied": "isolated disk backend"}
         if not expected:
             assert failure[case] in report["failed_task"], (report, result.stdout[-2000:])
         events = (work / "events").read_text().splitlines()
         assert "unsafe" not in events, events
-        if case in ("wrong", "stale", "inspect", "occupied"):
+        if case in ("wrong", "stale", "inspect", "occupied", "old-status"):
             assert not events and not report["checks"], report
         elif case == "tag":
             assert events == ["create-md", "scale-1"], events
@@ -98,5 +99,5 @@ def run(case):
         print(case, "OK", flush=True)
 
 
-for scenario in sys.argv[1:] or ["public", "apsara", "inspect", "wrong", "stale", "tag", "corrupt", "shared", "unrelated", "conflict", "occupied"]:
+for scenario in sys.argv[1:] or ["public", "apsara", "inspect", "wrong", "stale", "tag", "corrupt", "shared", "unrelated", "conflict", "occupied", "old-status", "wrong-reason"]:
     run(scenario)

@@ -1,10 +1,10 @@
 # 专有云快速上手 —— 在 Apsara Stack 上从零装出一套 OpenShift
 
-> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](../PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
-> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+> 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 这份文档面向**刚拿到一套专有云环境、并不熟悉 OpenShift** 的人。目标是:把仓库
 拉下来,填一个配置文件,跑一条命令,得到一套可用的集群。
@@ -313,6 +313,10 @@ oc get nodes                    # 期望:master 和 worker 都 Ready
 oc get co                       # 期望:34 个,AVAILABLE=True,DEGRADED=False
 oc get machinedeployment -A     # 期望:worker 数 = 期望值
 ```
+
+验收会创建计费资源。每轮使用新命名空间，记录命名空间和测试资源的 UID。
+必测项失败时保留现场，重跑不会清理上次资源。先按[安装后指南](../POST-INSTALL.md)排查并核对云端费用。
+轮换静态凭据后重跑 08，等待已启用的驱动完成滚动更新。
 
 `13`/`14`/`15` 三步会自己打印结论:
 

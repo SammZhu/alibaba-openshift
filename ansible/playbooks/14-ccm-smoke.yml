@@ -15,14 +15,12 @@
 #   - deleting the Service wedged the namespace in Terminating, because the
 #     load-balancer-cleanup finalizer only clears once the CCM confirms the
 #     cloud resource is gone — which it cannot do without the RAM permissions.
-#     So: bounded wait, then release the finalizer explicitly rather than
-#     leaving a namespace no one can delete.
+#     A timeout preserves finalizers for the controller. Inspect before retrying.
 #
 #   ansible-playbook playbooks/14-ccm-smoke.yml
 #
-# Expected to FAIL today, and that is the point: the sub-user is missing
-# slb:DescribeVServerGroups and slb:DescribeLoadBalancerListeners, so the
-# EXTERNAL-IP never arrives.  It should start passing when those are granted.
+# If the sub-user lacks SLB permissions, check
+# slb:DescribeVServerGroups and slb:DescribeLoadBalancerListeners.
 - name: Resolve the deploy host and record the cloud's load balancers (14)
   hosts: local
   gather_facts: false
@@ -92,43 +90,38 @@
   gather_facts: false
   vars:
     kubeconfig_file: /root/kubeconfig
-    _ns: ccm-smoke
     _svc: ccm-smoke-lb
     lb_wait_seconds: 180
   tasks:
-    - name: "14 — clean any namespace left by an earlier run"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, ns, "{{ _ns }}",
-               --ignore-not-found, --wait=false]
-      changed_when: false
-
     # No Pods and no Deployment: the CCM provisions the load balancer from the
     # Service alone, and a workload would only add image-pull failures to a test
     # that is not about workloads.
-    - name: "14 — create the namespace and a LoadBalancer Service"
-      ansible.builtin.shell:
-        cmd: "oc --kubeconfig {{ kubeconfig_file }} apply -f -"
-        stdin: |
-          apiVersion: v1
-          kind: Namespace
-          metadata: { name: {{ _ns }} }
-          ---
+    - name: Allocate a unique smoke namespace
+      ansible.builtin.include_tasks: ../tasks/smoke_namespace.yml
+      vars:
+        smoke_prefix: ccm-smoke
+
+    - name: "14 — create a LoadBalancer Service"
+      ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+      loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+      loop_control:
+        loop_var: smoke_object
+        label: "{{ smoke_object.metadata.name }}"
+      vars:
+        _smoke_manifest: |
           apiVersion: v1
           kind: Service
           metadata:
             name: {{ _svc }}
-            namespace: {{ _ns }}
+            namespace: {{ _smoke_name }}
           spec:
             type: LoadBalancer
             ports: [{ port: 80, targetPort: 8080 }]
             selector: { app: ccm-smoke-nothing }
-      args:
-        executable: /bin/bash
-      changed_when: true
 
     - name: "14 — wait for the CCM to assign an EXTERNAL-IP"
       ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
                get, svc, "{{ _svc }}",
                -o, 'jsonpath={.status.loadBalancer.ingress[0].ip}']
       register: _lb_ip
@@ -140,7 +133,7 @@
 
     - name: "14 — why it did not get one"
       ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
                describe, svc, "{{ _svc }}"]
       register: _svc_desc
       changed_when: false
@@ -150,51 +143,13 @@
       ansible.builtin.set_fact:
         _lb_pass: "{{ (_lb_ip.stdout | default('')) | length > 0 }}"
 
-    # ── teardown, which runs whether or not the test passed ──────────────────
-    - name: "14 — delete the Service"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
-               delete, svc, "{{ _svc }}", --ignore-not-found, --wait=false]
-      changed_when: true
-
-    # The finalizer clears only once the CCM confirms the cloud resource is
-    # gone.  Give it time, then stop waiting — an uncleared finalizer wedges the
-    # namespace in Terminating forever, and the leak check below is what
-    # actually establishes whether the cloud is clean.
-    - name: "14 — wait for the load-balancer-cleanup finalizer to clear"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
-               get, svc, "{{ _svc }}", -o, 'jsonpath={.metadata.finalizers}']
-      register: _fin
-      changed_when: false
-      failed_when: false
-      retries: 12
-      delay: 10
-      until: (_fin.stdout | default('')) | length == 0 or _fin.rc != 0
-
-    - name: "14 — release the finalizer so the namespace can go"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
-               patch, svc, "{{ _svc }}", --type=merge,
-               -p, '{"metadata":{"finalizers":null}}']
-      register: _fin_force
-      changed_when: true
-      failed_when: false
-      when:
-        - _fin.rc == 0
-        - (_fin.stdout | default('')) | length > 0
-
-    - name: "14 — delete the namespace"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, ns, "{{ _ns }}",
-               --ignore-not-found, --timeout=120s]
-      changed_when: true
-      failed_when: false
+    - name: Clean up a successful Service test and wait for CCM finalization
+      ansible.builtin.include_tasks: ../tasks/smoke_cleanup.yml
+      when: _lb_pass | bool
 
     - name: "14 — carry the result back"
       ansible.builtin.set_fact:
         lb_pass: "{{ _lb_pass }}"
-        lb_forced: "{{ (_fin_force.changed | default(false)) }}"
         lb_events: "{{ (_svc_desc.stdout | default('')) | regex_findall('(?m)^\\s+Warning\\s+\\S+\\s+\\S+\\s+\\S+\\s+(.*)$') | unique }}"
 
 - name: Verify the cloud is as clean as it was (14)
@@ -227,7 +182,7 @@
              | default([]) | map(attribute='LoadBalancerId') | list | sort }}
         _lb_before: "{{ hostvars['jumphost'].lb_before | default([]) }}"
 
-    - name: "14 — anything new is ours, and it is leaking"
+    - name: "14 — flag new load balancers for investigation"
       ansible.builtin.set_fact:
         _lb_leaked: "{{ _lb_after | difference(_lb_before) }}"
 
@@ -239,39 +194,17 @@
           [no-leak]      cloud unchanged .............. {{ 'PASS' if (_lb_leaked | length) == 0 else 'FAIL' }}
           ==================================
           load balancers: {{ _lb_before | length }} before, {{ _lb_after | length }} after
-          {% if hostvars['jumphost'].lb_forced | default(false) | bool %}
-          The cleanup finalizer had to be released by force, which means the CCM
-          could not confirm the cloud resource was gone.  That is expected while
-          it lacks slb:DescribeVServerGroups / slb:DescribeLoadBalancerListeners.
-          {% endif %}
           {% for e in hostvars['jumphost'].lb_events | default([]) %}
             event: {{ e | trim }}
           {% endfor %}
 
-    # Loud, and with the exact commands: a leaked SLB costs money, belongs to no
-    # ROS stack, and 99-teardown will not find it.  The CCM creates them with
-    # both protections on, so deletion is three calls, not one.
-    - name: "14 — a leaked load balancer must be dealt with now"
+    - name: Flag unexpected load balancers without assuming ownership
       ansible.builtin.assert:
         that: (_lb_leaked | length) == 0
-        fail_msg: |
-          LEAKED: {{ _lb_leaked | join(', ') }}
-
-          These were created by this test and are still in the cloud.  They are
-          not part of any ROS stack, so 99-teardown will not remove them, and
-          they bill until deleted.  The CCM sets both protections, so:
-          {% for lb in _lb_leaked %}
-            {{ cloud_cli }} slb SetLoadBalancerDeleteProtection --LoadBalancerId {{ lb }} --DeleteProtection off --RegionId {{ region }}
-            {{ cloud_cli }} slb SetLoadBalancerModificationProtection --LoadBalancerId {{ lb }} --ModificationProtectionStatus NonProtection --RegionId {{ region }}
-            {{ cloud_cli }} slb DeleteLoadBalancer --LoadBalancerId {{ lb }} --RegionId {{ region }}
-          {% endfor %}
-          cloudcli needs the WHOLE cloud_env — CLOUD_PLATFORM, AK, SK, ORG_ID,
-          RG_ID, REGION and the endpoints — not just ENDPOINT_SLB. Without
-          CLOUD_PLATFORM it takes the public-cloud path and dies on
-          execvp("aliyun"), which reads as a broken host rather than a missing
-          variable. Export cloud_env from ansible/group_vars/all.yml first, the
-          way the playbooks do, then run the commands above.
-        quiet: true
+        fail_msg: >-
+          New SLBs {{ _lb_leaked | join(', ') }}. Check the recorded Service UID,
+          cluster tags and CCM events before intervention. A listing difference
+          alone cannot establish ownership.
 
     - name: "14 — fail if the Service never got an address"
       ansible.builtin.assert:

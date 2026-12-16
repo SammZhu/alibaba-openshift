@@ -1,13 +1,15 @@
 # OpenShift on Alibaba Cloud
 
-> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
 > 旧安装先按[归属登记与销毁预览](docs/TEARDOWN.md)核对历史 Worker。公有云和 Apsara 均待实机验收。
 > 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 联网准备时在 `ansible/` 运行 `ansible-playbook -i inventory.yml playbooks/platform-sync.yml`。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
-> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+> 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
+> Apsara 凭据轮换请重跑 Phase 08。关闭 CSI 管理仍会按 CCM 开关维护凭据。
+> 13–15 每轮新建命名空间，失败现场可能继续计费。请按[安装后指南](docs/POST-INSTALL.md)核对 UID 和清理状态。
 
 Installing OpenShift Container Platform on Alibaba Cloud using the **External Platform** approach, modeled after [oracle-quickstart/oci-openshift](https://github.com/oracle-quickstart/oci-openshift).
 

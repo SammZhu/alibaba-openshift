@@ -3,7 +3,11 @@
 ## 安装和版本核对
 
 部署仓库的 Git 提交和该提交的 [images.yml](../ansible/vars/images.yml) 一起标识组合。
-本次将 CAPA 从 v0.1.25 升级至 v0.1.26。CSI Operator 沿用 v0.1.15。
+本次沿用 CAPA v0.1.26，将 CSI Operator 从 v0.1.15 升级至 v0.1.16。
+CSI 分阶段回收工作负载、驱动注册和归属本实例的类，卸载时再回收共享权限。
+[发布流水线](https://github.com/SammZhu/alibaba-cloud-csi-operator/actions/runs/49753697948)
+使用下表的源码提交构建镜像。[回填摘要的 CSV](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/541ff09888d3cdf5b92f051d59e6eb4b70cfca73)
+用于核对 Bundle。版本锁始终选择标签对应的源码提交。
 CAPA 创建前保存基础设施归属，接管和删除前交叉核对实例 ID、机器 UID、集群 UID、命名空间及已配置的网络。
 安装端的身份登记和销毁保护由安装仓库提供。两端均升级后再进行扩缩容和销毁演练。
 公有云取正式标签。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
@@ -13,9 +17,9 @@ CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不�
 | Quay 镜像（linux/amd64） | 发布提交 | 镜像摘要 |
 |---|---|---|
 | [`openshift-capi-alicloud:v0.1.26`](https://quay.io/repository/samzhu/openshift-capi-alicloud?tab=tags) | [`d7c3e779f02b`](https://github.com/SammZhu/openshift-capi-alicloud/commit/d7c3e779f02b1e78f9741e9726fb0f810fbdca95) | `sha256:63e637b83b3261de9ac0b88503f4f814fa56b11c93029cd9eae72de63b98994f` |
-| [`alibaba-cloud-csi-operator:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3` |
-| [`alibaba-cloud-csi-operator-bundle:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-bundle?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:f3d6d29facbb092536e9cd6700e768e75eee6b34f06d7acbc21528050aebfa6d` |
-| [`alibaba-cloud-csi-operator-catalog:v0.1.15`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-catalog?tab=tags) | [`c6a89c0fc379`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/c6a89c0fc3794ef9c2697a74f32e665e2c526781) | `sha256:2ec330229742c690d7829360c1e8b5c36e80a5ecd81bd616e91578c699d43185` |
+| [`alibaba-cloud-csi-operator:v0.1.16`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator?tab=tags) | [`40e316a66c68`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/40e316a66c682b6e60788f6547e575220d5b0535) | `sha256:6d67111b96132f9af55317cfa5942b158ff901727dbc205bd6aa5d8b90776c47` |
+| [`alibaba-cloud-csi-operator-bundle:v0.1.16`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-bundle?tab=tags) | [`40e316a66c68`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/40e316a66c682b6e60788f6547e575220d5b0535) | `sha256:122eca5a29dce19eb4f9988ed68d02e01e1a171d432258fd4088b0e2c7398467` |
+| [`alibaba-cloud-csi-operator-catalog:v0.1.16`](https://quay.io/repository/samzhu/alibaba-cloud-csi-operator-catalog?tab=tags) | [`40e316a66c68`](https://github.com/SammZhu/alibaba-cloud-csi-operator/commit/40e316a66c682b6e60788f6547e575220d5b0535) | `sha256:4057574a6222b7de55cce154de73a439de2ab8d20cbbd4eb1b9b53e30309e3eb` |
 
 表中记录 Linux amd64 镜像的摘要。CAPA 标签的 OCI 索引摘要为
 `sha256:e3c23e0fe8bb75b6ef1e4591775f53ffea75475d22986d9551083dda3aa87e99`。
@@ -24,6 +28,9 @@ CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不�
 
 ```sh
 oc image info quay.io/samzhu/openshift-capi-alicloud:v0.1.26 --filter-by-os=linux/amd64 -o json
+for suffix in "" -bundle -catalog; do
+  oc image info "quay.io/samzhu/alibaba-cloud-csi-operator${suffix}:v0.1.16" --filter-by-os=linux/amd64 -o json | jq -er .digest
+done
 ```
 
 [CAPA 发布附件](https://github.com/SammZhu/openshift-capi-alicloud/releases/tag/v0.1.26)
@@ -111,7 +118,7 @@ ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi 
 13-csi-smoke.yml 的读写和快照恢复结果。验收结果单独记录，未覆盖的平台应明确标记待验收。回退使用上一个验收过的
 安装提交，恢复对应的镜像和同级检出，复核 CRD、CVO 兼容性及存储保护状态后再部署。
 回退 CAPA 到 v0.1.25 会失去新版归属核对，存在未决删除或身份冲突时先完成排查。
-旧 Operator 可能无法处理新 finalizer，禁止在退役期间降级。
+回退至 CSI v0.1.15 会失去分阶段等待及新状态原因。退役或卸载期间禁止降级。
 
 ## CSI 维护
 
@@ -126,20 +133,25 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
   csi_nas_class_suffix，例如 -v2。已有集群满足 08a 前置条件后重跑 08-deploy-post-install.yml，
   再运行 13-csi-smoke.yml。新旧类并存，逐一迁移和验证业务数据。回退时恢复原参数和后缀。
   旧 PVC 不会随默认类切换。08 不再删除同名类。外部 NAS 类由安装工程创建，需单独管理。
-- 停用前按 [CSI 运维指南](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.15/docs/OPERATIONS.md)
+- 停用前按 [CSI 运维指南](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.16/docs/OPERATIONS.md)
   迁移 PV、PVC、内联卷、挂载、快照和快照内容。检查保留策略，勿直接清空数据。
   在 group_vars/all.yml 保持 csi_managed 为 true，显式填写 csi_disk_enabled 和
   csi_nas_enabled 两个布尔值。仅将待停用项设为 false，nas_available 为 false 时 NAS 始终关闭。
-  以下操作仅修改开关。遇到阻塞检查 Degraded，处理引用或恢复开关后重试。恢复时还需核对工作负载就绪。
+  以下操作仅修改开关。等待同一 UID、提交的 generation、保护 finalizer 和
+  Available=True、Progressing=False、Degraded=False。同时检查停用后端的工作负载、CSIDriver 和归属该实例的类。
+  查看 Available 的 reason。Enabled 表示已启用的后端就绪，Blocked 表示仍有消费者，
+  Draining 表示尚在回收，Disabled 表示两个后端都已退出。Uninstalling 期间保留管理器，
+  等待 CR 消失。出现阻塞时检查 Degraded 消息，处理引用或恢复开关后重试。
 
 ```sh
 ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml -e csi_action=configure
 ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
 ```
 
-- 完全卸载时先按上述步骤停用两项，确认后端已退出。将 csi_managed 持久设为 false，
+- 完全卸载时先按上述步骤停用两项，确认 Available=True 且 reason=Disabled。将 csi_managed 持久设为 false，
   使 08 跳过 CSI 部署和 13 的专有云自动验收。设置 CSI_UID 为刚才核对的 CR UID 后运行下列命令。
-  它使用 UID 和 resourceVersion 条件进行后台级联删除，等待 CR 消失。超时保留管理器，
+  它会再次检查两项后端资源、归属本 CR 的存储类和快照类。存在残留时停止并保留管理器。
+  通过检查后使用 UID 和 resourceVersion 条件进行后台级联删除，等待 CR 和驱动共享权限消失。超时保留管理器，
   检查状态和事件，禁止手动移除 finalizer。此入口只卸载驱动实例。检查共享 RBAC 回收后，
   按原安装方式单独移除专用管理器，保留共享命名空间、外部类、凭据和数据供审计。
   csi_managed 不关闭组合版本检查和镜像准备。重新安装前恢复管理和所需后端开关。

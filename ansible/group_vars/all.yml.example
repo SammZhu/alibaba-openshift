@@ -416,6 +416,10 @@ assisted_api:  https://api.openshift.com/api/assisted-install/v2
 sso_url:       https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token
 
 # See docs/PLATFORM-VERSIONS.md before retiring a backend.
+# Phase 08 uses these two settings only on Apsara. Reserve a dedicated
+# kube-system Secret name. Public cloud uses the node RAM role.
+csi_static_credentials: true
+csi_credentials_secret: alibaba-csi-creds
 csi_managed: true
 csi_disk_enabled: true
 csi_nas_enabled: true

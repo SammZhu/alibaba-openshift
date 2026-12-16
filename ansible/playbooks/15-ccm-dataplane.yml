@@ -19,8 +19,7 @@
 # to release the step proves nothing.  These load balancers belong to no ROS
 # stack, so if the CCM does not free it, nothing else will.
 #
-# The default is to clean up.  Leaving cloud resources behind should take
-# saying so.
+# Clean up on success. Failures retain the namespace and potentially billable SLB.
 - name: Resolve the deploy host and record the cloud's load balancers (15)
   hosts: local
   gather_facts: false
@@ -71,16 +70,9 @@
   vars:
     kubeconfig_file: /root/kubeconfig
     ccm_keep: false
-    _ns: ccm-dataplane
     _svc: ccm-dataplane-lb
     lb_wait_seconds: 240
   tasks:
-    - name: "15 — clean anything left by an earlier run"
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, ns, "{{ _ns }}",
-               --ignore-not-found, --wait=false]
-      changed_when: false
-
     # Same resolution 13 uses, and for the same reason: the node pulls, and its
     # resolver cannot see *.svc, so the in-cluster registry is not an option.
     - name: "15 — cluster pull secret for resolving the test image"
@@ -124,27 +116,32 @@
     # has it, and a one-liner with nc behaves differently across builds — the
     # test would then fail for reasons that have nothing to do with the load
     # balancer, which is the failure mode this whole file exists to avoid.
-    - name: "15 — namespace, backend, and LoadBalancer Service"
-      ansible.builtin.shell:
-        cmd: "oc --kubeconfig {{ kubeconfig_file }} apply -f -"
-        stdin: |
-          apiVersion: v1
-          kind: Namespace
-          metadata: { name: {{ _ns }} }
-          ---
+    - name: Allocate a unique smoke namespace
+      ansible.builtin.include_tasks: ../tasks/smoke_namespace.yml
+      vars:
+        smoke_prefix: ccm-dataplane
+
+    - name: "15 — create backend and LoadBalancer Service"
+      ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+      loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+      loop_control:
+        loop_var: smoke_object
+        label: "{{ smoke_object.metadata.name }}"
+      vars:
+        _smoke_manifest: |
           apiVersion: apps/v1
           kind: Deployment
-          metadata: { name: backend, namespace: {{ _ns }} }
+          metadata: { name: backend, namespace: {{ _smoke_name }} }
           spec:
             replicas: 1
             selector: { matchLabels: { app: ccm-dataplane } }
             template:
-              metadata: { labels: { app: ccm-dataplane } }
+              metadata: { labels: { app: ccm-dataplane, smoke.alibabacloud.com/run: "{{ _smoke_uid }}" } }
               spec:
                 containers:
                   - name: web
                     image: {{ _use_img }}
-                    command: ["/bin/sh","-c","echo ccm-dataplane-ok > /tmp/index.html && cd /tmp && exec python3 -m http.server 8080"]
+                    command: ["/bin/sh","-c","echo ccm-dataplane-ok-{{ _smoke_uid }} > /tmp/index.html && cd /tmp && exec python3 -m http.server 8080"]
                     ports: [{ containerPort: 8080 }]
                     readinessProbe:
                       tcpSocket: { port: 8080 }
@@ -154,18 +151,32 @@
           kind: Service
           metadata:
             name: {{ _svc }}
-            namespace: {{ _ns }}
+            namespace: {{ _smoke_name }}
           spec:
             type: LoadBalancer
             selector: { app: ccm-dataplane }
             ports: [{ port: 80, targetPort: 8080 }]
-      args:
-        executable: /bin/bash
-      changed_when: true
+
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata: { name: lbclient, namespace: {{ _smoke_name }} }
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: client
+                image: {{ _use_img }}
+                command: ["/bin/sh", "-c", "sleep 1800"]
+
+    - name: Wait for the isolated client
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
+               wait, --for=condition=Ready, pod/lbclient, --timeout=180s]
+      changed_when: false
 
     - name: "15 — wait for the backend to be Ready"
       ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
                wait, --for=condition=Available, deploy/backend, --timeout=180s]
       register: _backend
       changed_when: false
@@ -177,12 +188,12 @@
         fail_msg: >-
           The backend never became Available, so a data-path failure would say
           nothing about the load balancer.  Check whether the image has python3:
-          oc -n {{ _ns }} logs deploy/backend
+          oc -n {{ _smoke_name }} logs deploy/backend
         quiet: true
 
     - name: "15 — wait for the CCM to assign an EXTERNAL-IP"
       ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
                get, svc, "{{ _svc }}", -o, 'jsonpath={.status.loadBalancer.ingress[0].ip}']
       register: _lb_ip
       changed_when: false
@@ -205,21 +216,18 @@
     # ClusterIP would pass without the SLB being involved at all.
     - name: "15 — fetch through the load balancer"
       ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
-               run, lbclient, --rm, -i, --restart=Never, --quiet,
-               "--image={{ _use_img }}", --,
-               /bin/sh, -c,
-               "curl -sS -m 15 http://{{ _lb_ip.stdout }}/index.html || echo CURL_FAILED"]
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}",
+               exec, lbclient, --, curl, -sS, -m, "15", "http://{{ _lb_ip.stdout }}/index.html"]
       register: _curl
       changed_when: false
       failed_when: false
       retries: 6
       delay: 20
-      until: "'ccm-dataplane-ok' in (_curl.stdout | default(''))"
+      until: "('ccm-dataplane-ok-' ~ _smoke_uid) in (_curl.stdout | default(''))"
 
     - name: "15 — result"
       ansible.builtin.set_fact:
-        _dp_pass: "{{ 'ccm-dataplane-ok' in (_curl.stdout | default('')) }}"
+        _dp_pass: "{{ ('ccm-dataplane-ok-' ~ _smoke_uid) in (_curl.stdout | default('')) }}"
         _dp_ip: "{{ _lb_ip.stdout }}"
 
     - name: "15 — what came back"
@@ -233,26 +241,12 @@
           response: {{ (_curl.stdout | default('')) | truncate(300) }}
           An address with no path through it usually means the vserver group has
           no backends or the health check is failing.  Look at the listener:
-            oc -n {{ _ns }} describe svc {{ _svc }}
+            oc -n {{ _smoke_name }} describe svc {{ _svc }}
           {% endif %}
 
-    # ── cleanup, unless deliberately kept ────────────────────────────────────
-    - name: "15 — remove the Service and namespace"
-      when: not (ccm_keep | bool)
-      block:
-        - name: "15 — delete the Service"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _ns }}",
-                   delete, svc, "{{ _svc }}", --ignore-not-found, --timeout=180s]
-          changed_when: true
-          failed_when: false
-
-        - name: "15 — delete the namespace"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, ns, "{{ _ns }}",
-                   --ignore-not-found, --timeout=180s]
-          changed_when: true
-          failed_when: false
+    - name: Clean up a successful data path test unless retained
+      ansible.builtin.include_tasks: ../tasks/smoke_cleanup.yml
+      when: _dp_pass | bool and not (ccm_keep | bool)
 
     - name: "15 — carry the result back"
       ansible.builtin.set_fact:
@@ -286,31 +280,23 @@
     - name: "15 — deliberately left in place for the teardown test"
       ansible.builtin.debug:
         msg: |
-          KEPT ON PURPOSE: {{ _lb_new | join(', ') if _lb_new | length > 0 else '(none appeared?)' }}
-          Namespace ccm-dataplane and its Service are still there, so the next
+          New SLBs during the retention window (verify ownership): {{ _lb_new | join(', ') if _lb_new | length > 0 else '(none appeared?)' }}
+          Namespace {{ hostvars['jumphost']._smoke_name }} and its Service are still there, so the next
           teardown has a real CCM-created load balancer to reclaim.
 
           Run the teardown, then count again — {{ _lb_before | length }} is the
           number to come back to:
             {{ cloud_cli }} slb DescribeLoadBalancers --RegionId {{ region }}
 
-          If it does not come back, the CCM did not release it and nothing else
-          will: these belong to no ROS stack.  Delete by hand — they carry both
-          protections, so it is three calls, and the id is above.
+          Investigate unexpected SLBs against the recorded Service UID and CCM events.
       when: hostvars['jumphost'].dp_kept | default(false) | bool
 
     - name: "15 — nothing may be left behind"
       ansible.builtin.assert:
         that: (_lb_new | length) == 0
         fail_msg: |
-          LEAKED: {{ _lb_new | join(', ') }}
-          Created by this test and still in the cloud after cleanup.  They bill,
-          and 99-teardown does not know about them:
-          {% for lb in _lb_new %}
-            {{ cloud_cli }} slb SetLoadBalancerDeleteProtection --LoadBalancerId {{ lb }} --DeleteProtection off --RegionId {{ region }}
-            {{ cloud_cli }} slb SetLoadBalancerModificationProtection --LoadBalancerId {{ lb }} --ModificationProtectionStatus NonProtection --RegionId {{ region }}
-            {{ cloud_cli }} slb DeleteLoadBalancer --LoadBalancerId {{ lb }} --RegionId {{ region }}
-          {% endfor %}
+          New SLBs {{ _lb_new | join(', ') }} may be billable. Verify Service UID
+          and cluster tags. Never infer ownership solely from a listing difference.
         quiet: true
       when: not (hostvars['jumphost'].dp_kept | default(false) | bool)
 

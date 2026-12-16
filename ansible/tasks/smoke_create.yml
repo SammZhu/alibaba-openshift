@@ -1,0 +1,25 @@
+---
+- name: Require an explicit namespace for every test resource
+  ansible.builtin.assert:
+    that:
+      - smoke_object.metadata.namespace == _smoke_name
+      - smoke_object.kind in ['Service', 'Pod', 'Deployment', 'PersistentVolumeClaim', 'VolumeSnapshot']
+    quiet: true
+
+- name: Create a fresh test resource without adopting existing objects
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", create, -f, "-", -o, json]
+    stdin: >-
+      {{ smoke_object | combine({'metadata': {'labels': {'smoke.alibabacloud.com/run': _smoke_uid}}}, recursive=true) | to_json }}
+  register: _smoke_child
+  changed_when: true
+
+- name: Record the resource UID from the creation response
+  ansible.builtin.set_fact:
+    _smoke_objects: >-
+      {{ _smoke_objects + [{'resource': smoke_object.kind | lower ~ '/' ~ smoke_object.metadata.name,
+                            'uid': (_smoke_child.stdout | from_json).metadata.uid}] }}
+
+- name: Report the resource identity for recovery
+  ansible.builtin.debug:
+    msg: "{{ _smoke_name }} {{ _smoke_objects | last }}"
