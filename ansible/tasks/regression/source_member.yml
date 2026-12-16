@@ -1,0 +1,31 @@
+---
+- name: Read the original Node and infrastructure machine
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + item + ['-o', 'json'] }}"
+  loop:
+    - [get, node, "{{ _member.status.nodeRef.name }}"]
+    - [-n, "{{ _reg_ns }}", get, alibabacloudmachine, "{{ _member.spec.infrastructureRef.name }}"]
+  changed_when: false
+  register: _source_pair
+
+- name: Verify and record the original identities
+  vars:
+    _node: "{{ _source_pair.results[0].stdout | from_json }}"
+    _acm: "{{ _source_pair.results[1].stdout | from_json }}"
+  block:
+    - name: Match the original Machine to its live node and ECS
+      ansible.builtin.assert:
+        that:
+          - _member.spec.clusterName == 'caworkers'
+          - _member.metadata.uid in (_acm.metadata.ownerReferences | map(attribute='uid') | list)
+          - _acm.status.instanceID is match('^i-[A-Za-z0-9-]+$')
+          - _acm.spec.providerID == 'alicloud://' ~ region ~ '.' ~ _acm.status.instanceID
+          - _member.spec.providerID == _acm.spec.providerID
+          - _node.spec.providerID == _acm.spec.providerID
+          - _node.metadata.deletionTimestamp is not defined and _acm.metadata.deletionTimestamp is not defined
+          - _node.metadata.uid | length > 0 and _acm.metadata.uid | length > 0
+
+    - name: Index the source identity by Machine UID
+      ansible.builtin.set_fact:
+        _source_inventory: >-
+          {{ _source_inventory | combine({_member.metadata.uid: [_node.metadata.uid, _acm.metadata.uid, _acm.status.instanceID]}) }}

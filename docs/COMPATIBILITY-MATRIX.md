@@ -17,6 +17,11 @@ each party's version constraint and its provenance, the misfit risks, and the
 
 ## Current release pair
 
+The [offline combination check](PLATFORM-OPERATIONS.md) uses the two pinned
+commits, deployed CRD schemas and installer templates for public and Apsara.
+The lock records 4.20.22 as a baseline. Both acceptance records are pending.
+
+
 [images.yml](../ansible/vars/images.yml) selects **CAPA v0.1.26** and **CSI Operator
 v0.1.16** for the public images and pins the same source commits for Apsara rebuilds.
 CSI waits for owned resources to disappear before completing retirement.

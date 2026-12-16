@@ -33,6 +33,12 @@ def meta(uid, parent=None, controller=True, **extra):
 
 
 if Path(__file__).name != "oc":
+    if args[1] == "DescribeDisks":
+        assert json.loads(args[args.index("--DiskIds")+1]) == ["d-123"]
+        out(TotalCount=1, Disks=dict(Disk=[dict(DiskId="d-123")]))
+    if args[1] == "DescribeSnapshots":
+        assert json.loads(args[args.index("--SnapshotIds")+1]) == ["s-123"]
+        out(TotalCount=1, Snapshots=dict(Snapshot=[dict(SnapshotId="s-other" if case == "audit-mismatch" else "s-123")]))
     if args[:2] == ["ros", "GetStack"]:
         kind = args[args.index("--StackId")+1]
         assert kind in ("mirror", "cluster")
@@ -54,6 +60,8 @@ if Path(__file__).name != "oc":
     if gone:
         out(TotalCount=0, Instances=dict(Instance=[]))
     tags = {"machine-uid": "worker", "cluster-uid": "infra", "namespace": ns}
+    if case == "foreign":
+        tags["cluster-uid"] = "unrelated"
     if case in ("bad-tag", "smoke-conflict", "offline-conflict"):
         tags["machine-uid"] = "other"
     row = dict(InstanceId=iid, RegionId="test", VpcAttributes=dict(VpcId="other" if case == "vpc" else "vpc-a"),
@@ -97,6 +105,18 @@ if cmd == "delete":
         event("cleanup")
     out()
 assert cmd == "get", args
+if kind == "deployment":
+    out(metadata=dict(generation=2), spec=dict(replicas=1, env="DO_NOT_EXPORT"),
+        status=dict(readyReplicas=1, updatedReplicas=1, availableReplicas=1, replicas=1, observedGeneration=2))
+if kind == "alibabacloudcsidriver":
+    out(metadata=dict(generation=2, finalizers=["csi.alibabacloud.com/storage-protection"]),
+        status=dict(observedGeneration=1 if case in ("diagnostics", "degraded") else 2, conditions=[
+            dict(type="Available", status="True", reason="Enabled", message="DO_NOT_EXPORT"),
+            dict(type="Progressing", status="False"), dict(type="Degraded", status="False")]))
+if kind == "pv":
+    out(items=[dict(spec=dict(csi=dict(driver="diskplugin.csi.alibabacloud.com",volumeHandle="d-123")))])
+if kind == "volumesnapshotcontents.snapshot.storage.k8s.io":
+    out(items=[dict(spec=dict(driver="diskplugin.csi.alibabacloud.com"),status=dict(snapshotHandle="s-123"))])
 if kind == "clusterversion":
     if case.startswith("offline") or case == "outage":
         sys.exit("connection refused")

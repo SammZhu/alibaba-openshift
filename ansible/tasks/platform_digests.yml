@@ -1,0 +1,17 @@
+---
+- name: Require reviewed public manifests or explicitly recorded private copies
+  ansible.builtin.assert:
+    that:
+      - _expected is match('^sha256:[a-f0-9]{64}$')
+      - item.ref == item.repo ~ '@' ~ _expected
+      - not _private or mirror_private_ip | default('') | length > 0
+    fail_msg: Verify the published digest, mirror conversion receipt or 08b/08c private build before deployment.
+  vars:
+    _private: "{{ cloud_platform | default('public') == 'apsara' }}"
+    _expected: >-
+      {{ _built[item.key ~ '_image_built_digest'] if _private else
+         (platform_mirror_digests | default({})).get(item.key, _ssot[item.key ~ '_release_digest'])
+         if mirror_private_ip | default('') else _ssot[item.key ~ '_release_digest'] }}
+  loop:
+    - {key: capa, repo: "{{ _ssot.capa_image_repo }}", ref: "{{ capi_provider_img }}"}
+    - {key: csi, repo: "{{ _ssot.csi_operator_image_repo }}", ref: "{{ csi_operator_img }}"}

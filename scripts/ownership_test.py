@@ -47,6 +47,10 @@ def run(case):
             data["ownership"]["stack"]["platform"] = "apsara"
         tasks = []
         play = "99-teardown.yml"
+        if case in ("health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign"):
+            play = "platform-" + {"degraded":"health", "preview":"teardown-plan", "audit":"resource-audit",
+                                  "audit-mismatch":"resource-audit", "foreign":"resource-audit"}.get(case, case) + ".yml"
+            opts["teardown_plan_only"] = False
         if case in ("online", "offline", "offline-conflict", "apsara"):
             tasks = ["load_state", "ownership/plan", "ownership/release"]
         if case in ("lifecycle", "hidden"):
@@ -79,14 +83,21 @@ def run(case):
         saved.write_text(yaml.safe_dump(data))
         result = subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/"+play, "-e", json.dumps(opts)],
                                 cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=160)
-        successes = {"lifecycle": [], "mirror": [], "plan": [], "enroll": [], "online": ["scale"], "apsara": ["scale"], "offline": ["release"],
+        assert "DO_NOT_EXPORT" not in result.stdout
+        if case == "diagnostics":
+            report, = work.glob("platform-health-*.json")
+            assert report.stat().st_mode & 0o777 == 0o600
+            parsed = json.loads(report.read_text())
+            assert set(parsed) == {"core", "capa", "operator", "healthy", "csi", "utc"}
+            assert not parsed["healthy"] and "DO_NOT_EXPORT" not in report.read_text()
+        successes = {"health": [], "audit": [], "preview": [], "diagnostics": [], "lifecycle": [], "mirror": [], "plan": [], "enroll": [], "online": ["scale"], "apsara": ["scale"], "offline": ["release"],
                      "smoke-disappeared": ["namespace", "release", "cleanup"],
                      "smoke-terminated": ["namespace", "delete-machine", "cleanup"]}
         log = work / "events"
         events = log.read_text().splitlines() if log.exists() else []
         assert (result.returncode == 0) == (case in successes), (case, result.stdout[-2300:])
         if case not in successes:
-            expected = {"wrong": "Match the installed cluster", "denied": "Validate explicit recovery",
+            expected = {"degraded": "Require current rollouts", "audit-mismatch": "Read each disk or snapshot", "wrong": "Match the installed cluster", "denied": "Validate explicit recovery",
                         "outage": "Match the installed cluster", "reachable": "Validate explicit recovery",
                         "unregistered": "Match the installed cluster", "hidden": "Refuse an untracked cluster",
                         "replaced": "Refuse drift", "smoke-conflict": "Require consistent double lookup"}
@@ -117,7 +128,8 @@ def pagination():
 
 
 pagination()
-for scenario in sys.argv[1:] or ["lifecycle", "hidden", "plan", "mirror", "wrong", "denied", "outage", "reachable", "unregistered", "vpc",
+for scenario in sys.argv[1:] or ["health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign",
+                                  "lifecycle", "hidden", "plan", "mirror", "wrong", "denied", "outage", "reachable", "unregistered", "vpc",
                                   "bad-tag", "truncated", "replaced", "enroll", "online", "apsara", "offline",
                                   "offline-conflict", "smoke-disappeared", "smoke-terminated", "smoke-conflict"]:
     run(scenario)

@@ -1,0 +1,30 @@
+---
+- name: Capture the original pool independently of the temporary pool
+  ansible.builtin.command:
+    argv: >-
+      {{ _reg_oc + ['-n', _reg_ns, 'get', 'machines.cluster.x-k8s.io', '-l',
+         'cluster.x-k8s.io/cluster-name=caworkers,cluster.x-k8s.io/deployment-name=' ~ _reg_source, '-o', 'json'] }}
+  changed_when: false
+  register: _source_read
+
+- name: Reject incomplete or rolling source inventories
+  ansible.builtin.assert:
+    that:
+      - _items | length == _reg_pool.spec.replicas
+      - _items | selectattr('metadata.deletionTimestamp', 'defined') | list | length == 0
+      - _items | map(attribute='metadata.uid') | unique | list | length == _items | length
+      - _items | map(attribute='spec.providerID') | unique | list | length == _items | length
+      - _items | map(attribute='status.nodeRef.name') | unique | list | length == _items | length
+  vars:
+    _items: "{{ (_source_read.stdout | from_json)['items'] }}"
+
+- name: Start a new source inventory
+  ansible.builtin.set_fact:
+    _source_inventory: {}
+
+- name: Resolve each source Node and infrastructure object
+  ansible.builtin.include_tasks: source_member.yml
+  loop: "{{ (_source_read.stdout | from_json)['items'] }}"
+  loop_control:
+    loop_var: _member
+    label: "{{ _member.metadata.uid }}"

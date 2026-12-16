@@ -293,7 +293,9 @@ before 06a embeds its digest in the ISO. Phase 08 follows 08a.
 Complete the [upgrade checks and mirror refresh](../PLATFORM-VERSIONS.md) through
 step 3. Use the original state and a cluster with 08a already complete.
 Run the following commands from `ansible/` on the Apsara operator.
-For this pair the mirror must contain CAPA v0.1.26 and CSI Operator v0.1.16.
+Before upgrading, run the [offline combination check](../PLATFORM-OPERATIONS.md)
+with `cloud_platform=apsara`. Keep the 08d CCM build digest for ISO and live
+deployment separate from the public manifest. For this pair the mirror must contain CAPA v0.1.26 and CSI Operator v0.1.16.
 Phases 08b and 08c produce `v0.1.26-apsara` and `v0.1.16-apsara` respectively. Verify each rebuilt digest in
 the private mirror and the running deployment before scaling.
 Prepare Go 1.26.12 or later and module access on the operator. Both source pins
@@ -413,10 +415,10 @@ installed with `ccm_enabled=false` cannot gain the CCM by re-running a phase.
 `08e` renders the same template and applies it live, in two deliberate steps:
 
 ```sh
-ansible-playbook playbooks/08d-build-ccm-image.yml -e ccm_build_ref=apsara-response-shapes
-ansible-playbook playbooks/08e-deploy-ccm.yml -e ccm_image_tag=v2.14.0-apsara
+ansible-playbook -i inventory.yml playbooks/08d-build-ccm-image.yml
+ansible-playbook -i inventory.yml playbooks/08e-deploy-ccm.yml
 # read the env it prints back off the live Deployment, then:
-ansible-playbook playbooks/08e-deploy-ccm.yml -e ccm_image_tag=v2.14.0-apsara -e ccm_scale_up=true
+ansible-playbook -i inventory.yml playbooks/08e-deploy-ccm.yml -e ccm_scale_up=true
 ```
 
 It stops at `replicas=0` on the first run so the environment can be read back

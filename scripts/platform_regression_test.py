@@ -32,8 +32,10 @@ def run(case):
                 sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
                 for variant in ("release", "apsara"):
                     pins[f"{key}_{variant}_sha"] = sha
+        for key in ("capa", "csi"):
+            pins[key+"_release_digest"] = "sha256:" + "a"*64
         lock.write_text(yaml.safe_dump(pins))
-        platform = "public" if case in ("public", "wrong", "inspect", "tag") else "apsara"
+        platform = "public" if case in ("public", "wrong", "inspect", "tag", "mirror-drift") else "apsara"
         state = dict(mirror_private_ip="192.0.2.1", mirror_vpc_id="vpc-test",
                      jump_host_ip="192.0.2.2" if platform == "public" else "")
         for key in ("capa", "csi"):
@@ -63,13 +65,16 @@ def run(case):
         result = subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/platform-regression.yml",
                                  "-e", json.dumps(opts)], cwd=ansible, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        expected = case in ("public", "apsara", "inspect")
+        expected = case in ("public", "apsara", "inspect", "nas")
         reports = list(ansible.glob("ali-reg-*.json"))
         assert len(reports) == 1 and (result.returncode == 0) == expected, result.stdout[-3800:]
         report = json.loads(reports[0].read_text())
         assert reports[0].stat().st_mode & 0o777 == 0o600
         assert report["passed"] == expected and report["platform"] == platform, report
-        failure = {"wrong": "isolated cluster", "stale": "build provenance", "tag": "Match the ECS",
+        failure = {"mirror-drift": "public mirror provenance", "new-cr": "Preserve the last consumer",
+                   "replace-node": "Reject original worker replacement",
+                   **{k: "Verify unambiguous ECS" for k in ("partial", "next-page", "api-timeout")},
+                   "wrong": "isolated cluster", "stale": "build provenance", "tag": "Match the ECS",
                    "shared": "shared disk", "corrupt": "Compare the bytes", "unrelated": "new generation",
                    "wrong-reason": "new generation", "old-status": "protected healthy disk backend",
                    "conflict": "Preserve the last consumer", "occupied": "isolated disk backend"}
@@ -77,12 +82,18 @@ def run(case):
             assert failure[case] in report["failed_task"], (report, result.stdout[-2000:])
         events = (work / "events").read_text().splitlines()
         assert "unsafe" not in events, events
-        if case in ("wrong", "stale", "inspect", "occupied", "old-status"):
+        if case in ("wrong", "stale", "inspect", "occupied", "old-status", "mirror-drift"):
             assert not events and not report["checks"], report
-        elif case == "tag":
+        elif case == "replace-node":
+            assert events == ["create-md", "scale-1", "scale-0"], events
+        elif case in ("tag", "partial", "api-timeout", "next-page"):
             assert events == ["create-md", "scale-1"], events
         else:
             assert events[:4] == ["create-md", "scale-1", "scale-0", "delete-md"], events
+            if case == "new-cr":
+                assert events[-2:] == ["create-ns", "disable"], events
+                print(case, "OK", flush=True)
+                return
             if case == "conflict":
                 assert events[-3:] == ["create-ns", "disable", "conflict"], events
                 assert "delete-ns" not in events
@@ -94,10 +105,12 @@ def run(case):
             else:
                 assert events[-3:] == ["disable", "restore", "delete-ns"], events
             if expected:
+                assert report["checks"]["worker"]["source_unchanged"]
                 assert report["checks"]["worker"]["ecs_removed"]
                 assert report["checks"]["storage"]["uninstall_guard_rejected"]
         print(case, "OK", flush=True)
 
 
-for scenario in sys.argv[1:] or ["public", "apsara", "inspect", "wrong", "stale", "tag", "corrupt", "shared", "unrelated", "conflict", "occupied", "old-status", "wrong-reason"]:
+for scenario in sys.argv[1:] or ["public", "apsara", "inspect", "wrong", "stale", "tag", "corrupt", "shared", "unrelated", "conflict", "occupied", "old-status", "wrong-reason",
+                                  "replace-node", "next-page", "api-timeout", "partial", "mirror-drift", "nas", "new-cr"]:
     run(scenario)

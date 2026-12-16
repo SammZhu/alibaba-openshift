@@ -17,6 +17,7 @@
 - name: Mirror the CAPI core image (operator pulls, pushes to mirror ECS)
   hosts: local
   gather_facts: false
+  vars_files: [../vars/images.yml]
   vars:
     _ssh_keepalive: "-o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o TCPKeepAlive=yes"
     _ssh_common_args: "-i {{ ssh_priv_key_file }} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o TCPKeepAlive=yes"
@@ -25,7 +26,6 @@
          if (jump_host_ip | default('')) | length > 0 else "" }}
     _ssh_root_mirror: "ssh {{ _ssh_common_args }} {{ _ssh_proxy_args }} root@{{ mirror_private_ip }}"
     capi_core_upstream: registry.k8s.io/cluster-api/cluster-api-controller
-    capi_core_tag: v1.12.7
     capi_core_mirror_repo: cluster-api/cluster-api-controller
 
     # ── Where the bytes come from ────────────────────────────────────────────
@@ -226,13 +226,13 @@
 - name: Self-managed CAPI core controller (offline, service-ca)
   hosts: jumphost
   gather_facts: false
+  vars_files: [../vars/images.yml]
   vars:
     kubeconfig_file: /root/kubeconfig
     # Manifest lives on the operator host (RHEL8) where ansible runs; rendered
     # there via delegate_to: local. No repo checkout / git pull on the jump host.
     deploy_repo: "{{ playbook_dir }}/../.."
     capi_core_upstream: registry.k8s.io/cluster-api/cluster-api-controller
-    capi_core_tag: v1.12.7
     capi_core_mirror_repo: cluster-api/cluster-api-controller
   tasks:
     - name: Extract the cluster pull secret (mirror auth for oc image info)

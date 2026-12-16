@@ -1,0 +1,78 @@
+---
+- name: Reconcile registered workers and live CSI disk and snapshot handles
+  hosts: local
+  gather_facts: false
+  environment: "{{ cloud_env | default({}) }}"
+  vars:
+    _disk_driver: diskplugin.csi.alibabacloud.com
+  tasks:
+    - name: Load registered state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+      args:
+        apply:
+          no_log: true
+
+    - name: Match the live cluster to the installed identity
+      ansible.builtin.include_tasks: ../tasks/ownership/target.yml
+      vars:
+        _own_mode: verify
+
+    - name: Recheck Phase 12 owner references
+      ansible.builtin.include_tasks: ../tasks/ownership/live.yml
+      vars:
+        _own_ns: "{{ pipeline_state.ownership.capa.namespace | default('default') }}"
+
+    - name: Require the recorded pool and worker UIDs
+      ansible.builtin.assert:
+        that: _own_live == pipeline_state.ownership.capa | default({})
+
+    - name: Verify workers by instance ID and UID tags
+      ansible.builtin.include_tasks: ../tasks/ownership/check.yml
+      vars:
+        _own_capa: "{{ _own_live }}"
+        _own_allow_gone: false
+
+    - name: Read persistent volumes and bound snapshot contents
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", get, "{{ item }}", -o, json]
+      delegate_to: ownership_target
+      loop: [pv, volumesnapshotcontents.snapshot.storage.k8s.io]
+      changed_when: false
+      register: _storage
+      no_log: true
+
+    - name: Collect Alibaba disk and snapshot handles
+      ansible.builtin.set_fact:
+        _disks: >-
+          {{ (_storage.results[0].stdout | from_json)['items'] | selectattr('spec.csi.driver', 'defined')
+             | selectattr('spec.csi.driver', 'equalto', _disk_driver) | map(attribute='spec.csi.volumeHandle') | list }}
+        _snapshots: >-
+          {{ (_storage.results[1].stdout | from_json)['items'] | selectattr('spec.driver', 'equalto', _disk_driver)
+             | map(attribute='status.snapshotHandle') | list }}
+      no_log: true
+
+    - name: Require unique unambiguous regional handles
+      ansible.builtin.assert:
+        that:
+          - _disks | select('match', '^d-[A-Za-z0-9-]+$') | unique | list | length == _disks | length
+          - _snapshots | select('match', '^s-[A-Za-z0-9-]+$') | unique | list | length == _snapshots | length
+
+    - name: Read each disk or snapshot by exact ID
+      ansible.builtin.command:
+        argv: >-
+          {{ [cloud_cli, 'ecs', 'Describe' ~ _kind ~ 's', '--RegionId', region, '--profile', aliyun_profile,
+              '--' ~ _kind ~ 'Ids', [item] | to_json] }}
+      vars:
+        _kind: "{{ 'Disk' if item.startswith('d-') else 'Snapshot' }}"
+        _response: "{{ _record.stdout | from_json }}"
+      loop: "{{ _disks + _snapshots }}"
+      changed_when: false
+      register: _record
+      failed_when: >-
+        _record.rc != 0 or _response.TotalCount != 1 or _response.NextToken | default('') or
+        _response[_kind ~ 's'][_kind] | map(attribute=_kind ~ 'Id') | list != [item]
+      no_log: true
+
+    - name: Report verified handle counts without disclosing identifiers
+      ansible.builtin.debug:
+        msg: "workers={{ _own_present | default([]) | length }} disks={{ _disks | length }} snapshots={{ _snapshots | length }}"

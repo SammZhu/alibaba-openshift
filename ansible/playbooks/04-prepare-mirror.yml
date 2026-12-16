@@ -993,9 +993,9 @@
         {{ _ssh_root_mirror }} bash <<'REMOTE'
         set -euo pipefail
         export HOME=/root
-        REG=10.0.16.4:8443
+        REG={{ mirror_private_ip }}:8443
         REPO=acs/cloud-controller-manager
-        TAG=v2.14.0
+        TAG={{ ccm_image_tag }}
         # Check mirror first via curl + bearer flow (skopeo not installed).
         TOKEN=$(curl -ks -u "$(jq -r .auths[].auth /root/.docker/config.json | base64 -d)" \
           "https://$REG/v2/auth?service=$REG&scope=repository:$REPO:pull" | jq -r .token)
@@ -1004,8 +1004,8 @@
           exit 0
         fi
         echo "=== mirror missing $REPO:$TAG, pulling from registry-cn-hangzhou.ack.aliyuncs.com ==="
-        podman pull "registry-cn-hangzhou.ack.aliyuncs.com/$REPO:$TAG"
-        podman tag  "registry-cn-hangzhou.ack.aliyuncs.com/$REPO:$TAG" "$REG/$REPO:$TAG"
+        podman pull "registry-cn-hangzhou.ack.aliyuncs.com/$REPO@{{ ccm_release_digest }}"
+        podman tag  "registry-cn-hangzhou.ack.aliyuncs.com/$REPO@{{ ccm_release_digest }}" "$REG/$REPO:$TAG"
         podman push --tls-verify=false "$REG/$REPO:$TAG"
         echo "✓ $REG/$REPO:$TAG now on mirror"
         REMOTE
@@ -1068,7 +1068,7 @@
           - copy
           - --src-tls-verify=true
           - --retry-times=5
-          - docker://quay.io/samzhu/openshift-capi-alicloud:{{ capa_image_tag }}
+          - docker://quay.io/samzhu/openshift-capi-alicloud@{{ capa_release_digest }}
           - docker-archive:/tmp/capa-{{ capa_image_tag }}.tar:quay.io/samzhu/openshift-capi-alicloud:{{ capa_image_tag }}
       delegate_to: localhost
       register: _capa_pull
@@ -1248,9 +1248,18 @@
     - name: Define CSI image list for pre-pull
       ansible.builtin.set_fact:
         _csi_images:
-          - { repo: samzhu/alibaba-cloud-csi-operator,         tag: "{{ csi_operator_image_tag }}", tarname: "csi-operator-{{ csi_operator_image_tag }}" }
-          - { repo: samzhu/alibaba-cloud-csi-operator-bundle,  tag: "{{ csi_operator_image_tag }}", tarname: "csi-bundle-{{ csi_operator_image_tag }}" }
-          - { repo: samzhu/alibaba-cloud-csi-operator-catalog, tag: "{{ csi_operator_image_tag }}", tarname: "csi-catalog-{{ csi_operator_image_tag }}" }
+          - repo: samzhu/alibaba-cloud-csi-operator
+            tag: "{{ csi_operator_image_tag }}"
+            digest: "{{ csi_release_digest }}"
+            tarname: "csi-operator-{{ csi_operator_image_tag }}"
+          - repo: samzhu/alibaba-cloud-csi-operator-bundle
+            tag: "{{ csi_operator_image_tag }}"
+            digest: "{{ csi_bundle_release_digest }}"
+            tarname: "csi-bundle-{{ csi_operator_image_tag }}"
+          - repo: samzhu/alibaba-cloud-csi-operator-catalog
+            tag: "{{ csi_operator_image_tag }}"
+            digest: "{{ csi_catalog_release_digest }}"
+            tarname: "csi-catalog-{{ csi_operator_image_tag }}"
 
     - name: Check whether each CSI image is already on mirror
       ansible.builtin.shell: |
@@ -1294,7 +1303,7 @@
           - copy
           - --src-tls-verify=true
           - --retry-times=5
-          - "docker://quay.io/{{ item.item.repo }}:{{ item.item.tag }}"
+          - "docker://quay.io/{{ item.item.repo }}@{{ item.item.digest }}"
           - "docker-archive:/tmp/{{ item.item.tarname }}.tar:quay.io/{{ item.item.repo }}:{{ item.item.tag }}"
       delegate_to: localhost
       register: _csi_pull

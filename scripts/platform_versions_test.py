@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     install = base / "alibaba-openshift"
     for name in ["ansible/playbooks/platform-versions.yml", "ansible/playbooks/propose-component.yml",
-                 "ansible/tasks/platform_versions.yml", "ansible/tasks/platform_images.yml",
+                 "ansible/tasks/platform_versions.yml", "ansible/tasks/platform_images.yml", "ansible/tasks/platform_digests.yml",
                  "ansible/tasks/check_disk_classes.yml", "ansible/vars/images.yml",
                  "scripts/lint-image-tags.py", "scripts/build-mirror-tarball.sh",
                  "custom_manifests/04-csi-driver-cr.yaml"]:
@@ -58,7 +58,12 @@ OPENSHIFT_PATCH_VERSION=4.20.22 OPENSHIFT_VERSION=4.20
 OPENSHIFT_CAPI_IMAGE=quay.io/test/capa:v1 CSI_OPERATOR_VERSION=v2
 unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IMAGE
 """
+    receipts = "".join(f"export {k.upper()}_RELEASE_DIGEST={pins[k+'_release_digest']}\n"
+                       for k in ("capa", "csi", "csi_bundle", "csi_catalog", "ccm"))
+    script = receipts + script
+    fixture += receipts
     run("bash", "-c", fixture+pin+writer, cwd=base)
+    assert pins["csi_release_digest"] in (base / "imageset-config.yaml").read_text()
     info = (base / "mirror.buildinfo").read_text()
     def cached(metadata):
         (base / "buildinfo").write_text(metadata)
@@ -68,7 +73,7 @@ unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IM
     assert cached(info.replace("oc_mirror_minor=4.20", "oc_mirror_minor=4.19")).startswith("MISS=oc-mirror")
     assert cached(info.split("capa_image=")[0]) == "MISS=capa_image"
     for line in info.splitlines():
-        if not line.startswith(("capa_", "csi_")):
+        if not line.startswith(("capa_", "csi_", "ccm_")):
             continue
         assert cached(info.replace(line, line+"0")) == "MISS="+line.split("=")[0]
     run("bash", "-c", fixture+"ALIBABA_CSI_CATALOG_IMAGE=custom:v3\n"+pin+writer, cwd=base)
@@ -112,6 +117,23 @@ unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IM
              "parameters":{"type":d["type"]}} for d in declared]
     args = dict(csi_disk_class_suffix="-v2", csi_cr_readback={"stdout":json.dumps({"spec":{"disk":{"storageClasses":declared}}})},
                 _sc_readback={"stdout":json.dumps({"items":live})})
+    (install / "ansible/playbooks/digests.yml").write_text("""
+- hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  tasks:
+    - include_vars: {file: ../vars/images.yml, name: _ssot}
+    - include_tasks: ../tasks/platform_digests.yml
+""")
+    refs = dict(capi_provider_img=pins["capa_image_repo"]+"@"+pins["capa_release_digest"],
+                csi_operator_img=pins["csi_operator_image_repo"]+"@"+pins["csi_release_digest"])
+    play("digests", **refs)
+    other = "sha256:"+"1"*64
+    refs.update(mirror_private_ip="192.0.2.1", capi_provider_img=pins["capa_image_repo"]+"@"+other)
+    play("digests", False, **refs)
+    play("digests", **refs, platform_mirror_digests={"capa":other})
+    play("digests", cloud_platform="apsara", **refs,
+         _built=dict(capa_image_built_digest=other, csi_image_built_digest=pins["csi_release_digest"]))
     play("check", **args)
     assert "Unexpected image combination" in play("check", False, capa_image_tag="v9.9.9", **args)
     selected = yaml.safe_load(lock.read_text())
@@ -128,7 +150,14 @@ unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IM
     assert "Missing or incompatible" in play("check", False, **args)
     for key in ("capa","csi"):
         candidate=dict(component=key,release_tag="v99.0.0",release_sha="a"*40)
+        play("propose-component", False, **candidate)
+        candidate.update(release_digest="sha256:"+"c"*64)
+        if key == "csi":
+            play("propose-component", False, **candidate)
+            candidate.update(bundle_digest="sha256:"+"d"*64, catalog_digest="sha256:"+"e"*64)
         play("propose-component", **candidate)
+        assert yaml.safe_load(lock.read_text())[key+"_release_digest"] == candidate["release_digest"]
+        play("propose-component", False, **dict(candidate, release_digest="sha256:"+"b"*64))
         assert "changed=0" in play("propose-component", **candidate)
         updated = yaml.safe_load(lock.read_text())
         assert updated[key+"_release_sha"] == updated[key+"_apsara_sha"] == "a"*40

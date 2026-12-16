@@ -5,6 +5,8 @@
 > 旧安装先按[归属登记与销毁预览](../docs/TEARDOWN.md)核对历史 Worker。公有云和 Apsara 均待实机验收。
 > 部署前按[操作指南](../docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 准备好 oc、PyYAML 和 jsonschema 后，从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml` 核对真实组合。
+> 运行中的已登记集群可用[只读巡检、诊断、资源审计和销毁预览](../docs/PLATFORM-OPERATIONS.md)。
 > 安装后按[组合实机验收指南](../docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 > Apsara 凭据轮换请重跑 Phase 08。关闭 CSI 管理仍会按 CCM 开关维护凭据。

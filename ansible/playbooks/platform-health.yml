@@ -1,0 +1,11 @@
+---
+- name: Check controller rollouts and CSI status on a registered installation
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Inspect the platform
+      ansible.builtin.include_tasks: ../tasks/platform_observe.yml
+
+    - name: Require current rollouts and an enabled CSI driver
+      ansible.builtin.assert:
+        that: _summary.healthy

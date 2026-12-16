@@ -4,6 +4,13 @@
     file: "{{ playbook_dir }}/../vars/images.yml"
     name: _platform_lock
 
+- name: Require a known platform and all published manifest pins
+  ansible.builtin.assert:
+    that:
+      - cloud_platform | default('public') in ['public', 'apsara']
+      - _platform_lock[item ~ '_release_digest'] is match('^sha256:[a-f0-9]{64}$')
+  loop: [capa, csi, csi_bundle, csi_catalog, ccm]
+
 - name: Resolve source pins for this platform
   ansible.builtin.set_fact:
     _platform_sources:

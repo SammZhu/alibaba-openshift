@@ -1,0 +1,16 @@
+---
+- name: Preview registered stacks and workers without any teardown tasks
+  hosts: local
+  gather_facts: false
+  environment: "{{ cloud_env | default({}) }}"
+  vars:
+    teardown_target: cluster
+  tasks:
+    - name: Load installation state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+      args:
+        apply:
+          no_log: true
+
+    - name: Run only the ownership plan
+      ansible.builtin.include_tasks: ../tasks/ownership/plan.yml

@@ -14,3 +14,4 @@ mirror-build/
 ansible/group_vars/all.yml
 ansible/state.yml
 ansible/ali-reg-*.json
+/ansible/platform-health-*.json

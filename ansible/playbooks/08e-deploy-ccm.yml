@@ -17,7 +17,7 @@
 #   ansible-playbook playbooks/08e-deploy-ccm.yml -e ccm_scale_up=true
 #
 # No image tag to pass: 08d records what it built in state.yml and this reads
-# it back.  -e ccm_image_tag=… still overrides, for deploying something else.
+# it back. A tag alone cannot select a build.
 #
 # Prerequisites: 08d built the image, and cloud_env carries ENDPOINT_SLB.
 - name: Resolve the deploy host (08e runs standalone)
@@ -164,7 +164,9 @@
 
     - name: "08e — the image tag must be one built for this platform"
       ansible.builtin.assert:
-        that: ccm_image_tag is search('-apsara')
+        that:
+          - ccm_image_tag is search('-apsara')
+          - ccm_image_digest == _built.ccm_image_built_digest
         fail_msg: >-
           ccm_image_tag is "{{ ccm_image_tag }}".  Upstream images cannot decode
           this gateway's LoadBalancer.Tags — run 08d; it records the tag in

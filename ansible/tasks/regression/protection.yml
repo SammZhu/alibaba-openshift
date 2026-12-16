@@ -69,7 +69,10 @@
           ansible.builtin.assert:
             that:
               - ansible_failed_task.name == 'Require matching UID and complete disablement'
-              - ansible_failed_result.assertion is defined
+              - >-
+                ansible_failed_result.assertion == ('not _driver.spec.nas.enabled' if
+                (_reg_block.stdout | from_json).spec.nas.enabled else
+                "_driver.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']")
               - ansible_failed_result.evaluated_to == false
 
     - name: Verify the protected driver and controller still exist
@@ -94,6 +97,12 @@
         argv: "{{ _reg_oc + ['get'] + _reg_cr + ['-o', 'json'] }}"
       register: _reg_restore
       changed_when: false
+
+    - name: Refuse to patch a replacement or terminating driver
+      ansible.builtin.assert:
+        that:
+          - (_reg_restore.stdout | from_json).metadata.uid == _reg_owner
+          - (_reg_restore.stdout | from_json).metadata.deletionTimestamp is not defined
 
     - name: Re-enable only our generation of the original owner
       ansible.builtin.command:

@@ -21,6 +21,31 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  platform-combination:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [public, apsara]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: alibaba-openshift
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install validation dependencies
+        run: python3 -m pip install ansible-core PyYAML jsonschema
+      - name: Check out reviewed commits and render actual manifests
+        working-directory: alibaba-openshift/ansible
+        run: |
+          ansible-playbook -i inventory.yml playbooks/platform-sync.yml -e cloud_platform=${{ matrix.platform }}
+          ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml -e cloud_platform=${{ matrix.platform }} -e compatibility_cli=kubectl
+
   platform-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -31,6 +56,8 @@ jobs:
           - public inspect wrong tag old-status
           - apsara stale shared occupied
           - corrupt unrelated conflict wrong-reason
+          - replace-node next-page api-timeout partial mirror-drift
+          - nas new-cr
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,6 +77,8 @@ jobs:
         cases:
           - plan mirror wrong denied outage reachable unregistered
           - vpc bad-tag truncated replaced enroll
+          - health degraded diagnostics preview
+          - audit audit-mismatch foreign
           - lifecycle hidden
           - online apsara
           - offline offline-conflict
