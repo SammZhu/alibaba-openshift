@@ -17,8 +17,11 @@ each party's version constraint and its provenance, the misfit risks, and the
 
 ## Current release pair
 
-[images.yml](../ansible/vars/images.yml) selects **CAPA v0.1.25** and **CSI Operator
+[images.yml](../ansible/vars/images.yml) selects **CAPA v0.1.26** and **CSI Operator
 v0.1.15** for the public images and pins the same source commits for Apsara rebuilds.
+This release adds controller-side verification before ECS adoption and deletion.
+For older installs, [register the verified cluster and worker identities](TEARDOWN.md)
+before rerunning the pool or teardown playbooks.
 The provider uses the Cluster API v1.12.11 library. Phase 08a still deploys core
 v1.12.7. CCM v2.14.0 and the CSI plugin v1.35.3 are unchanged.
 See [release evidence and upgrade steps](PLATFORM-VERSIONS.md). CI and manifest
@@ -35,7 +38,7 @@ cluster (Route B worker join, v2.8 — `node/iz0jlbqw… Ready worker v1.33.11`)
 | **Kubernetes** (derived) | **1.33** (`OCP 4.N → k8s 1.(N+13)`); workers seen as `v1.33.11` | follows OCP |
 | **RHCOS** | **9.6** (aliyun boot image, self-baked — Phase 10) | `10-prepare-worker-bootimage.yml` |
 | **CAPI core** | **v1.12.7** (self-bundled, offline) | `08a-capi-core.yml` → `capi_core_version` |
-| **CAPA** (this project) | image **v0.1.24** (previous lock); built against cluster-api lib `v1.12.7`, controller-runtime `v0.22.5`, client-go **1.34** (`k8s.io/* → v0.34.3` via go.mod replace) | `openshift-capi-alicloud` `go.mod`; deployed from the `config/` kustomize SSOT (OpenShift: `oc kustomize config/default`, service-ca) |
+| **CAPA** (this project) | image **v0.1.24** (historical lock); built against cluster-api lib `v1.12.7`, controller-runtime `v0.22.5`, client-go **1.34** (`k8s.io/* → v0.34.3` via go.mod replace) | `openshift-capi-alicloud` `go.mod`; deployed from the `config/` kustomize SSOT (OpenShift: `oc kustomize config/default`, service-ca) |
 | **CCM** | **v2.14.0** (`…/acs/cloud-controller-manager:v2.14.0`) | `custom_manifests/01-alibaba-ccm.yaml.j2` |
 | **CSI** | operator **v0.1.13**, driver **v1.35.3** | `04-csi-*.yaml`, `08-deploy-post-install.yml`, `04-prepare-mirror.yml` |
 
@@ -53,7 +56,7 @@ it support, and how solid is that claim?*
 | Party (version) | Supported k8s range | Our k8s 1.33 lands… | Provenance | Confidence |
 |---|---|---|---|---|
 | **CAPI core v1.12** | mgmt **1.31–1.35**, workload **1.29–1.35** | inside both ✓ | upstream version-support table | **High** (published, exact) |
-| **CAPA v0.1.25** | client-go 1.34 + controller-runtime 0.22 ⇒ effective **1.33–1.35** (client-go skews ±1 minor vs apiserver) | at the **lower edge** (1.34 client on a 1.33 apiserver — within skew) ✓ | our `go.mod` + Kubernetes client skew policy | **Med-High** (library-derived) |
+| **CAPA v0.1.26** | client-go 1.34 + controller-runtime 0.22 ⇒ effective **1.33–1.35** (client-go skews ±1 minor vs apiserver) | at the **lower edge** (1.34 client on a 1.33 apiserver — within skew) ✓ | our `go.mod` + Kubernetes client skew policy | **Med-High** (library-derived) |
 | **CCM v2.14.0** | upstream states only `k8s > 1.7.2` (>1.19 for ALB ingress); **no published upper bound per release** | not contradicted, but **not asserted** by upstream | upstream README/getting-started; release notes don't pin a k8s range | **Low** — only *our* live test on 1.33 backs it |
 | **CSI v1.35.3** | decoupled from the kube minor via the stable CSI interface; the **external sidecars** (provisioner/attacher/resizer/snapshotter) carry the real k8s floor | works on 1.33 ✓ | CSI spec stability + our deploy; sidecar versions bundled in the operator | **Med** (interface-stable, sidecars to watch) |
 | **RHCOS 9.6** | bound 1:1 to the OCP release | n/a (tracks OCP) | OCP release | **High**, but **self-baked aliyun image** is a separate maintenance burden (risk #5) |

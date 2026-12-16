@@ -49,6 +49,7 @@ if Path(__file__).name != "oc":
     reply(TotalCount=1, Instances=dict(Instance=[instance]))
 
 if args[0] == "image":
+    assert "--filter-by-os=linux/amd64" in args
     assert ("-apsara" in args[2]) == (case not in ("public", "inspect", "wrong", "tag"))
     reply(digest=digest)
 

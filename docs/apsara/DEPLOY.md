@@ -292,6 +292,10 @@ before 06a embeds its digest in the ISO. Phase 08 follows 08a.
 
 Complete the [upgrade checks and mirror refresh](../PLATFORM-VERSIONS.md) through
 step 3. Use the original state and a cluster with 08a already complete.
+Run the following commands from `ansible/` on the Apsara operator.
+For this pair the mirror must contain CAPA v0.1.26 and CSI Operator v0.1.15.
+Phase 08b produces `v0.1.26-apsara` locally. Verify the rebuilt digest in
+the private mirror and the running deployment before scaling.
 Prepare Go 1.26.12 or later and module access on the operator. Both source pins
 now match their respective releases. Rebuild both local images to record their
 base versions, full commits and mirror digests in state.yml.

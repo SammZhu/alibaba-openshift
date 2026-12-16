@@ -3,12 +3,12 @@
 #
 # Promote via playbooks/propose-component.yml. Git pins are commit IDs.
 # Apsara rebuilds use their own pins, aligned to the release commits for this pair.
-capa_release_sha: "2b3fc8118313555c86d429676531a5394aff7156"
+capa_release_sha: "d7c3e779f02b1e78f9741e9726fb0f810fbdca95"
 csi_release_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
-capa_apsara_sha: "2b3fc8118313555c86d429676531a5394aff7156"
+capa_apsara_sha: "d7c3e779f02b1e78f9741e9726fb0f810fbdca95"
 csi_apsara_sha: "c6a89c0fc3794ef9c2697a74f32e665e2c526781"
 capa_image_repo: "quay.io/samzhu/openshift-capi-alicloud"
-capa_image_tag: "v0.1.25"
+capa_image_tag: "v0.1.26"
 capa_image: "{{ capa_image_repo }}:{{ capa_image_tag }}"
 
 # CSI operator release version (the operator's OWN semver, independent of the
