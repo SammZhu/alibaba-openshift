@@ -82,6 +82,12 @@ ansible-playbook -i inventory.yml playbooks/platform-regression.yml \
 
 ## 4. 证据与中断恢复
 
+- Worker 验证失败时保留测试池，可能继续计费。失败处理不再无条件删除池。
+  用报告中的 `worker_pool_uid`、`worker_machine_uid` 和 `worker_ecs` 对照现场。
+  尚未取得的标识为空。核对原池与本轮池的 UID、属主链和 ECS 两路查询后再处置。
+  发现冲突先恢复可信记录，不要按名称删除、重写标签或强制去掉 finalizer。
+  清理临时池后才能进行 [Phase 12 登记与销毁预览](TEARDOWN.md)。
+
 - 记录开头打印的 `ali-reg-…`。操作机会在 `ansible/` 写入同名 JSON，权限为 0600，已忽略提交。
   仅当命令成功退出、`mode=live`、`passed=true` 且存在 worker 和 storage 两项证据时才记录实机通过。
   保存日期、平台、安装提交、OCP 版本、源码提交、镜像摘要、资源标识、费用清理复核和报告位置。

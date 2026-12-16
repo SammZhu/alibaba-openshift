@@ -3,6 +3,7 @@
 #            (Runs against the cluster-stack created by Phase 06.)
 - name: Install OpenShift via Assisted Installer
   hosts: local
+  any_errors_fatal: true
   environment: "{{ cloud_env | default({}) }}"
   gather_facts: false
   vars:
@@ -1022,3 +1023,6 @@
           This chains 08 (CAPI provider + CSI) -> 10 (worker boot image) -> 12
           (declarative multi-AZ pools). Run a single phase directly if needed,
           e.g. ansible/playbooks/08-deploy-post-install.yml
+
+    - name: Bind the completed installation to the OpenShift cluster ID
+      ansible.builtin.include_tasks: ../tasks/ownership/install.yml

@@ -1,0 +1,32 @@
+---
+- name: Inspect the pools before scaling
+  ansible.builtin.include_tasks: live.yml
+  vars:
+    _own_kc: /root/kubeconfig
+    _own_ns: "{{ ns }}"
+    mirror_vpc_id: "{{ md_vpc }}"
+    api_lb_endpoint: "{{ md_cp_host }}"
+
+- name: Verify the pool identities and replica total
+  ansible.builtin.assert:
+    that:
+      - _own_live.pools.keys() | sort == md_worker_zones | map(attribute='key') | map('regex_replace', '^', 'caworkers-') | sort
+      - _own_live.workers | length == (md_worker_zones | length) * (md_replicas_per_zone | int) + (_extra_replicas | int)
+      - _expanded_pools is not defined or _expanded_pools == _own_live.pools
+      - not hostvars.local._own_live or hostvars.local._own_live.uid == _own_live.uid
+
+- name: Check all existing pool UIDs
+  ansible.builtin.assert:
+    that: _own_live.pools[item.key] == item.value
+  loop: "{{ md_recorded | dict2items }}"
+  when: item.key in _own_live.pools
+
+- name: Keep the verified pool identities
+  ansible.builtin.set_fact:
+    _expanded_pools: "{{ _own_live.pools }}"
+
+- name: Check ECS ownership before changing replicas
+  ansible.builtin.include_tasks: check.yml
+  vars:
+    _own_capa: "{{ _own_live }}"
+    mirror_vpc_id: "{{ md_vpc }}"

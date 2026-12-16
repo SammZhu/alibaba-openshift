@@ -27,7 +27,6 @@ ansible/playbooks/07-install-cluster.yml no-changed-when
 ansible/playbooks/08-deploy-post-install.yml risky-shell-pipe
 ansible/playbooks/08a-capi-core.yml command-instead-of-module
 ansible/playbooks/08a-capi-core.yml risky-shell-pipe
-ansible/playbooks/09-capa-smoke.yml risky-shell-pipe
 ansible/playbooks/11-capa-routeb-join.yml risky-shell-pipe
 ansible/playbooks/99-teardown-LEGACY.yml no-changed-when
 ansible/tasks/create_stack.yml no-changed-when

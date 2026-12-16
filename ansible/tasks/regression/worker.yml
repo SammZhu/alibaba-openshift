@@ -23,9 +23,13 @@
   register: _reg_created_md
   changed_when: true
 
+- name: Save the pool UID for recovery even if verification fails
+  ansible.builtin.set_fact:
+    _reg_pool_uid: "{{ (_reg_created_md.stdout | from_json).metadata.uid }}"
+
 - name: Test scaling using only the pool created by this run
   vars:
-    _md_uid: "{{ (_reg_created_md.stdout | from_json).metadata.uid }}"
+    _md_uid: "{{ _reg_pool_uid }}"
     _md_args: "{{ _reg_oc + ['-n', _reg_ns] }}"
   block:
     - name: Scale from zero to one with UID and replica preconditions
@@ -125,6 +129,11 @@
       changed_when: false
       failed_when: _reg_denial.rc == 0 or 'cluster-api identity tags are reserved for the controller' not in _reg_denial.stderr
 
+    - name: Recheck ownership after readiness and webhook probes
+      ansible.builtin.include_tasks: ecs.yml
+      vars:
+        _reg_gone: false
+
     - name: Scale back to zero
       ansible.builtin.include_tasks: scale.yml
       vars:
@@ -169,7 +178,7 @@
         _reg_results: >-
           {{ _reg_results | combine({'worker': {'scale': '0-1-0', 'node': _reg_node, 'ecs': _reg_acm.status.instanceID,
              'infra_uid': _reg_acm.metadata.uid, 'reserved_tag_rejected': true, 'ecs_removed': true}}) }}
-  always:
+
     - name: Delete only our temporary pool using its UID
       ansible.builtin.include_tasks: cleanup.yml
       vars:

@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: smoke-bootstrap-data
+  namespace: {{ _smoke_ns }}
+stringData:
+  value: "{}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: AlibabaCloudCluster
+metadata:
+  name: smoke-test
+  namespace: {{ _smoke_ns }}
+spec:
+  region: {{ smoke_region }}
+  vpcID: {{ smoke_vpc }}
+  controlPlaneEndpoint:
+    host: {{ smoke_cp_host }}
+    port: 6443
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: AlibabaCloudMachine
+metadata:
+  name: smoke-test-worker
+  namespace: {{ _smoke_ns }}
+spec:
+  instanceType: {{ smoke_instance_type | default('ecs.t6-c1m1.large') }}
+  imageID: {{ smoke_image }}
+  regionID: {{ smoke_region }}
+  zoneID: {{ smoke_zone }}
+  vSwitchID: {{ smoke_vsw }}
+  securityGroupIDs: ["{{ smoke_sg }}"]
+  ramRoleName: {{ smoke_ram_role }}
+  systemDisk:
+    category: "{{ data_disk_category | default(system_disk_category | default('cloud_essd')) }}"
+    size: 40
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: smoke-cluster
+  namespace: {{ _smoke_ns }}
+spec:
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AlibabaCloudCluster
+    name: smoke-test
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Machine
+metadata:
+  name: smoke-machine
+  namespace: {{ _smoke_ns }}
+  labels:
+    cluster.x-k8s.io/cluster-name: smoke-cluster
+spec:
+  clusterName: smoke-cluster
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AlibabaCloudMachine
+    name: smoke-test-worker
+  bootstrap:
+    dataSecretName: smoke-bootstrap-data

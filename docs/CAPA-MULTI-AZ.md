@@ -66,10 +66,20 @@ remediation so a control-plane blip can't drain every pool at once.
 
 ## 5. Run + validate
 
+Use [site-post](POST-INSTALL.md) for installation. For Phase 12 alone,
+verify the existing installation and [register older workers](TEARDOWN.md)
+first. Pause autoscaling and competing changes. Review zone count, replicas
+and template before applying. Removing a zone retires its recorded pool.
+From the repository root run
+
 ```bash
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/12-capa-machinedeployment.yml \
-  [-e replicas_per_zone=1] [-e worker_instance_type=ecs.g7.xlarge]
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/12-capa-machinedeployment.yml
 ```
+
+The play verifies the CAPI ownership chain and cloud records before scaling,
+checks pool UID and replica count on both scale operations, then saves the
+converged inventory. An immutable template error requires planned migration.
+Do not delete the pool chain to retry.
 
 The playbook asserts, on-cluster:
 1. `Cluster.status.failureDomains` is populated (spread prerequisite).

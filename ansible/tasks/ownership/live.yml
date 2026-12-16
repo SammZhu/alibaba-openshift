@@ -1,0 +1,42 @@
+---
+- name: Discover the Phase 12 infrastructure API without treating errors as absence
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", get, crd, alibabacloudclusters.infrastructure.cluster.x-k8s.io, --ignore-not-found, -o, name]
+  register: _own_crd
+  delegate_to: ownership_target
+  changed_when: false
+
+- name: Look for the exact Phase 12 infrastructure cluster
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, "{{ _own_ns }}", get, alibabacloudcluster, caworkers, --ignore-not-found, -o, name]
+  register: _own_exists
+  delegate_to: ownership_target
+  changed_when: false
+  when: _own_crd.stdout | trim | length > 0
+
+- name: Reset the worker inventory for this read
+  ansible.builtin.set_fact:
+    _own_live: {}
+
+- name: Follow the Phase 12 owner chain before allowing any reduction
+  when: _own_exists.stdout | default('') | trim | length > 0
+  block:
+    - name: Read worker objects by exact namespace and cluster
+      ansible.builtin.command:
+        argv: "{{ ['oc', '--kubeconfig', _own_kc, '-n', _own_ns, 'get'] + item + ['-o', 'json'] }}"
+      loop:
+        - [clusters.cluster.x-k8s.io, caworkers]
+        - [alibabacloudcluster, caworkers]
+        - [machinedeployments.cluster.x-k8s.io, -l, cluster.x-k8s.io/cluster-name=caworkers]
+        - [machinesets.cluster.x-k8s.io, -l, cluster.x-k8s.io/cluster-name=caworkers]
+        - [machines.cluster.x-k8s.io, -l, cluster.x-k8s.io/cluster-name=caworkers]
+        - [alibabacloudmachines, -l, cluster.x-k8s.io/cluster-name=caworkers]
+      register: _own_objects
+      delegate_to: ownership_target
+      changed_when: false
+
+    - name: Validate the entire CAPI chain and both recorded handles
+      ansible.builtin.set_fact:
+        _own_live: >-
+          {{ _own_objects.results | map(attribute='stdout') | map('from_json') | list
+             | worker_inventory(_own_ns, region, mirror_vpc_id, api_lb_endpoint) }}

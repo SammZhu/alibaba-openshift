@@ -176,7 +176,7 @@ schemas are entirely different (NLB present/absent, etcd records 1 vs
 3, etc.).
 
 To switch:
-1. Teardown the existing cluster: `ansible-playbook playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_confirmed=true`
+1. Teardown the existing cluster: follow [the verified cluster teardown procedure](TEARDOWN.md)
 2. Edit `group_vars/all.yml` to flip `cluster_topology`
 3. Re-run `playbooks/site.yml`
 

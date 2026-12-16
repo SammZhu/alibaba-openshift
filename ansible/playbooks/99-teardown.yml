@@ -3,26 +3,16 @@
 # split-architecture ROS stacks.
 #
 # Pair with: 03-create-mirror-stack.yml + 06-create-cluster-stack.yml.
-# For the legacy monolithic single-stack flow, use 99-teardown.yml.
+# For the legacy monolithic single-stack flow, use 99-teardown-LEGACY.yml.
 #
-# Usage:
-#   # Drop only the cluster, keep mirror (the common case — rebuilds fast):
-#   ansible-playbook playbooks/99-teardown.yml \
-#     -e teardown_target=cluster -e teardown_confirmed=true
-#
-#   # Drop only the mirror (also auto-drops AI cluster + ECS image since
-#   # they are paired by infra-env ID):
-#   ansible-playbook playbooks/99-teardown.yml \
-#     -e teardown_target=mirror  -e teardown_confirmed=true
-#
-#   # Drop everything (cluster first, then mirror):
-#   ansible-playbook playbooks/99-teardown.yml \
-#     -e teardown_target=both    -e teardown_confirmed=true
+# From ansible/, first plan, then omit teardown_plan_only for interactive confirmation.
+#   ansible-playbook -i inventory.yml playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_plan_only=true
+# For older installations register the verified Cluster ID first (docs/TEARDOWN.md).
 #
 # teardown_target values:
 #   cluster — delete cluster_stack_id, clear cluster_* fields in state.
 #             mirror-stack stays.  Next: re-run 06-create-cluster-stack
-#             + 04-install-cluster.  Saves ~30 min vs full rebuild.
+#             + 07-install-cluster.  Saves ~30 min vs full rebuild.
 #   mirror  — delete mirror_stack_id + AI cluster + infra-env + ECS image.
 #             Forces a full rebuild (Phase 01 → 02 → 03 → 04 → 05 → 06 → 07).
 #             Use when changing mirror tarball contents or VPC topology.
@@ -77,6 +67,13 @@
             - snapshot-restore (preserves_ai=true, snapshots kept), or
             - fresh rebuild (preserves_ai=false, snapshots optional).
 
+    - name: Plan and validate the scope before any writes
+      ansible.builtin.include_tasks: ../tasks/ownership/plan.yml
+
+    - name: Stop after the read-only plan
+      ansible.builtin.meta: end_play
+      when: teardown_plan_only | default(false) | bool
+
     - name: Show scope + confirm
       ansible.builtin.pause:
         prompt: |
@@ -102,6 +99,12 @@
     - ansible.builtin.assert:
         that: teardown_confirmed | bool or _confirm.user_input == 'yes'
         fail_msg: "Aborted"
+
+    - name: Revalidate OpenShift before cluster-wide reclaim
+      ansible.builtin.include_tasks: ../tasks/ownership/target.yml
+      vars:
+        _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
+      when: teardown_target in ['cluster', 'both']
 
     # ── 0. OSS transit sweep (backstop) ──────────────────────────────────
     # tasks/ship_via_oss.yml deletes each transit object right after the mirror
@@ -131,179 +134,72 @@
         - oss_bucket | default('') | length > 0
         - _oss_pub_endpoint is defined
 
-    # ── 0a. PVC-delete-first reclaim (PRIMARY NAS/disk cleanup) ──────────
-    # The clean way to reclaim CSI-provisioned NAS filesystems + cloud disks is to
-    # delete the PVCs WHILE THE CLUSTER IS STILL UP: the CSI controller then calls
-    # DeleteVolume using the NODE RAM role (which always has nas:* / ecs:*), so it
-    # works even when the teardown RAM user ({{ aliyun_profile }}) lacks nas:Delete.
-    # This must run BEFORE the worker-ECS delete / DeleteStack below (those kill the
-    # CSI controller + nodes). Best-effort + bounded: PVCs still mounted by running
-    # pods stay Terminating (pvc-protection) and are left to the aliyun NAS sweep +
-    # DeleteStack backstop in the mirror-stack block.  Needs a host that can reach
-    # the private cluster API: the jump host, or — on the peering topology — the
-    # operator itself.  Gating this on jump_host_ip alone silently skipped the
-    # whole reclaim on Apsara, leaving volumes orphaned while teardown reported
-    # success.  Still skipped when the cluster API is already gone.
-    - name: Resolve the deploy host for the reclaim (jump host, or the operator)
-      ansible.builtin.include_tasks: ../tasks/deploy_host.yml
-      vars:
-        deploy_host_require_mirror: false
-      when: teardown_target in ['cluster', 'both']
-
-    - name: PVC-delete-first reclaim (primary path; backstop = NAS API sweep below)
-      when:
-        - teardown_target in ['cluster', 'both']
+    # Reclaim PVCs before CAPI removes the CSI workers.
+    - name: Cluster-wide reclaim on the verified OpenShift installation
+      when: teardown_target in ['cluster', 'both'] and not _own_offline
       block:
-        - name: Add the deploy host for oc access
-          ansible.builtin.add_host:
-            name: jumphost
-            ansible_host: "{{ _dh_host }}"
-            ansible_connection: "{{ _dh_connection }}"
-            ansible_user: root
-            ansible_ssh_private_key_file: "{{ ssh_priv_key_file }}"
-            ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
-            groups: deploy
-
-        - name: Is the cluster API reachable via the jump host?
-          ansible.builtin.command: oc --kubeconfig /root/kubeconfig get nodes
-          delegate_to: jumphost
-          register: _td_cluster_up
-          changed_when: false
-          failed_when: false
-          # The jump host may already be gone (a prior partial teardown deleted it) —
-          # treat that as "cluster not reachable" and fall through to the infra cleanup
-          # instead of aborting the whole teardown on UNREACHABLE.
-          ignore_unreachable: true
-
-        - name: PVC reclaim (only when the cluster API answered)
-          when:
-            - not (_td_cluster_up.unreachable | default(false))
-            - _td_cluster_up.rc | default(1) == 0
-          block:
-            - name: Delete LoadBalancer Services (free leaked NLB/SLB before DeleteStack)
-              ansible.builtin.shell: |
-                set -o pipefail
-                oc --kubeconfig /root/kubeconfig get svc -A \
-                  -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
-                | while read -r ns name; do
-                    [ -n "$ns" ] && oc --kubeconfig /root/kubeconfig -n "$ns" delete svc "$name" --wait=false
-                  done
-              args: { executable: /bin/bash }
-              delegate_to: jumphost
-              changed_when: true
-              failed_when: false
-
-            - name: Mark every PVC for deletion (CSI reclaims NAS/disk via the node role)
-              ansible.builtin.shell: |
-                set -o pipefail
-                oc --kubeconfig /root/kubeconfig get pvc -A \
-                  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
-                | while read -r ns name; do
-                    [ -n "$ns" ] && oc --kubeconfig /root/kubeconfig -n "$ns" delete pvc "$name" --wait=false
-                  done
-              args: { executable: /bin/bash }
-              delegate_to: jumphost
-              changed_when: true
-              failed_when: false
-
-            # A PVC that a Pod still mounts keeps the kubernetes.io/pvc-protection
-            # finalizer, so the delete above only marks it Terminating: the PV is
-            # never released, CSI DeleteVolume is never called, and the cloud disk
-            # outlives the cluster.  Deleting the consumers is safe here — the
-            # cluster is being destroyed — and it is what makes PVC-delete-first
-            # the primary path rather than a no-op deferring to a backstop that
-            # does not cover disks at all.
-            #
-            # Order matters: PVCs are deleted FIRST, above.  Do it the other way
-            # and the owning Deployment/StatefulSet recreates the Pod, which
-            # remounts the PVC and restores the finalizer.  With the PVC already
-            # Terminating a recreated Pod just stays Pending, so the PV drains.
-            #
-            # Observed 2026-09-06: a single 20Gi PVC held by one running Pod made
-            # the wait below run its full three minutes and leave the disk behind,
-            # Available and billing, with nothing in the teardown reporting it.
-            - name: Delete the Pods holding those PVCs, so pvc-protection can clear
-              ansible.builtin.shell: |
-                set -o pipefail
-                oc --kubeconfig /root/kubeconfig get pvc -A \
-                  -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' \
-                | sort -u \
-                | while read -r ns; do
-                    [ -n "$ns" ] && oc --kubeconfig /root/kubeconfig -n "$ns" \
-                      delete pods --all --force --grace-period=0 --wait=false
-                  done
-              args: { executable: /bin/bash }
-              delegate_to: jumphost
-              changed_when: true
-              failed_when: false
-
-            - name: Wait (bounded ~3m) for PVs to drain as CSI DeleteVolume completes
-              ansible.builtin.command: oc --kubeconfig /root/kubeconfig get pv -o name
-              delegate_to: jumphost
-              register: _td_pv_left
-              changed_when: false
-              failed_when: false
-              retries: 18
-              delay: 10
-              until: _td_pv_left.stdout is defined and (_td_pv_left.stdout | trim | length) == 0
-
-            - name: Report PVs still bound after the window (left to the backstop)
-              ansible.builtin.debug:
-                msg: >-
-                  PVs remaining after PVC-delete-first (handled by the NAS API sweep /
-                  DeleteStack): {{ _td_pv_left.stdout_lines | default([]) | length }}
-
-    # ── 0. CAPA worker-pool ECS cleanup (#62) ────────────────────────────
-    # Phase 12's MachineDeployments create worker ECS DIRECTLY via CAPA (not ROS
-    # stack-managed), inside the mirror VPC, tagged openshift-worker-pool=
-    # capa-multiaz (tag propagates to disks + ENIs). 12 no longer deletes them on
-    # the way out — it leaves the pools running so a failed pool can be debugged
-    # online — so teardown must remove them here, BEFORE any DeleteStack, or their
-    # ENIs block the capa-worker vSwitch sweep + mirror DeleteStack (same failure
-    # class as the leftover vSwitches). Pure aliyun CLI: no dependency on the
-    # cluster API / jump host (which may already be gone). Runs for every target
-    # since the workers belong to the cluster, not to either ROS stack.
-    - name: CAPA workers — delete tagged worker ECS (frees ENIs for stack teardown)
-      when: region is defined and region | length > 0
-      block:
-        - name: CAPA workers — list ECS tagged openshift-worker-pool=capa-multiaz
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}",
-                   "--Tag.1.Key", openshift-worker-pool, "--Tag.1.Value", capa-multiaz,
-                   --PageSize, "100", --profile, "{{ aliyun_profile }}"]
-          register: _capa_ecs_q
-          changed_when: false
-          failed_when: false
-
-        - name: CAPA workers — extract instance IDs
-          ansible.builtin.set_fact:
-            _capa_ecs_ids: >-
-              {{ (_capa_ecs_q.stdout | default('{}') | from_json).Instances.Instance
-                 | default([]) | map(attribute='InstanceId') | list }}
-
-        - name: CAPA workers — delete each (force stops + deletes; disks/ENIs cascade by tag)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DeleteInstance, --RegionId, "{{ region }}",
-                   --InstanceId, "{{ item }}", --Force, "true", --profile, "{{ aliyun_profile }}"]
-          loop: "{{ _capa_ecs_ids | default([]) }}"
-          loop_control:
-            label: "{{ item }} (capa-multiaz worker)"
-          when: (_capa_ecs_ids | default([])) | length > 0
-          failed_when: false
+        - name: Delete LoadBalancer Services (free leaked NLB/SLB before DeleteStack)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            oc --kubeconfig {{ _own_kc | quote }} get svc -A \
+              -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
+            | while read -r ns name; do
+                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" delete svc "$name" --wait=false
+              done
+          args: { executable: /bin/bash }
+          delegate_to: ownership_target
           changed_when: true
-
-        - name: CAPA workers — wait until all tagged ECS are gone (ENIs released)
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}",
-                   "--Tag.1.Key", openshift-worker-pool, "--Tag.1.Value", capa-multiaz,
-                   --PageSize, "100", --profile, "{{ aliyun_profile }}"]
-          register: _capa_ecs_gone
-          retries: 30
-          delay: 10
-          until: ((_capa_ecs_gone.stdout | default('{}') | from_json).Instances.Instance | default([]) | length) == 0
-          failed_when: false
+        - name: Mark every PVC for deletion (CSI reclaims NAS/disk via the node role)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            oc --kubeconfig {{ _own_kc | quote }} get pvc -A \
+              -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
+            | while read -r ns name; do
+                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" delete pvc "$name" --wait=false
+              done
+          args: { executable: /bin/bash }
+          delegate_to: ownership_target
+          changed_when: true
+        # A PVC that a Pod still mounts keeps the kubernetes.io/pvc-protection
+        # finalizer, so the delete above only marks it Terminating: the PV is
+        # never released, CSI DeleteVolume is never called, and the cloud disk
+        # outlives the cluster.  Deleting the consumers is safe here — the
+        # cluster is being destroyed — and it is what makes PVC-delete-first
+        # the primary path rather than a no-op deferring to a backstop that
+        # does not cover disks at all.
+        #
+        # Order matters: PVCs are deleted FIRST, above.  Do it the other way
+        # and the owning Deployment/StatefulSet recreates the Pod, which
+        # remounts the PVC and restores the finalizer.  With the PVC already
+        # Terminating a recreated Pod just stays Pending, so the PV drains.
+        #
+        # Observed 2026-09-06: a single 20Gi PVC held by one running Pod made
+        # the wait below run its full three minutes and leave the disk behind,
+        # Available and billing, with nothing in the teardown reporting it.
+        - name: Delete the Pods holding those PVCs, so pvc-protection can clear
+          ansible.builtin.shell: |
+            set -euo pipefail
+            oc --kubeconfig {{ _own_kc | quote }} get pvc -A \
+              -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' \
+            | sort -u \
+            | while read -r ns; do
+                [ -n "$ns" ] && oc --kubeconfig {{ _own_kc | quote }} -n "$ns" \
+                  delete pods --all --force --grace-period=0 --wait=false
+              done
+          args: { executable: /bin/bash }
+          delegate_to: ownership_target
+          changed_when: true
+        - name: Wait (bounded ~3m) for PVs to drain as CSI DeleteVolume completes
+          ansible.builtin.command: oc --kubeconfig {{ _own_kc | quote }} get pv -o name
+          delegate_to: ownership_target
+          register: _td_pv_left
           changed_when: false
-          when: (_capa_ecs_ids | default([])) | length > 0
+          retries: 18
+          delay: 10
+          until: _td_pv_left.rc == 0 and (_td_pv_left.stdout | trim | length) == 0
+    - name: Drain verified CAPI pools or explicitly recover registered ECS
+      ansible.builtin.include_tasks: ../tasks/ownership/release.yml
+      when: teardown_target in ['cluster', 'both'] and _own_capa | length > 0
 
     # ── 1. Cluster-stack teardown ────────────────────────────────────────
     - name: Delete cluster-stack
@@ -353,10 +249,11 @@
           register: _cluster_poll
           retries: 60
           delay: 30
-          # GetStack on a deleted stack returns rc!=0 — that is success.
-          until: _cluster_poll.rc != 0 or
-                 (_cluster_poll.stdout | from_json).Status in ['DELETE_COMPLETE']
-          failed_when: false
+          # Only an explicit StackNotFound or DELETE_COMPLETE confirms removal.
+          until: >-
+            (_cluster_poll.rc == 0 and (_cluster_poll.stdout | from_json).Status == 'DELETE_COMPLETE') or
+            (_cluster_poll.rc != 0 and 'StackNotFound' in (_cluster_poll.stderr | default('')))
+          failed_when: _cluster_poll.rc != 0 and 'StackNotFound' not in (_cluster_poll.stderr | default(''))
           changed_when: false
 
         # ── Worker boot image (Route B / P3-IMG.1): the re-stamped aliyun RHCOS
@@ -410,6 +307,7 @@
           vars:
             new_state:
               cluster_stack_id: ''
+              ownership: {}
               worker_boot_image_id: ''
               api_lb_endpoint: ''
               worker_sg: ''
@@ -776,9 +674,10 @@
           register: _mirror_poll
           retries: 60
           delay: 30
-          until: _mirror_poll.rc != 0 or
-                 (_mirror_poll.stdout | from_json).Status in ['DELETE_COMPLETE']
-          failed_when: false
+          until: >-
+            (_mirror_poll.rc == 0 and (_mirror_poll.stdout | from_json).Status == 'DELETE_COMPLETE') or
+            (_mirror_poll.rc != 0 and 'StackNotFound' in (_mirror_poll.stderr | default('')))
+          failed_when: _mirror_poll.rc != 0 and 'StackNotFound' not in (_mirror_poll.stderr | default(''))
           changed_when: false
 
         # ── Always delete the derived custom image (regardless of delete_mirror_snapshots) ──
@@ -1243,16 +1142,11 @@
           changed_when: false
           failed_when: false
 
-        # CAPA worker ECS are named caworkers-* (after the Machine), NOT
-        # cluster_name-*, so the name audit above misses them — check by tag.
-        - name: Audit — CAPA worker ECS still tagged openshift-worker-pool=capa-multiaz
-          ansible.builtin.command:
-            argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}",
-                   "--Tag.1.Key", openshift-worker-pool, "--Tag.1.Value", capa-multiaz,
-                   --PageSize, "100", --profile, "{{ aliyun_profile }}"]
-          register: _audit_capa_ecs
-          changed_when: false
-          failed_when: false
+        - name: Audit only the original infrastructure UID
+          ansible.builtin.include_tasks: ../tasks/ownership/check.yml
+          vars:
+            _own_allow_gone: true
+          when: teardown_target in ['cluster', 'both'] and _own_capa | length > 0
 
         - name: Audit — orphan SnapshotForImage (ISO + mirror-from-snap)
           ansible.builtin.command:
@@ -1293,9 +1187,7 @@
             _obs_ecs: >-
               {{ ((_audit_ecs.stdout | default('{}') | from_json).Instances.Instance | default([]))
                  | length }}
-            _obs_capa_workers: >-
-              {{ ((_audit_capa_ecs.stdout | default('{}') | from_json).Instances.Instance | default([]))
-                 | length }}
+            _obs_capa_workers: "{{ 'skipped' if teardown_target == 'mirror' else _own_present | length }}"
             _obs_orphans: >-
               {{ _audit_orphan.results
                  | map(attribute='stdout') | map('default', '{}', true) | map('from_json')
@@ -1405,7 +1297,7 @@
               │ cluster-stack ROS            │ {{ _exp_cluster_stack }}      │ {{ _obs_cluster_stack }}      │
               │ mirror-stack ROS             │ {{ _exp_mirror_stack }}      │ {{ _obs_mirror_stack }}      │
               │ ECS instances ({{ cluster_name }}-*)│ {{ _exp_ecs }}      │ {{ _obs_ecs }}      │
-              │ CAPA worker ECS (capa-multiaz)│ 0      │ {{ _obs_capa_workers }}      │
+              │ CAPA worker ECS (recorded UID)│ 0      │ {{ _obs_capa_workers }}      │
               │ SnapshotForImage orphans     │ {{ _exp_orphans }}      │ {{ _obs_orphans }}      │
               │ mirror data/system snapshots │ ≤{{ _exp_mirror_snaps }}     │ {{ _obs_mirror_snaps }}      │
               └──────────────────────────────┴────────┴────────┘

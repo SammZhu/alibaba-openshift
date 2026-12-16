@@ -1,0 +1,66 @@
+---
+- name: Identify the cluster on the same route used by installation
+  ansible.builtin.add_host:
+    name: ownership_target
+    ansible_connection: "{{ 'ssh' if jump_host_ip | default('') else 'local' }}"
+    ansible_host: "{{ jump_host_ip | default('') or 'localhost' }}"
+    ansible_user: root
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+    ansible_ssh_private_key_file: "{{ ssh_priv_key_file | default(omit) }}"
+
+- name: Select the installed kubeconfig without overwriting it
+  ansible.builtin.set_fact:
+    _own_kc: "{{ '/root/kubeconfig' if jump_host_ip | default('') else output_dir ~ '/auth/kubeconfig' }}"
+    _own_stack:
+      stack: "{{ cluster_stack_id }}"
+      mirror: "{{ mirror_stack_id }}"
+      region: "{{ region }}"
+      platform: "{{ cloud_platform }}"
+      vpc: "{{ mirror_vpc_id }}"
+      endpoint: "{{ api_lb_endpoint }}"
+      name: "{{ cluster_name }}"
+
+- name: Require a complete split installation
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - _own_stack.values() | select | list | length == _own_stack | length
+      - _own_stack.platform in ['public', 'apsara']
+
+- name: Read OpenShift ClusterVersion identity
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", get, clusterversion, version, -o, json]
+  delegate_to: ownership_target
+  register: _own_cv
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+
+- name: Match the installed cluster and its ROS state
+  ansible.builtin.assert:
+    that:
+      - _own_cv.rc | default(-1) == 0
+      - _live_id | length > 0
+      - _live_id == _expected
+      - _enrolling or pipeline_state.ownership.stack == _own_stack
+      - not _enrolling or not _prior or (_prior.stack == _own_stack and _prior.cluster_id == _live_id)
+    fail_msg: Refusing an unavailable, unregistered or different cluster. See docs/TEARDOWN.md.
+  vars:
+    _enrolling: "{{ _own_mode in ['install', 'enroll'] }}"
+    _prior: "{{ pipeline_state.ownership | default({}) }}"
+    _live_id: "{{ (_own_cv.stdout | from_json).spec.clusterID }}"
+    _expected: "{{ _live_id if _own_mode == 'install' else (ownership_confirm_cluster if _own_mode == 'enroll' else _prior.cluster_id) }}"
+  when: _own_mode != 'offline'
+
+- name: Validate explicit recovery only for a previously registered unavailable API
+  ansible.builtin.assert:
+    that:
+      - pipeline_state.ownership.stack == _own_stack
+      - pipeline_state.ownership.cluster_id | length > 0
+      - teardown_offline_cluster == pipeline_state.ownership.cluster_id
+      - >-
+        _own_cv.rc | default(-1) != 0 and
+        (_own_cv.stderr | default('') ~ ' ' ~ _own_cv.msg | default('')) is
+        search('(?i)connection refused|i/o timeout|no route to host|connection timed out')
+    fail_msg: Offline recovery requires a matching saved Cluster ID and a transport outage. Authorization errors never qualify.
+  when: _own_mode == 'offline'

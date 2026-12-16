@@ -1,0 +1,73 @@
+---
+- name: Revalidate the installation after confirmation
+  ansible.builtin.include_tasks: target.yml
+  vars:
+    _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
+
+- name: Read the worker chain again immediately before scaling
+  ansible.builtin.include_tasks: live.yml
+  vars:
+    _own_ns: "{{ _own_capa.namespace }}"
+  when: not _own_offline
+
+- name: Stop if the planned resources changed
+  ansible.builtin.assert:
+    that: _own_offline or _own_live == _own_capa
+
+- name: Check all cloud identities again before the first mutation
+  ansible.builtin.include_tasks: check.yml
+  vars:
+    _own_allow_gone: "{{ _own_offline }}"
+
+- name: Scale only the recorded MachineDeployment UIDs through CAPI
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, "{{ _own_capa.namespace }}", patch,
+           machinedeployments.cluster.x-k8s.io, "{{ item.key }}", --type=json, --patch-file=/dev/stdin]
+    stdin: >-
+      {{ [{'op': 'test', 'path': '/metadata/uid', 'value': item.value},
+          {'op': 'test', 'path': '/spec/clusterName', 'value': 'caworkers'},
+          {'op': 'replace', 'path': '/spec/replicas', 'value': 0}] | to_json }}
+  delegate_to: ownership_target
+  loop: "{{ _own_capa.pools | dict2items }}"
+  changed_when: true
+  when: not _own_offline
+
+- name: Wait for normal Machine and infrastructure finalization
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, "{{ _own_capa.namespace }}", get,
+           "{{ item }}", -l, cluster.x-k8s.io/cluster-name=caworkers, -o, json]
+  delegate_to: ownership_target
+  loop: [machines.cluster.x-k8s.io, alibabacloudmachines]
+  register: _own_left
+  changed_when: false
+  retries: 60
+  delay: 10
+  until: _own_left.rc == 0 and (_own_left.stdout | from_json)['items'] == []
+  when: not _own_offline
+
+- name: Recover only registered workers during explicit API outage recovery
+  ansible.builtin.include_tasks: offline.yml
+  loop: "{{ _own_present }}"
+  loop_control:
+    loop_var: _own_mid
+  when: _own_offline
+
+- name: Wait for the cloud to report no cluster UID matches
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}",
+           "--Tag.1.Key", k8s.io/cluster-api-cluster-uid, "--Tag.1.Value", "{{ _own_capa.uid }}", --PageSize, "100"]
+  register: _own_remaining
+  changed_when: false
+  no_log: true
+  retries: 30
+  delay: 10
+  until: _own_remaining.rc == 0 and (_own_remaining.stdout | from_json).TotalCount == 0 and (_own_remaining.stdout | from_json).Instances.Instance == []
+
+- name: Verify every original ID and machine UID disappeared
+  ansible.builtin.include_tasks: proof.yml
+  vars:
+    _own_vpc: "{{ mirror_vpc_id }}"
+    _own_expect_gone: true
+  loop: "{{ _own_capa.workers.keys() | list }}"
+  loop_control:
+    loop_var: _own_mid

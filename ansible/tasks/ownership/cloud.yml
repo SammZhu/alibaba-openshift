@@ -1,0 +1,35 @@
+---
+- name: Read the first ECS page for the recorded cluster UID
+  ansible.builtin.command:
+    argv: "{{ _own_query + ['--PageNumber', '1'] }}"
+  delegate_to: local
+  environment: "{{ cloud_env | default({}) }}"
+  changed_when: false
+  register: _own_page
+  no_log: true
+
+- name: Limit pagination to the independently recorded worker count
+  ansible.builtin.assert:
+    that:
+      - (_own_page.stdout | from_json).TotalCount is integer
+      - _total | int >= 0 and _total | int <= _own_capa.workers | length
+  vars:
+    _total: "{{ (_own_page.stdout | from_json).TotalCount }}"
+
+- name: Read all remaining ECS pages before making a decision
+  ansible.builtin.command:
+    argv: "{{ _own_query + ['--PageNumber', item | string] }}"
+  loop: "{{ range(2, ((_total | int + 99) // 100) + 1) | list }}"
+  vars:
+    _total: "{{ (_own_page.stdout | from_json).TotalCount }}"
+  delegate_to: local
+  environment: "{{ cloud_env | default({}) }}"
+  changed_when: false
+  register: _own_more
+  no_log: true
+
+- name: Require exact UID, region, namespace, VPC, instance ID and complete pages
+  ansible.builtin.set_fact:
+    _own_present: >-
+      {{ ([_own_page.stdout] + (_own_more.results | map(attribute='stdout') | list))
+         | map('from_json') | list | verify_pages(_own_capa, region, mirror_vpc_id) }}

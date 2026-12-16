@@ -348,18 +348,23 @@ oc whoami --show-console
 
 ## 6. 拆除
 
+仅限专用集群。先按[销毁手册](../TEARDOWN.md)核对身份、刷新 Worker 记录并备份数据。
+以下命令在 `ansible/` 内执行。首次运行请在选定命令末尾追加 `-e teardown_plan_only=true`。
+正式执行将清理集群范围的服务和存储，并要求交互确认。
+
+
 拆除永远是显式的,不包含在任何一键入口里。
 
 ```bash
 # 只拆集群,保留 mirror(下次重建省掉一两个小时)
 ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
-  -e teardown_target=cluster -e teardown_confirmed=true
+  -e teardown_target=cluster
 ```
 
 ```bash
 # 全部拆掉
 ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
-  -e teardown_target=both -e teardown_confirmed=true
+  -e teardown_target=both
 ```
 
 **OSS 镜像内容和 mirror 数据盘快照会保留。** 常规重建保留 mirror-build 步骤，

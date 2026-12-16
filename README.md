@@ -193,11 +193,29 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-sync.yml
 # Worker plane (CAPA + CSI), order 08a → 08 → 10 → 12:
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-post.yml
 
-# Cluster rebuild only (mirror survives, ~30 min faster):
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml \
-  -e teardown_target=cluster -e teardown_confirmed=true
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/site.yml   # or site-agent.yml
 ```
+
+### Before removing a split cluster
+
+Phase 07 records the OpenShift Cluster ID and stack details in `ansible/state.yml`.
+Phase 12 records verified pool UIDs and ECS IDs. For older installs or after
+worker replacement, follow [registration and recovery](docs/TEARDOWN.md) first.
+Pause autoscaling and other writers, back up data and review this read-only plan.
+
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e teardown_target=cluster -e teardown_plan_only=true
+```
+
+Only on a dedicated cluster, confirm the stack IDs, VPC, cluster and worker list.
+The following command prompts before **cluster-wide** LoadBalancer, PVC and
+consumer cleanup, CAPI scale-down and stack deletion. The mirror stays up.
+
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e teardown_target=cluster
+```
+
+Use the original installation path to rebuild. See [worker smoke tests](docs/CAPA-SMOKE.md)
+and [combined acceptance](docs/PLATFORM-REGRESSION.md) for isolated validation.
 
 > `site.yml` drives `00 → 07`; `site-agent.yml` drives the ABI variant
 > (`00 → 03/04/05 → 06 → 06a → 06b → 07`). Full step-by-step, prerequisites and

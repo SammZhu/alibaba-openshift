@@ -1,5 +1,10 @@
 # CAPA Smoke Test Runbook
 
+> For current installations use [the isolated Ansible smoke test](#current-smoke).
+> Sections 1–8 describe historical experiments. Do not run those default-namespace
+> examples or use them to clean up a current installation.
+
+
 Operational reference for verifying the Cluster API Provider for Alibaba
 Cloud (CAPA) controller deployment into an installed OpenShift cluster.
 Distilled from the P1-CAPA verification run on 2026-06-01.
@@ -332,39 +337,47 @@ oc get crd alibabacloudclusters.infrastructure.cluster.x-k8s.io -o json \
 
 ---
 
-## 9. PR2 — behavioural smoke, automated (`09-capa-smoke.yml`)
+<a id="current-smoke"></a>
+## 9. Isolated behavioural smoke
 
-PR2 hardens the **delete path** to the CAPI contract and ships a *reusable,
-operator-driven* smoke that drives the jump host over SSH. Run it against any
-controller build by passing the image:
+Run only on a dedicated installed cluster after [post-install](POST-INSTALL.md)
+and [identity registration](TEARDOWN.md). This changes the active controller
+image and creates billable ECS instances. Use the original operator and inventory.
+The normal acceptance entry is [platform regression](PLATFORM-REGRESSION.md).
 
-```bash
-# On the operator box (RHEL 8), from the repo root:
-ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml \
-  -e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.6
+Public cloud, from the repository root, using the pinned controller image
+
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml
 ```
 
-The playbook is self-contained: play 1 (`hosts: local`) auto-discovers the
-jump host, a master security group, a Rocky public image, the VSwitch/zone and
-the operator AK/SK from `ansible/state.yml`, then `add_host`s the jump host;
-play 2 (`hosts: jumphost`) sets the controller image, installs the CAPI core
-CRDs if missing, crafts the `Cluster`/`Machine` + `AlibabaCloud*` chain, patches
-the OwnerRefs, and runs the two behavioural cases. It always cleans up (sweeps
-smoke ECS via aliyun, then `oc delete --wait`).
+On Apsara supply the actual 08b build available in the mirror. For the
+current combination the command is
 
-### 9.1 What it asserts
-
-| # | Behaviour | Success criterion |
-|---|---|---|
-| **#27** | terminal failure recording | Delete the ECS out-of-band (aliyun, on the operator) while the Machine is Ready → controller observes the instance is gone → sets `status.failureReason=InstanceDisappeared` (CAPI terminal-failure contract), no requeue storm. |
-| **#26** | wait-for-terminated finalizer | `oc delete --wait=false` the AlibabaCloudMachine → finalizer is **HELD** while the ECS still exists, and the object only disappears **after** the ECS is actually terminated. No orphan billable ECS behind a "deleted" Machine. |
-
-Live result (2026-06-06, `v0.1.6`): both PASS, `failed=0`.
-
+```sh
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/09-capa-smoke.yml -e capa_smoke_image=quay.io/samzhu/openshift-capi-alicloud:v0.1.25-apsara
 ```
-TASK [#27 PASS] ✓ status.failureReason=InstanceDisappeared on i-0jl9bskdaq4mykbck5pb
-TASK [#26 PASS] ✓ finalizer held until ECS gone, then object released
-```
+
+Use a supported `smoke_image` (ECS image ID) and `smoke_instance_type` if
+the defaults are unavailable. Verify the deployed controller digest afterwards.
+Rerun Phase 08 with the original configuration if you changed controller builds.
+
+### 9.1 Expected results and recovery
+
+Each case creates its own generated namespace and records its UID. Both require
+matching machine and infrastructure cluster UID tags, namespace, region, VPC,
+provider ID and ECS ID. The operator queries separately by machine UID and ID.
+
+- #27 releases only the verified test instance and checks for
+  `InstanceDisappeared` after cloud disappearance.
+- #26 requests deletion with machine UID and resourceVersion preconditions,
+  observes the pending finalizer, then checks for both cloud and CR disappearance.
+
+Only a successful case deletes its namespace with a UID precondition.
+On failure retain the printed namespace and UID, check the Machine, infrastructure
+UIDs, both ECS lookups and billing. Do not sweep by name, remove finalizers or
+repeat the test until the run has been accounted for. Earlier versions' live
+results below do not validate this new procedure.
 
 ### 9.2 Two controller fixes this smoke flushed out
 
