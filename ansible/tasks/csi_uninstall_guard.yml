@@ -5,4 +5,11 @@
       - _driver.metadata.uid == csi_confirm_uid
       - not _driver.spec.disk.enabled and not _driver.spec.nas.enabled
       - _driver.status.observedGeneration == _driver.metadata.generation
-      - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1
+      - _driver.metadata.deletionTimestamp is not defined
+      - "'csi.alibabacloud.com/storage-protection' in _driver.metadata.finalizers"
+      - _driver.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']
+      - _driver.status.conditions | selectattr('type', 'equalto', 'Progressing') | map(attribute='status') | list == ['False']
+      - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | map(attribute='status') | list == ['False']
+
+- name: Check live backend resources before uninstall
+  ansible.builtin.include_tasks: csi_absent.yml

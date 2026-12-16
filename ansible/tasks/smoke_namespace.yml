@@ -1,0 +1,27 @@
+---
+- name: Allocate an isolated namespace for this smoke run
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", create, -f, "-", -o, json]
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'Namespace',
+          'metadata': {'generateName': smoke_prefix ~ '-', 'labels': {'smoke.alibabacloud.com/phase': smoke_prefix}}} | to_json }}
+  register: _smoke_created
+  changed_when: true
+
+- name: Bind this run to the server-assigned name and UID
+  ansible.builtin.set_fact:
+    _smoke_name: "{{ (_smoke_created.stdout | from_json).metadata.name }}"
+    _smoke_uid: "{{ (_smoke_created.stdout | from_json).metadata.uid }}"
+    _smoke_objects: []
+
+- name: Validate the new namespace before use
+  ansible.builtin.assert:
+    that:
+      - _smoke_name is match('^' ~ smoke_prefix ~ '-[a-z0-9]+$')
+      - _smoke_name == (_smoke_created.stdout | from_json).metadata.name
+      - _smoke_uid == (_smoke_created.stdout | from_json).metadata.uid
+      - _smoke_uid | length > 0
+
+- name: Record the namespace for recovery on failure
+  ansible.builtin.debug:
+    msg: "Run {{ _smoke_name }} UID {{ _smoke_uid }}. On failure retain for inspection. See docs/POST-INSTALL.md."

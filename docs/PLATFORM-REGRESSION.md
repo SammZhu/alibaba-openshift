@@ -80,7 +80,7 @@ v0.1.26 另需人工复核[控制器归属记录](PLATFORM-VERSIONS.md#从旧组
 | 防止伪造 | 服务端 dry-run 提交保留标签，必须收到身份标签专用拒绝原因。普通权限错误不算通过。缩容后两种 ECS 查询均返回零个实例，Kubernetes 对象也已退出。 |
 | CSI 数据 | 原卷写入本轮标识并同步，快照 readyToUse 后修改原卷。恢复卷读到修改前的标识，两个 PV 使用不同的 volumeHandle。 |
 | 驱动停用 | 磁盘开关关闭后，本代 Degraded 必须精确指向测试 PV。CSIDriver、控制器、节点插件及保护 finalizer 仍在，恢复卷仍可读。 |
-| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 使用模拟客户端覆盖。 |
+| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 和 TestDelayedRetirement 使用模拟客户端覆盖。 |
 | 恢复与清理 | 同一 UID 的开关恢复，observedGeneration 追平，Available 为 True，Degraded 为 False。临时池、命名空间、PV 和快照内容退出。 |
 
 原有 `13-csi-smoke.yml` 单独覆盖裸块卷和可选 NAS，按[安装后指南](POST-INSTALL.md)在本轮清理后另行执行。
@@ -124,4 +124,5 @@ oc --kubeconfig /root/kubeconfig -n "$RUN_ID" get pvc,pod,volumesnapshot
 ```sh
 python3 scripts/platform_regression_test.py
 python3 scripts/csi_lifecycle_test.py
+python3 scripts/p1_maintenance_test.py
 ```

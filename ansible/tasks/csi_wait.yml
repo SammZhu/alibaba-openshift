@@ -1,13 +1,34 @@
 ---
-- name: Wait for the current generation to reconcile
+- name: Require the requested backend configuration and original owner
+  ansible.builtin.assert:
+    that:
+      - (_csi_owner.stdout | trim == '') or (_csi_owner.stdout | from_json).metadata.uid == _expected_cr.metadata.uid
+      - _expected_cr.spec.disk.enabled == (csi_disk_enabled | default(true) | bool)
+      - _expected_cr.spec.nas.enabled == (csi_nas_enabled | default(true) | bool and nas_available | default(true) | bool)
+
+- name: Wait for actual readiness of the applied generation
   ansible.builtin.command:
     argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, alibabacloudcsidriver, cluster, -o, json]
   register: _switch_status
   changed_when: false
   until:
+    - _switch_status.rc == 0
+    - _live.metadata.uid == _expected_cr.metadata.uid
+    - _live.metadata.generation == _expected_cr.metadata.generation
+    - _live.metadata.deletionTimestamp is not defined
+    - "'csi.alibabacloud.com/storage-protection' in (_live.metadata.finalizers | default([]))"
     - _live.status.observedGeneration | default(-1) == _live.metadata.generation
-    - _live.status.conditions | default([]) | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1
-  retries: "{{ csi_lifecycle_retries | default(24) }}"
-  delay: 5
+    - _conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']
+    - _conditions | selectattr('type', 'equalto', 'Progressing') | map(attribute='status') | list == ['False']
+    - _conditions | selectattr('type', 'equalto', 'Degraded') | map(attribute='status') | list == ['False']
+  retries: "{{ [1, csi_lifecycle_retries | default(60) | int] | max }}"
+  delay: "{{ csi_lifecycle_delay | default(5) }}"
   vars:
     _live: "{{ _switch_status.stdout | from_json }}"
+    _conditions: "{{ _live.status.conditions | default([]) }}"
+
+- name: Verify disabled backends have actually exited
+  ansible.builtin.include_tasks: csi_absent.yml
+  vars:
+    _driver: "{{ _switch_status.stdout | from_json }}"
+  when: not _expected_cr.spec.disk.enabled or not _expected_cr.spec.nas.enabled

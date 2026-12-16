@@ -21,9 +21,7 @@
 #                ran the SC is skipped and the PVC stays Pending. Reported but does
 #                NOT fail the play. Disable with -e csi_smoke_nas=false.
 #
-# Real cloud disks and a NAS filesystem ARE created and then deleted. The block in
-# `always:` tears everything down (namespace + wait for finalizers) so a re-run is
-# clean and no orphaned cloud resources are left.
+# Successful runs clean up by namespace UID. Failures retain billable resources for inspection.
 #
 # Run AFTER site-post (08 applied the CSI operator + CR; #32-34):
 #   ansible-playbook -i ansible/inventory.yml ansible/playbooks/13-csi-smoke.yml
@@ -66,7 +64,6 @@
     # NOT be self-referential: "{{ kubeconfig_file | default(...) }}" recurses when
     # the var is not passed via -e (observed 2026-06-14).
     kubeconfig_file: /root/kubeconfig
-    ns: csi-smoke
     # Air-gap-safe: the openshift/tools imagestream is populated from the mirrored
     # release payload, so it is present on any OpenShift cluster without extra mirroring.
     csi_smoke_image: "image-registry.openshift-image-registry.svc:5000/openshift/tools:latest"
@@ -108,12 +105,12 @@
     # converts it and the response unmarshals cleanly.  Not restated as fact.
     csi_smoke_snapshot: true
     # Set true to keep the smoke namespace even on success (for debugging).  A
-    # required failure keeps it regardless — see "keep the namespace" below.
+    # required failure keeps it regardless — inspect the recorded namespace and UID.
     csi_smoke_keep_ns: false
-    _csi_keep_ns: "{{ csi_smoke_keep_ns | default(false) | bool }}"
     nas_wait_timeout: 120s
   tasks:
-    - block:
+    - name: Run isolated CSI acceptance
+      block:
         # ── resolve a node-pullable image ──────────────────────────────────
         # The default csi_smoke_image points at the in-cluster image registry, but
         # the node CRI resolves DNS via the cloud VPC resolver and cannot resolve
@@ -188,72 +185,23 @@
               with the volume already attached, which reads like a storage
               failure.  Pass one explicitly: -e csi_smoke_image=<ref>.
 
-        # ── namespace ──────────────────────────────────────────────────────
-        # A previous failure deliberately leaves this namespace behind for triage,
-        # so start by removing it: reusing those objects means the run reports on
-        # PVCs and Pods from an earlier attempt — which is exactly what happened
-        # once the provisioning fix landed (the old PVCs bound fine, while the
-        # old Pods were still stuck on an image pull, and the smoke "failed" on
-        # stale evidence).  Keep the wait: PV finalizers hold the namespace.
-        # An unready snapshot's finalizers otherwise hold the namespace until the
-        # delete times out, reporting a failure unrelated to what is being tested.
-        - name: Release snapshots that would block the namespace delete
-          ansible.builtin.include_tasks: ../tasks/release_stuck_snapshots.yml
+        - name: Allocate a unique smoke namespace
+          ansible.builtin.include_tasks: ../tasks/smoke_namespace.yml
           vars:
-            rss_ns: "{{ ns }}"
-
-        # Deleting the namespace means deleting its PVCs, which means detaching
-        # and deleting real cloud disks — slower here than on the public cloud,
-        # and slower still when the driver has restarted and the calls are being
-        # retried.  A blocking delete with a fixed timeout reported failure while
-        # the namespace was in fact still going away, and did go away moments
-        # later.  Issue the delete, then wait for it to actually be gone.
-        - name: Remove any smoke namespace left over from a previous run
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, namespace, "{{ ns }}",
-                   --ignore-not-found, "--wait=false"]
-          changed_when: true
-
-        - name: Wait for the old smoke namespace to go
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", get, namespace, "{{ ns }}",
-                   -o, "jsonpath={.status.phase}"]
-          register: _ns_gone
-          changed_when: false
-          failed_when: false
-          retries: "{{ csi_smoke_ns_delete_retries | default(60) }}"
-          delay: 10
-          until: _ns_gone.rc != 0
-
-        - name: "13 — the old smoke namespace will not go away"
-          ansible.builtin.assert:
-            that: _ns_gone.rc != 0
-            fail_msg: >-
-              {{ ns }} is still {{ _ns_gone.stdout | default('present') }} after
-              waiting.  Something in it still holds a finalizer — check
-              `oc -n {{ ns }} get pvc,pod,volumesnapshot` and the CSI controller
-              logs, since a crashed driver stops volumes being detached and
-              deleted.
-
-        - name: Create smoke namespace
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", create, namespace, "{{ ns }}"]
-          # NOT `_ns`: 14 and 15 both use `_ns` as a play var, and this registered
-          # value would outrank theirs for the rest of the run — `oc delete ns
-          # <this whole dict>`.  See the comment in 08 on the same hazard.
-          register: _csi_ns_create
-          changed_when: _csi_ns_create.rc == 0
-          failed_when: _csi_ns_create.rc != 0 and 'AlreadyExists' not in _csi_ns_create.stderr
+            smoke_prefix: csi-smoke
 
         # ── [disk-fs] RWO Filesystem PVC + writer Pod ──────────────────────
-        - name: "[disk-fs] apply PVC + writer Pod"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-          args:
-            stdin: |
+        - name: "[disk-fs] create PVC + writer Pod"
+          ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+          loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+          loop_control:
+            loop_var: smoke_object
+            label: "{{ smoke_object.metadata.name }}"
+          vars:
+            _smoke_manifest: |
               apiVersion: v1
               kind: PersistentVolumeClaim
-              metadata: { name: disk-fs, namespace: {{ ns }} }
+              metadata: { name: disk-fs, namespace: {{ _smoke_name }} }
               spec:
                 accessModes: [ReadWriteOnce]
                 storageClassName: {{ disk_fs_sc }}
@@ -261,29 +209,28 @@
               ---
               apiVersion: v1
               kind: Pod
-              metadata: { name: disk-fs-writer, namespace: {{ ns }} }
+              metadata: { name: disk-fs-writer, namespace: {{ _smoke_name }} }
               spec:
                 restartPolicy: Never
                 containers:
                   - name: w
                     image: {{ csi_smoke_image }}
-                    command: ["/bin/sh","-c","echo csi-smoke-disk-fs > /data/hello.txt && sync && sleep 3600"]
+                    command: ["/bin/sh","-c","echo csi-smoke-disk-fs-{{ _smoke_uid }} > /data/hello.txt && sync && sleep 3600"]
                     volumeMounts: [{ name: v, mountPath: /data }]
                 volumes:
                   - name: v
                     persistentVolumeClaim: { claimName: disk-fs }
-          changed_when: true
 
         - name: "[disk-fs] wait Pod Ready (binds the WaitForFirstConsumer PVC)"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", wait, --for=condition=Ready, pod/disk-fs-writer, "--timeout={{ wait_timeout }}"]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", wait, --for=condition=Ready, pod/disk-fs-writer, "--timeout={{ wait_timeout }}"]
           register: _diskfs_wait
           changed_when: false
           failed_when: false
 
         - name: "[disk-fs] read the file back"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", exec, disk-fs-writer, --, cat, /data/hello.txt]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", exec, disk-fs-writer, --, cat, /data/hello.txt]
           register: _diskfs_cat
           changed_when: false
           failed_when: false
@@ -304,7 +251,7 @@
           ansible.builtin.shell: |
             set -o pipefail
             export KUBECONFIG='{{ kubeconfig_file }}'
-            node=$(oc -n '{{ ns }}' get pod disk-fs-writer -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+            node=$(oc -n '{{ _smoke_name }}' get pod disk-fs-writer -o jsonpath='{.spec.nodeName}' 2>/dev/null)
             [ -z "$node" ] && { echo "node=unknown"; exit 0; }
             if oc get --raw "/api/v1/nodes/$node/proxy/healthz" >/dev/null 2>&1; then
               echo "node=$node kubelet=ok"
@@ -333,17 +280,20 @@
 
         - name: "[disk-fs] record result"
           ansible.builtin.set_fact:
-            r_disk_fs: "{{ (_diskfs_wait.rc == 0) and ('csi-smoke-disk-fs' in _diskfs_cat.stdout) }}"
+            r_disk_fs: "{{ (_diskfs_wait.rc == 0) and (('csi-smoke-disk-fs-' ~ _smoke_uid) in _diskfs_cat.stdout) }}"
 
         # ── [disk-block] Block volumeMode PVC + Pod with volumeDevices ─────
-        - name: "[disk-block] apply Block PVC + Pod"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-          args:
-            stdin: |
+        - name: "[disk-block] create Block PVC + Pod"
+          ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+          loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+          loop_control:
+            loop_var: smoke_object
+            label: "{{ smoke_object.metadata.name }}"
+          vars:
+            _smoke_manifest: |
               apiVersion: v1
               kind: PersistentVolumeClaim
-              metadata: { name: disk-block, namespace: {{ ns }} }
+              metadata: { name: disk-block, namespace: {{ _smoke_name }} }
               spec:
                 accessModes: [ReadWriteOnce]
                 volumeMode: Block
@@ -352,7 +302,7 @@
               ---
               apiVersion: v1
               kind: Pod
-              metadata: { name: disk-block-user, namespace: {{ ns }} }
+              metadata: { name: disk-block-user, namespace: {{ _smoke_name }} }
               spec:
                 restartPolicy: Never
                 containers:
@@ -363,11 +313,10 @@
                 volumes:
                   - name: v
                     persistentVolumeClaim: { claimName: disk-block }
-          changed_when: true
 
         - name: "[disk-block] wait Pod Ready (raw block device attached)"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", wait, --for=condition=Ready, pod/disk-block-user, "--timeout={{ wait_timeout }}"]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", wait, --for=condition=Ready, pod/disk-block-user, "--timeout={{ wait_timeout }}"]
           register: _diskblk_wait
           changed_when: false
           failed_when: false
@@ -378,35 +327,40 @@
 
         # ── [snapshot] snapshot the disk-fs PVC, restore, verify data ──────
         - name: "[snapshot] create VolumeSnapshot of disk-fs"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-          args:
-            stdin: |
+          ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+          loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+          loop_control:
+            loop_var: smoke_object
+            label: "{{ smoke_object.metadata.name }}"
+          vars:
+            _smoke_manifest: |
               apiVersion: snapshot.storage.k8s.io/v1
               kind: VolumeSnapshot
-              metadata: { name: disk-fs-snap, namespace: {{ ns }} }
+              metadata: { name: disk-fs-snap, namespace: {{ _smoke_name }} }
               spec:
                 volumeSnapshotClassName: {{ snap_class }}
                 source: { persistentVolumeClaimName: disk-fs }
-          changed_when: true
 
           when: csi_smoke_snapshot | default(true) | bool
         - name: "[snapshot] wait readyToUse=true"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", wait, "--for=jsonpath={.status.readyToUse}=true", volumesnapshot/disk-fs-snap, "--timeout={{ wait_timeout }}"]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", wait, "--for=jsonpath={.status.readyToUse}=true", volumesnapshot/disk-fs-snap, "--timeout={{ wait_timeout }}"]
           register: _snap_wait
           changed_when: false
           failed_when: false
 
           when: csi_smoke_snapshot | default(true) | bool
         - name: "[snapshot] restore PVC from snapshot + reader Pod"
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-          args:
-            stdin: |
+          ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+          loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+          loop_control:
+            loop_var: smoke_object
+            label: "{{ smoke_object.metadata.name }}"
+          vars:
+            _smoke_manifest: |
               apiVersion: v1
               kind: PersistentVolumeClaim
-              metadata: { name: disk-fs-restore, namespace: {{ ns }} }
+              metadata: { name: disk-fs-restore, namespace: {{ _smoke_name }} }
               spec:
                 accessModes: [ReadWriteOnce]
                 storageClassName: {{ disk_fs_sc }}
@@ -418,7 +372,7 @@
               ---
               apiVersion: v1
               kind: Pod
-              metadata: { name: disk-fs-restore-reader, namespace: {{ ns }} }
+              metadata: { name: disk-fs-restore-reader, namespace: {{ _smoke_name }} }
               spec:
                 restartPolicy: Never
                 containers:
@@ -429,7 +383,6 @@
                 volumes:
                   - name: v
                     persistentVolumeClaim: { claimName: disk-fs-restore }
-          changed_when: true
           # Both conditions, as a list.  These were two separate `when:` keys —
           # YAML keeps the last, so the rc guard was silently discarded and the
           # restore ran against a snapshot that never became ready.
@@ -438,7 +391,7 @@
             - _snap_wait.rc == 0
         - name: "[snapshot] wait restore reader Ready"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", wait, --for=condition=Ready, pod/disk-fs-restore-reader, "--timeout={{ wait_timeout }}"]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", wait, --for=condition=Ready, pod/disk-fs-restore-reader, "--timeout={{ wait_timeout }}"]
           register: _restore_wait
           changed_when: false
           failed_when: false
@@ -450,7 +403,7 @@
             - _snap_wait.rc == 0
         - name: "[snapshot] verify the pre-snapshot file survived"
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", exec, disk-fs-restore-reader, --, cat, /data/hello.txt]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", exec, disk-fs-restore-reader, --, cat, /data/hello.txt]
           register: _restore_cat
           changed_when: false
           failed_when: false
@@ -462,19 +415,22 @@
             - _snap_wait.rc == 0
         - name: "[snapshot] record result"
           ansible.builtin.set_fact:
-            r_snapshot: "{{ (_snap_wait.rc == 0) and (_restore_wait.rc | default(1) == 0) and ('csi-smoke-disk-fs' in (_restore_cat.stdout | default(''))) }}"
+            r_snapshot: "{{ (_snap_wait.rc == 0) and (_restore_wait.rc | default(1) == 0) and (('csi-smoke-disk-fs-' ~ _smoke_uid) in (_restore_cat.stdout | default(''))) }}"
 
         # ── [nas-rwx] RWX PVC shared across two Pods ───────────────────────
           when: csi_smoke_snapshot | default(true) | bool
-        - name: "[nas-rwx] apply RWX PVC + writer + reader Pods"
+        - name: "[nas-rwx] create RWX PVC + writer + reader Pods"
           when: csi_smoke_nas | default(true) | bool
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-          args:
-            stdin: |
+          ansible.builtin.include_tasks: ../tasks/smoke_create.yml
+          loop: "{{ _smoke_manifest | from_yaml_all | list }}"
+          loop_control:
+            loop_var: smoke_object
+            label: "{{ smoke_object.metadata.name }}"
+          vars:
+            _smoke_manifest: |
               apiVersion: v1
               kind: PersistentVolumeClaim
-              metadata: { name: nas-rwx, namespace: {{ ns }} }
+              metadata: { name: nas-rwx, namespace: {{ _smoke_name }} }
               spec:
                 accessModes: [ReadWriteMany]
                 storageClassName: {{ nas_sc }}
@@ -482,13 +438,13 @@
               ---
               apiVersion: v1
               kind: Pod
-              metadata: { name: nas-writer, namespace: {{ ns }} }
+              metadata: { name: nas-writer, namespace: {{ _smoke_name }} }
               spec:
                 restartPolicy: Never
                 containers:
                   - name: w
                     image: {{ csi_smoke_image }}
-                    command: ["/bin/sh","-c","echo csi-smoke-nas-rwx > /data/shared.txt && sync && sleep 3600"]
+                    command: ["/bin/sh","-c","echo csi-smoke-nas-rwx-{{ _smoke_uid }} > /data/shared.txt && sync && sleep 3600"]
                     volumeMounts: [{ name: v, mountPath: /data }]
                 volumes:
                   - name: v
@@ -496,7 +452,7 @@
               ---
               apiVersion: v1
               kind: Pod
-              metadata: { name: nas-reader, namespace: {{ ns }} }
+              metadata: { name: nas-reader, namespace: {{ _smoke_name }} }
               spec:
                 restartPolicy: Never
                 containers:
@@ -507,12 +463,11 @@
                 volumes:
                   - name: v
                     persistentVolumeClaim: { claimName: nas-rwx }
-          changed_when: true
 
         - name: "[nas-rwx] wait both Pods Ready"
           when: csi_smoke_nas | default(true) | bool
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", wait, --for=condition=Ready, pod/nas-writer, pod/nas-reader, "--timeout={{ nas_wait_timeout }}"]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", wait, --for=condition=Ready, pod/nas-writer, pod/nas-reader, "--timeout={{ nas_wait_timeout }}"]
           register: _nas_wait
           changed_when: false
           failed_when: false
@@ -520,14 +475,14 @@
         - name: "[nas-rwx] reader reads what the writer wrote (shared volume)"
           when: csi_smoke_nas | default(true) | bool
           ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ ns }}", exec, nas-reader, --, cat, /data/shared.txt]
+            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", exec, nas-reader, --, cat, /data/shared.txt]
           register: _nas_cat
           changed_when: false
           failed_when: false
 
         - name: "[nas-rwx] record result"
           ansible.builtin.set_fact:
-            r_nas_rwx: "{{ csi_smoke_nas | default(true) | bool and (_nas_wait.rc | default(1) == 0) and ('csi-smoke-nas-rwx' in (_nas_cat.stdout | default(''))) }}"
+            r_nas_rwx: "{{ csi_smoke_nas | default(true) | bool and (_nas_wait.rc | default(1) == 0) and (('csi-smoke-nas-rwx-' ~ _smoke_uid) in (_nas_cat.stdout | default(''))) }}"
 
         # ── report ─────────────────────────────────────────────────────────
         - name: CSI live smoke report
@@ -541,17 +496,9 @@
                       ~ '\n!! Usual cause on ABI nodes: pending kubelet-serving CSRs (see 08).') }}
               [disk-fs]    RWO Filesystem PVC + write/read ....... {{ 'PASS' if r_disk_fs | default(false) else 'FAIL' }}   (required)
               [disk-block] Block volumeMode raw device ........... {{ 'PASS' if r_disk_block | default(false) else 'FAIL' }}   (required)
-              [snapshot]   VolumeSnapshot → restore → data kept .. {{ 'PASS' if r_snapshot | default(false) else ('SKIP' if not (csi_smoke_snapshot | default(true) | bool) else 'FAIL') }}   {{ '(required)' if (csi_smoke_snapshot | default(true) | bool) else '(disabled — known upstream defect)' }}
+              [snapshot]   VolumeSnapshot → restore → data kept .. {{ 'PASS' if r_snapshot | default(false) else ('SKIP' if not (csi_smoke_snapshot | default(true) | bool) else 'FAIL') }}   {{ '(required)' if (csi_smoke_snapshot | default(true) | bool) else '(disabled by configuration)' }}
               [nas-rwx]    RWX shared across two Pods ............ {{ 'PASS' if r_nas_rwx | default(false) else ('SKIP' if not (csi_smoke_nas | default(true) | bool) else 'FAIL') }}   (soft)
               ==================================
-
-        - name: "13 — keep the namespace when a required test failed"
-          ansible.builtin.set_fact:
-            _csi_keep_ns: >-
-              {{ (csi_smoke_keep_ns | default(false) | bool)
-                 or not (r_disk_fs | default(false))
-                 or not (r_disk_block | default(false))
-                 or ((csi_smoke_snapshot | default(true) | bool) and not (r_snapshot | default(false))) }}
 
         - name: "[nas-rwx] note when NAS soft-check failed"
           ansible.builtin.debug:
@@ -562,7 +509,7 @@
               filesystem-mode NAS StorageClass ({{ nas_sc }}) from the cluster
               vpc/vSwitch/zone. Check: `oc get sc {{ nas_sc }} -o yaml` (does it have
               volumeAs=filesystem + vpcId/vSwitchId/zoneId?), then
-              `oc -n {{ ns }} describe pvc nas-rwx` and the csi-nas-controller logs
+              `oc -n {{ _smoke_name }} describe pvc nas-rwx` and the csi-nas-controller logs
               in kube-system. If the SC is missing, state.yml lacked the network IDs
               when 08 ran (the apply task is gated on them too).
           when:
@@ -575,33 +522,11 @@
               - r_disk_fs | default(false)
               - r_disk_block | default(false)
               - (r_snapshot | default(false)) or not (csi_smoke_snapshot | default(true) | bool)
-            fail_msg: "A required CSI storage test FAILED — see the report and `oc -n {{ ns }} get pvc,pod,volumesnapshot`."
+            fail_msg: "A required CSI storage test FAILED — see the report and `oc -n {{ _smoke_name }} get pvc,pod,volumesnapshot`."
             success_msg: "Required CSI storage tests PASSED (disk-fs, disk-block{{ ', snapshot' if (csi_smoke_snapshot | default(true) | bool) else '; snapshot disabled' }}).{{ ' NAS RWX also PASSED.' if r_nas_rwx | default(false) else ' NAS RWX is a soft check (see note).' }}"
 
-      always:
-        # Keep the evidence when something failed.  Cleaning up unconditionally
-        # deleted the namespace the failure message tells you to inspect, so the
-        # only way to see why a test failed was to reproduce it by hand.
-        - name: "cleanup — keeping the namespace for triage (a required test failed)"
-          ansible.builtin.debug:
-            msg: >-
-              {{ ns }} left in place. Inspect with:
-                oc -n {{ ns }} get pvc,pod,volumesnapshot
-                oc -n {{ ns }} describe pvc
-                oc -n kube-system logs deploy/csi-disk-controller --all-containers --tail=100
-              Delete it when done:  oc delete namespace {{ ns }}
-          when: _csi_keep_ns
-
-        - name: cleanup — release snapshots that would block the delete
-          ansible.builtin.include_tasks: ../tasks/release_stuck_snapshots.yml
+        - name: Clean up only a successful non-retained run
+          ansible.builtin.include_tasks: ../tasks/smoke_cleanup.yml
+          when: not (csi_smoke_keep_ns | default(false) | bool)
           vars:
-            rss_ns: "{{ ns }}"
-          when: not _csi_keep_ns
-
-        - name: cleanup — delete the smoke namespace (waits for PV/finalizer release)
-          ansible.builtin.command:
-            argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", delete, namespace, "{{ ns }}", --ignore-not-found, "--wait=true", "--timeout=300s"]
-          changed_when: true
-          failed_when: false
-          when: not _csi_keep_ns
-
+            smoke_cleanup_retries: "{{ csi_smoke_ns_delete_retries | default(60) }}"

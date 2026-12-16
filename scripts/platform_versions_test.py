@@ -115,7 +115,7 @@ unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IM
     play("check", **args)
     assert "Unexpected image combination" in play("check", False, capa_image_tag="v9.9.9", **args)
     selected = yaml.safe_load(lock.read_text())
-    private = dict(cloud_platform="apsara", cloud_env={"ENDPOINT_ECS":"ecs.example"}, region="test",
+    private = dict(cloud_platform="apsara", _csi_revision={"stdout":"test:42"}, cloud_env={"ENDPOINT_ECS":"ecs.example"}, region="test",
                    capa_image_tag=selected["capa_image_tag"]+"-apsara",
                    csi_operator_image_tag=selected["csi_operator_image_tag"]+"-apsara",
                    _built={"capa_image_built_sha":selected["capa_apsara_sha"],

@@ -17,7 +17,13 @@ import json, sys
 from pathlib import Path
 file = Path(__file__).with_name("cr.json")
 args = sys.argv[3:]
-if args[0] == "get":
+if args[0] == "-n":
+    assert args[1:3] == ["kube-system","get"] and "--ignore-not-found" in args
+    if (file.parent / "held").exists():
+        print("deployment.apps/csi-disk-controller")
+elif args[0] == "get" and args[1].startswith("storageclasses"):
+    print((file.parent / "classes").read_text())
+elif args[0] == "get":
     if file.exists():
         print(file.read_text())
     else:
@@ -26,7 +32,12 @@ elif args[0] == "patch":
     data = json.load(sys.stdin)
     assert data["metadata"]["resourceVersion"] == "42"
     assert data["spec"] == {"disk":{"enabled":False},"nas":{"enabled":False}}
-    print("patched")
+    assert args[-2:] == ["-o", "json"]
+    print(file.read_text())
+    if (file.parent / "replacement").exists():
+        cr = json.loads(file.read_text())
+        cr["metadata"]["uid"] = "new"
+        file.write_text(json.dumps(cr))
 elif args[0] == "delete":
     assert args[1] == "--raw=/apis/csi.alibabacloud.com/v1alpha1/alibabacloudcsidrivers/cluster"
     opts = json.load(sys.stdin)
@@ -42,12 +53,14 @@ else:
                     str(root / "ansible/tasks/csi_lifecycle.yml") + "\n")
     cr = {"metadata":{"uid":"owner","generation":5,"resourceVersion":"42"},
           "spec":{"disk":{"enabled":False},"nas":{"enabled":False}},
-          "status":{"observedGeneration":5,"conditions":[{"type":"Degraded","status":"False"}]}}
+          "status":{"observedGeneration":5,"conditions":[{"type":"Degraded","status":"False"},
+                    {"type":"Available","status":"True"},{"type":"Progressing","status":"False"}]}}
+    (work / "classes").write_text('{"items":[]}')
     def check(ok, **opts):
         path = work / "cr.json"
         path.write_text(json.dumps(cr))
         args = dict(kubeconfig_file="/unused", csi_action="uninstall",
-                    csi_managed=False, csi_confirm_uid="owner", csi_lifecycle_retries=1)
+                    csi_managed=False, csi_confirm_uid="owner", csi_lifecycle_retries=1, csi_lifecycle_delay=1)
         args.update(opts)
         result = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(book),
                                  "-e", json.dumps(args)], cwd=work, env=env,
@@ -69,5 +82,28 @@ else:
     cr["status"]["conditions"][0]["status"]="True"
     check(False)
     cr["status"]["conditions"][0]["status"]="False"
+    configure = dict(csi_action="configure", csi_managed=True, csi_disk_enabled=False, csi_nas_enabled=False)
+    for i, status in [(1,"False"), (2,"True")]:
+        cond = cr["status"]["conditions"][i]
+        old, cond["status"] = cond["status"], status
+        check(False)
+        check(False, **configure)
+        cond["status"] = old
+    cr["status"]["conditions"][1]["status"]="False"
+    check(False, **dict(configure, csi_lifecycle_retries=0))
+    cr["status"]["conditions"][1]["status"]="True"
+    for path in ("replacement","held"):
+        (work / path).touch()
+        check(False, **configure)
+        if path == "held":
+            check(False)
+        (work / path).unlink()
+    owner = {"uid":"owner"}
+    item = {"kind":"VolumeSnapshotClass","metadata":{"name":"snapshot","ownerReferences":[owner]},
+            "driver":"diskplugin.csi.alibabacloud.com"}
+    (work / "classes").write_text(json.dumps({"items":[item]}))
+    check(False)
+    owner["uid"]="other"
+    (work / "classes").write_text(json.dumps({"items":[item]}))
     check(True)
 print("CSI lifecycle checks passed")

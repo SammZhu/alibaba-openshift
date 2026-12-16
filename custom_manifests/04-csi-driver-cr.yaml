@@ -35,7 +35,9 @@ spec:
   extraEnv:
     - name: ALICLOUD_CLIENT_SCHEME
       value: "{{ csi_client_scheme | default('HTTP') }}"
-{% if csi_static_credentials | default(true) %}
+{% if csi_static_credentials | default(true) | bool %}
+    - name: CSI_CREDENTIALS_REVISION
+      value: {{ _csi_revision.stdout | to_json }}
     # Move the driver off the node RAM role's STS token: with it, Apsara's
     # DescribeSnapshots returns nothing, the waiter reads that as "gone" and the
     # driver dereferences nil and dies.  The identical call with a static key

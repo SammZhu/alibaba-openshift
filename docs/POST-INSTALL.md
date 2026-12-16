@@ -90,3 +90,77 @@ These tests create cloud resources; follow their cleanup output.
 original override backup, concurrency checks and guarded restoration playbook.
 Do not delete CAPI objects or CSI CRs to force an upgrade. Use the sibling
 RESOURCE-IDENTITY and OPERATIONS guides for their component-specific acceptance.
+
+## Phase 08 凭据轮换与回退
+
+在原安装目录的 `ansible/` 下操作，沿用已核对的集群状态和镜像锁。暂停其他配置写入。
+公有云 CSI 使用节点 RAM 角色。Apsara 默认启用 `csi_static_credentials: true`。
+在 `group_vars/all.yml` 中设置 `csi_credentials_secret`，默认 `alibaba-csi-creds`。
+该名称必须专用于本安装，08 会在 `kube-system` 中更新它。静态凭据沿用安装时的
+AK/SK 来源，变更前核对 CAPA、CSI、CCM 共用该来源的影响。不要把密钥放进命令行或 Git。
+
+1. 在原凭据源更新密钥，先保留旧密钥的有效性。需要更换 Secret 名称时同时更新配置。
+2. 在现有集群按下列命令重跑 08。它会先写入 Secret，再将 Secret 的 UID 和
+   resourceVersion 写入 CR 的 `CSI_CREDENTIALS_REVISION`。驱动从 Secret 读取密钥。
+   版本改变后，Operator 会滚动更新已启用的控制器和节点插件。同一版本重跑不会触发新轮换。
+3. 核对就绪条件，按下节实测读写和快照恢复。确认所有引用者已切换后再退役旧密钥。
+   如果上次中断，修复原因后重跑 08。仅运行 `csi_action=configure` 只修改后端开关。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/08-deploy-post-install.yml
+ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
+```
+
+恢复节点角色时先验证目标环境的磁盘、NAS 和快照权限，尤其是 Apsara 的 DescribeSnapshots。
+将 `csi_static_credentials: false` 写入配置并重跑 08，确认 CR 中两条 Secret 引用和版本标记
+均已移除。旧 Secret 保留供审计。回退时恢复原配置和有效凭据，再次运行 08。
+`csi_managed: false` 会跳过 CSI 写入，省略上述第二条命令。Apsara 的 CCM 仍由
+`ccm_enabled` 和 `ccm_static_credentials` 独立控制。
+
+等待条件为同一 UID 和提交的 generation、observedGeneration 一致、保护 finalizer 存在、
+无删除时间、Available=True、Progressing=False、Degraded=False。停用时额外核对
+Deployment、DaemonSet、CSIDriver 以及本 CR 拥有的类。需能读取 OpenShift 快照 API。
+残留或读取失败时检查事件和[停用、卸载步骤](PLATFORM-VERSIONS.md#csi-维护)，勿继续卸载。
+
+## 隔离烟测与人工恢复
+
+仅在获准的隔离集群运行，禁止其他写入者向测试命名空间放置资源。在 `ansible/` 内按需逐项执行。
+13 需要磁盘驱动，NAS 为可选检查。14、15 需要 CCM 和 SLB 权限。Apsara 的默认流程
+已经按组件开关选择验收阶段。每次重跑都会新建资源，可能持续计费。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/13-csi-smoke.yml
+ansible-playbook -i inventory.yml playbooks/14-ccm-smoke.yml
+ansible-playbook -i inventory.yml playbooks/15-ccm-dataplane.yml
+```
+
+记录输出中的命名空间、UID 和每个测试资源的 UID。每轮独占一个服务器生成的命名空间。
+13 的读写标记和 15 的 HTTP 返回值包含本轮 UID。必测项通过后检查资源归属，
+使用命名空间 UID 前置条件请求删除并等待。13 的 `-e csi_smoke_keep_ns=true` 和
+15 的 `-e ccm_keep=true` 可在成功后保留现场。必测项失败时不提交清理。
+已提交删除后超时可能只剩部分资源，重跑不会认领之前的命名空间。
+
+1. 在部署主机选定目标 kubeconfig，将本次输出的名称和 UID 赋给 `NS` 和 `RUN_UID`，
+   先执行只读核对。遇到同名新 UID、陌生对象或 API 错误立即停止。
+2. 根据 PVC 的 volumeName 和快照的 boundVolumeSnapshotContentName 检查 PV、
+   VolumeAttachment、内容对象的引用 UID、回收策略和云端卷、快照。对 Service 核对 UID、
+   CCM 事件、集群标签和 SLB。云端前后列表差异仅用于告警，不能单独证明归属。
+3. 修复控制器、凭据、网络或权限后等待正常回收。对仍未提交删除的现场，由管理员逐一核对
+   全部对象和备份，再用带原 UID 前置条件的命名空间删除请求回收。已处于 Terminating
+   时检查阻塞原因，不要强制移除 Service、快照、快照内容或命名空间的 finalizer。
+   无法证明确切归属或确认数据安全时保留证据并升级给平台管理员。
+4. 确认命名空间消失，再单独核对云端计费资源和 Retain 数据，记录处置结果。
+
+```sh
+test "$(oc get namespace "${NS:?}" -o jsonpath='{.metadata.uid}')" = "${RUN_UID:?}" &&
+  oc -n "$NS" get pod,deploy,svc,pvc,volumesnapshot -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid
+oc -n "${NS:?}" get events --sort-by=.metadata.creationTimestamp
+```
+
+离线验证从仓库根目录执行，使用 ansible-core、PyYAML 和模拟 oc，无需云密钥。
+
+```sh
+python3 scripts/credential_secrets_test.py
+python3 scripts/csi_lifecycle_test.py
+python3 scripts/p1_maintenance_test.py
+```

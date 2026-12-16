@@ -27,8 +27,8 @@
 #   09-capa-smoke.yml        CAPA controller behavioural smoke test
 #   13-csi-smoke.yml         CSI storage live smoke — provisions real disk (RWO
 #                            Filesystem + Block), a VolumeSnapshot + restore, and a
-#                            NAS RWX volume shared across two Pods, then tears it all
-#                            down. The "live tier" of the storage test pyramid
+#                            NAS RWX volume shared across two Pods. Clean up on success.
+#                            Preserve failures for inspection. The "live tier" of the storage test pyramid
 #                            (unit → kind-smoke → e2e → LIVE; #32-34).
 #   11-capa-routeb-join.yml  single hand-crafted Route B Machine. NOTE: Phase 12
 #                            SUPERSEDES this (declarative pools) — running both

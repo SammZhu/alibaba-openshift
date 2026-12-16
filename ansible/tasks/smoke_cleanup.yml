@@ -1,0 +1,45 @@
+---
+- name: Verify every original child is still present and belongs to this run
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", get, "{{ item.resource }}", -o, json]
+  register: _smoke_live
+  changed_when: false
+  loop: "{{ _smoke_objects }}"
+  failed_when: >-
+    _smoke_live.rc != 0 or
+    (_smoke_live.stdout | from_json).metadata.uid != item.uid or
+    (_smoke_live.stdout | from_json).metadata.labels['smoke.alibabacloud.com/run'] != _smoke_uid
+
+- name: Check for unexpected billable resources before namespace deletion
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", get,
+           "services,persistentvolumeclaims,volumesnapshots.snapshot.storage.k8s.io,deployments", -o, json]
+  register: _smoke_inventory
+  changed_when: false
+
+- name: Refuse cleanup if unrelated storage or services appeared
+  ansible.builtin.assert:
+    that:
+      - _smoke_objects | length > 0
+      - >-
+        ((_smoke_inventory.stdout | from_json)['items'] | map(attribute='metadata.uid') | list
+         | difference(_smoke_objects | map(attribute='uid') | list)) | length == 0
+    fail_msg: "Unexpected objects in {{ _smoke_name }}. Preserve the namespace for manual review."
+
+- name: Check for pods outside this run including deployment replicas
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, "{{ _smoke_name }}", get,
+           pods, -l, "smoke.alibabacloud.com/run!={{ _smoke_uid }}", -o, name]
+  register: _smoke_foreign_pods
+  changed_when: false
+  failed_when: _smoke_foreign_pods.rc != 0 or _smoke_foreign_pods.stdout | trim != ''
+
+- name: Delete only this namespace UID and wait for natural finalization
+  ansible.builtin.include_tasks: regression/cleanup.yml
+  vars:
+    _reg_oc: [oc, --kubeconfig, "{{ kubeconfig_file }}"]
+    _reg_path: "/api/v1/namespaces/{{ _smoke_name }}"
+    _reg_uid: "{{ _smoke_uid }}"
+    _reg_get: "{{ _reg_oc + ['get', 'namespace', _smoke_name] }}"
+    _reg_attempts: "{{ [1, smoke_cleanup_retries | default(60) | int] | max }}"
+    _reg_delay: 10

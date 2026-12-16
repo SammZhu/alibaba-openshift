@@ -130,7 +130,9 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
   迁移 PV、PVC、内联卷、挂载、快照和快照内容。检查保留策略，勿直接清空数据。
   在 group_vars/all.yml 保持 csi_managed 为 true，显式填写 csi_disk_enabled 和
   csi_nas_enabled 两个布尔值。仅将待停用项设为 false，nas_available 为 false 时 NAS 始终关闭。
-  以下操作仅修改开关。遇到阻塞检查 Degraded，处理引用或恢复开关后重试。恢复时还需核对工作负载就绪。
+  以下操作仅修改开关。等待同一 UID、提交的 generation、保护 finalizer 和
+  Available=True、Progressing=False、Degraded=False。v0.1.15 可能提前报告完成，
+  因此还会查询停用后端的工作负载、CSIDriver 和归属该实例的类。遇到阻塞检查 Degraded，处理引用或恢复开关后重试。恢复时还需核对工作负载就绪。
 
 ```sh
 ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml -e csi_action=configure
@@ -139,7 +141,8 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
 
 - 完全卸载时先按上述步骤停用两项，确认后端已退出。将 csi_managed 持久设为 false，
   使 08 跳过 CSI 部署和 13 的专有云自动验收。设置 CSI_UID 为刚才核对的 CR UID 后运行下列命令。
-  它使用 UID 和 resourceVersion 条件进行后台级联删除，等待 CR 消失。超时保留管理器，
+  它会再次检查两项后端资源、归属本 CR 的存储类和快照类。存在残留时停止并保留管理器。
+  通过检查后使用 UID 和 resourceVersion 条件进行后台级联删除，等待 CR 和驱动共享权限消失。超时保留管理器，
   检查状态和事件，禁止手动移除 finalizer。此入口只卸载驱动实例。检查共享 RBAC 回收后，
   按原安装方式单独移除专用管理器，保留共享命名空间、外部类、凭据和数据供审计。
   csi_managed 不关闭组合版本检查和镜像准备。重新安装前恢复管理和所需后端开关。

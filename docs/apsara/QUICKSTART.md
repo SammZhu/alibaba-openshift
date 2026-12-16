@@ -314,6 +314,10 @@ oc get co                       # 期望:34 个,AVAILABLE=True,DEGRADED=False
 oc get machinedeployment -A     # 期望:worker 数 = 期望值
 ```
 
+验收会创建计费资源。每轮使用新命名空间，记录命名空间和测试资源的 UID。
+必测项失败时保留现场，重跑不会清理上次资源。先按[安装后指南](../POST-INSTALL.md)排查并核对云端费用。
+轮换静态凭据后重跑 08，等待已启用的驱动完成滚动更新。
+
 `13`/`14`/`15` 三步会自己打印结论:
 
 - `13` 存储:`disk-fs` / `disk-block` / `snapshot` 必须 PASS;`nas-rwx` 在有 NAS

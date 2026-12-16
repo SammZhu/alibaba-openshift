@@ -17,17 +17,19 @@
 
 - name: Change only backend enablement on the inspected revision
   ansible.builtin.command:
-    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", patch, alibabacloudcsidriver, cluster, --type=merge, --patch-file=/dev/stdin]
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", patch, alibabacloudcsidriver, cluster, --type=merge, --patch-file=/dev/stdin, -o, json]
     stdin: >-
       {{ {'metadata': {'resourceVersion': (_csi_owner.stdout | from_json).metadata.resourceVersion},
           'spec': {'disk': {'enabled': csi_disk_enabled | bool},
                    'nas': {'enabled': (csi_nas_enabled | bool and nas_available | default(true) | bool)}}} | to_json }}
   register: _switch_result
-  changed_when: "'no change' not in _switch_result.stdout"
+  changed_when: (_switch_result.stdout | from_json).metadata.generation != (_csi_owner.stdout | from_json).metadata.generation
   when: csi_action | default('inspect') == 'configure'
 
 - name: Check reconciled switches
   ansible.builtin.include_tasks: csi_wait.yml
+  vars:
+    _expected_cr: "{{ _switch_result.stdout | from_json }}"
   when: csi_action | default('inspect') == 'configure'
 
 - name: Remove only a previously drained CSI instance
@@ -52,5 +54,17 @@
       register: _remaining_cr
       changed_when: false
       retries: 36
-      delay: 5
+      delay: "{{ csi_lifecycle_delay | default(5) }}"
       until: _remaining_cr.rc == 0 and _remaining_cr.stdout | trim == ''
+
+    - name: Confirm shared driver permissions were reclaimed before reporting success
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, kube-system, get,
+               serviceaccount/alibaba-cloud-csi-sa, clusterrole/alibaba-cloud-csi-role,
+               clusterrolebinding/alibaba-cloud-csi-binding, clusterrolebinding/alibabacloud-csi-privileged,
+               --ignore-not-found, -o, name]
+      register: _remaining_permissions
+      changed_when: false
+      retries: "{{ [1, csi_lifecycle_retries | default(60) | int] | max }}"
+      delay: "{{ csi_lifecycle_delay | default(5) }}"
+      until: _remaining_permissions.rc == 0 and _remaining_permissions.stdout | trim == ''
