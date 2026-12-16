@@ -3,6 +3,7 @@
 > **当前组合为 CAPA v0.1.25 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 安装后按[组合实机验收指南](../PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
 这份文档面向**刚拿到一套专有云环境、并不熟悉 OpenShift** 的人。目标是:把仓库

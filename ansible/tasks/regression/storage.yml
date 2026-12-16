@@ -1,0 +1,118 @@
+---
+- name: Create a fresh storage sandbox without adopting a previous namespace
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['create', 'namespace', _reg_id, '-o', 'json'] }}"
+  register: _reg_created_ns
+  changed_when: true
+
+- name: Exercise the storage path
+  vars:
+    _storage_oc: "{{ _reg_oc + ['-n', _reg_id] }}"
+    _sandbox_uid: "{{ (_reg_created_ns.stdout | from_json).metadata.uid }}"
+  block:
+    - name: Create and read a unique marker from the original disk
+      ansible.builtin.include_tasks: volume.yml
+      vars:
+        _volume: source
+
+    - name: Take a snapshot after the writer synced the marker
+      ansible.builtin.command:
+        argv: "{{ _storage_oc + ['create', '-f', '-'] }}"
+        stdin: |
+          apiVersion: snapshot.storage.k8s.io/v1
+          kind: VolumeSnapshot
+          metadata: {name: point}
+          spec:
+            volumeSnapshotClassName: {{ _reg_snap }}
+            source: {persistentVolumeClaimName: source}
+      changed_when: true
+
+    - name: Wait for a bound ready snapshot
+      ansible.builtin.command:
+        argv: "{{ _storage_oc + ['get', 'volumesnapshot', 'point', '-o', 'json'] }}"
+      register: _reg_point
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until:
+        - _point.status.readyToUse | default(false)
+        - _point.status.boundVolumeSnapshotContentName | default('') | length > 0
+      vars:
+        _point: "{{ _reg_point.stdout | from_json }}"
+
+    - name: Change the source after the snapshot to detect accidental reuse
+      ansible.builtin.command:
+        argv: "{{ _storage_oc + ['exec', 'source', '--', 'sh', '-ec', 'echo changed > /data/marker && sync && cat /data/marker'] }}"
+      register: _reg_changed
+      changed_when: true
+      failed_when: _reg_changed.rc != 0 or _reg_changed.stdout | trim != 'changed'
+
+    - name: Require the restored disk to contain the original marker
+      ansible.builtin.include_tasks: volume.yml
+      vars:
+        _volume: restored
+
+    - name: Read the two bound volumes
+      ansible.builtin.command:
+        argv: "{{ _storage_oc + ['get', 'pvc', 'source', 'restored', '-o', 'json'] }}"
+      register: _reg_claims
+      changed_when: false
+
+    - name: Save storage identities before probing protection
+      ansible.builtin.set_fact:
+        _reg_pvs: "{{ (_reg_claims.stdout | from_json)['items'] | map(attribute='spec.volumeName') | unique | list }}"
+        _reg_content: "{{ (_reg_point.stdout | from_json).status.boundVolumeSnapshotContentName }}"
+
+    - name: Check that only our two disks use this driver
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['get', 'pv', '-o', 'json'] }}"
+      register: _reg_all_pvs
+      changed_when: false
+      no_log: true
+
+    - name: Refuse to toggle a shared disk backend
+      ansible.builtin.assert:
+        that:
+          - _reg_pvs | length == 2
+          - _disks | map(attribute='metadata.name') | sort == _reg_pvs | sort
+          - _disks | map(attribute='spec.claimRef.namespace') | unique | list == [_reg_id]
+          - _disks | map(attribute='spec.csi.volumeHandle') | unique | list | length == 2
+          - _disks | map(attribute='spec.persistentVolumeReclaimPolicy') | unique | list == ['Delete']
+      vars:
+        _disks: >-
+          {{ (_reg_all_pvs.stdout | from_json)['items'] | selectattr('spec.csi.driver', 'defined')
+             | selectattr('spec.csi.driver', 'equalto', _reg_disk) | list }}
+
+    - name: Exercise negative lifecycle checks
+      ansible.builtin.include_tasks: protection.yml
+
+    - name: Save storage and protection results
+      ansible.builtin.set_fact:
+        _reg_results: >-
+          {{ _reg_results | combine({'storage': {'volumes': _reg_pvs, 'snapshot_content': _reg_content,
+             'point_in_time': true, 'disable_blocked': true, 'uninstall_guard_rejected': true,
+             'driver_uid': _reg_owner, 'recovered': true}}) }}
+  always:
+    - name: Preserve the last consumer if the operator has not recovered
+      ansible.builtin.assert:
+        that: not (_reg_hold | default(false))
+        fail_msg: "Restore spec.disk.enabled on the original CSI owner and verify health before removing namespace {{ _reg_id }}."
+
+    - name: Clean up only this run's storage namespace
+      ansible.builtin.include_tasks: cleanup.yml
+      vars:
+        _reg_path: "/api/v1/namespaces/{{ _reg_id }}"
+        _reg_uid: "{{ _sandbox_uid }}"
+        _reg_get: "{{ _reg_oc + ['get', 'namespace', _reg_id] }}"
+
+    - name: Verify volume and snapshot content reclamation
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['get', item, '--ignore-not-found', '-o', 'name'] }}"
+      loop: >-
+        {{ (_reg_pvs | default([]) | map('regex_replace', '^', 'pv/') | list)
+           + (['volumesnapshotcontent/' ~ _reg_content] if _reg_content is defined else []) }}
+      register: _reg_reclaimed
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until: _reg_reclaimed.rc == 0 and _reg_reclaimed.stdout | trim == ''

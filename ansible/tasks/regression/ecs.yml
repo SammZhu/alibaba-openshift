@@ -1,0 +1,36 @@
+---
+- name: Verify unambiguous ECS identity or release from the operator host
+  ansible.builtin.command:
+    argv: >-
+      {{ [cloud_cli, 'ecs', 'DescribeInstances', '--RegionId', region, '--profile', aliyun_profile] + item }}
+  delegate_to: local
+  environment: "{{ cloud_env }}"
+  no_log: true
+  changed_when: false
+  register: _reg_ecs
+  retries: "{{ _reg_attempts }}"
+  delay: "{{ _reg_delay }}"
+  until:
+    - _reg_ecs.rc == 0
+    - _reply.TotalCount | int(-1) == (0 if _reg_gone else 1)
+    - _reply.Instances.Instance | length == (0 if _reg_gone else 1)
+  vars:
+    _reply: "{{ _reg_ecs.stdout | from_json }}"
+  loop:
+    - ["--Tag.1.Key", k8s.io/cluster-api-machine-uid, "--Tag.1.Value", "{{ _reg_acm.metadata.uid }}"]
+    - ["--InstanceIds", "{{ [_reg_acm.status.instanceID] | to_json }}"]
+
+- name: Match the ECS, VPC, namespace and both infrastructure UIDs
+  ansible.builtin.assert:
+    that:
+      - _instance.InstanceId == _reg_acm.status.instanceID
+      - _instance.VpcAttributes.VpcId == _reg_build.mirror_vpc_id
+      - _tags['k8s.io/cluster-api-machine-uid'] == _reg_acm.metadata.uid
+      - _tags['k8s.io/cluster-api-cluster-uid'] == (_reg_infra_cluster.stdout | from_json).metadata.uid
+      - _tags['k8s.io/cluster-api-namespace'] == _reg_ns
+  vars:
+    _instance: "{{ (item.stdout | from_json).Instances.Instance[0] }}"
+    _tags: "{{ _instance.Tags.Tag | items2dict(key_name='TagKey', value_name='TagValue') }}"
+  loop: "{{ _reg_ecs.results }}"
+  no_log: true
+  when: not _reg_gone

@@ -1,0 +1,53 @@
+---
+- name: Create the claim and restricted consumer in the new namespace
+  ansible.builtin.command:
+    argv: "{{ _storage_oc + ['create', '-f', '-'] }}"
+    stdin: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: {{ _volume }}}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ _reg_sc }}
+        resources: {requests: {storage: 20Gi}}
+      {% if _volume == 'restored' %}
+        dataSource: {apiGroup: snapshot.storage.k8s.io, kind: VolumeSnapshot, name: point}
+      {% endif %}
+      ---
+      apiVersion: v1
+      kind: Pod
+      metadata: {name: {{ _volume }}}
+      spec:
+        restartPolicy: Never
+        automountServiceAccountToken: false
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: test
+            image: {{ regression_test_image }}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+            command: [sh, -ec]
+            args:
+              - "{% if _volume == 'source' %}echo {{ _reg_id }} > /data/marker && sync && {% endif %}sleep 7200"
+            readinessProbe:
+              exec: {command: [cat, /data/marker]}
+            volumeMounts: [{name: data, mountPath: /data}]
+        volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: {{ _volume }}}
+  changed_when: true
+
+- name: Wait for a readable disk
+  ansible.builtin.command:
+    argv: "{{ _storage_oc + ['wait', '--for=condition=Ready', 'pod/' ~ _volume, '--timeout=600s'] }}"
+  changed_when: false
+
+- name: Compare the bytes read through the mounted filesystem
+  ansible.builtin.command:
+    argv: "{{ _storage_oc + ['exec', _volume, '--', 'cat', '/data/marker'] }}"
+  register: _reg_marker
+  changed_when: false
+  failed_when: _reg_marker.rc != 0 or _reg_marker.stdout | trim != _reg_id

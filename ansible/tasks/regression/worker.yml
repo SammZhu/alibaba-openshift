@@ -1,0 +1,178 @@
+---
+- name: Read the infrastructure cluster whose UID CAPA writes to ECS
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['-n', _reg_ns, 'get', 'alibabacloudcluster', 'caworkers', '-o', 'json'] }}"
+  register: _reg_infra_cluster
+  changed_when: false
+
+- name: Verify the region of the infrastructure cluster
+  ansible.builtin.assert:
+    that: (_reg_infra_cluster.stdout | from_json).spec.region == region
+
+- name: Create a separate zero-replica pool without autoscaler annotations
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['create', '-f', '-', '-o', 'json'] }}"
+    stdin: >-
+      {{ {'apiVersion': 'cluster.x-k8s.io/v1beta2', 'kind': 'MachineDeployment',
+          'metadata': {'namespace': _reg_ns, 'name': _reg_id, 'labels': _labels},
+          'spec': {'clusterName': 'caworkers', 'replicas': 0,
+                   'selector': {'matchLabels': _labels},
+                   'template': {'metadata': {'labels': _labels}, 'spec': _reg_pool.spec.template.spec}}} | to_json }}
+  vars:
+    _labels: "{{ {'cluster.x-k8s.io/cluster-name': 'caworkers', 'pool': _reg_id} }}"
+  register: _reg_created_md
+  changed_when: true
+
+- name: Test scaling using only the pool created by this run
+  vars:
+    _md_uid: "{{ (_reg_created_md.stdout | from_json).metadata.uid }}"
+    _md_args: "{{ _reg_oc + ['-n', _reg_ns] }}"
+  block:
+    - name: Scale from zero to one with UID and replica preconditions
+      ansible.builtin.include_tasks: scale.yml
+      vars:
+        _from: 0
+        _to: 1
+
+    - name: Wait for the new machine to bind a node
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['get', 'machines.cluster.x-k8s.io', '-l', 'cluster.x-k8s.io/deployment-name=' ~ _reg_id, '-o', 'json'] }}"
+      changed_when: false
+      register: _reg_machines
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until:
+        - _machines | length == 1
+        - _machines[0].status.nodeRef.name | default('') | length > 0
+        - _machines[0].metadata.labels.pool == _reg_id
+      vars:
+        _machines: "{{ (_reg_machines.stdout | from_json)['items'] }}"
+
+    - name: Follow the Machine reference rather than guessing its name
+      ansible.builtin.set_fact:
+        _reg_machine: "{{ (_reg_machines.stdout | from_json)['items'][0] }}"
+
+    - name: Check MachineSet ownership before accepting the node
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['get', 'machinesets.cluster.x-k8s.io', _set.name, '-o', 'json'] }}"
+      vars:
+        _set: "{{ _reg_machine.metadata.ownerReferences | selectattr('kind', 'equalto', 'MachineSet') | first }}"
+      register: _reg_set
+      changed_when: false
+
+    - name: Read the AlibabaCloudMachine
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['get', 'alibabacloudmachine', _reg_machine.spec.infrastructureRef.name, '-o', 'json'] }}"
+      changed_when: false
+      register: _reg_infra
+
+    - name: Save the immutable worker identity
+      ansible.builtin.set_fact:
+        _reg_acm: "{{ _reg_infra.stdout | from_json }}"
+        _reg_node: "{{ _reg_machine.status.nodeRef.name }}"
+
+    - name: Wait for a ready worker with the same provider ID
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['get', 'node', _reg_node, '-o', 'json'] }}"
+      register: _reg_node_info
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until:
+        - _node.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list == ['True']
+        - "'node-role.kubernetes.io/worker' in _node.metadata.labels"
+        - _node.spec.providerID | default('') == _reg_acm.spec.providerID
+      vars:
+        _node: "{{ _reg_node_info.stdout | from_json }}"
+
+    - name: Verify the ownership chain and the resolved region
+      ansible.builtin.assert:
+        that:
+          - _set.metadata.uid in (_reg_machine.metadata.ownerReferences | map(attribute='uid') | list)
+          - _md_uid in (_set.metadata.ownerReferences | map(attribute='uid') | list)
+          - _reg_machine.metadata.uid in (_reg_acm.metadata.ownerReferences | map(attribute='uid') | list)
+          - _reg_acm.status.instanceID is match('^i-[A-Za-z0-9-]+$')
+          - _reg_acm.spec.providerID == 'alicloud://' ~ region ~ '.' ~ _reg_acm.status.instanceID
+          - _reg_machine.spec.providerID == _reg_acm.spec.providerID
+      vars:
+        _set: "{{ _reg_set.stdout | from_json }}"
+
+    - name: Require a unique ECS with all controller identity tags
+      ansible.builtin.include_tasks: ecs.yml
+      vars:
+        _reg_gone: false
+
+    - name: Confirm the temporary pool has one ready replica
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['get', _reg_md, _reg_id, '-o', 'json'] }}"
+      register: _reg_scaled
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until:
+        - _scaled.metadata.uid == _md_uid
+        - _scaled.spec.replicas == 1 and _scaled.status.readyReplicas | default(0) == 1
+      vars:
+        _scaled: "{{ _reg_scaled.stdout | from_json }}"
+
+    - name: Probe reserved identity tags through server-side dry run only
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['patch', 'alibabacloudmachine', _reg_acm.metadata.name, '--dry-run=server', '--type=merge', '--patch-file=/dev/stdin'] }}"
+        stdin: >-
+          {{ {'metadata': {'uid': _reg_acm.metadata.uid},
+              'spec': {'tags': [{'key': 'k8s.io/cluster-api-machine-uid', 'value': 'invalid-test'}]}} | to_json }}
+      register: _reg_denial
+      changed_when: false
+      failed_when: _reg_denial.rc == 0 or 'cluster-api identity tags are reserved for the controller' not in _reg_denial.stderr
+
+    - name: Scale back to zero
+      ansible.builtin.include_tasks: scale.yml
+      vars:
+        _from: 1
+        _to: 0
+
+    - name: Wait for the Machine, infrastructure and Node to disappear
+      ansible.builtin.command:
+        argv: "{{ item + ['--ignore-not-found', '-o', 'name'] }}"
+      loop:
+        - "{{ _md_args + ['get', 'machines.cluster.x-k8s.io', '-l', 'cluster.x-k8s.io/deployment-name=' ~ _reg_id] }}"
+        - "{{ _md_args + ['get', 'alibabacloudmachine', _reg_acm.metadata.name] }}"
+        - "{{ _reg_oc + ['get', 'node', _reg_node] }}"
+      register: _reg_absent
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until: _reg_absent.rc == 0 and _reg_absent.stdout | trim == ''
+
+    - name: Confirm ECS removal by tag and by instance ID
+      ansible.builtin.include_tasks: ecs.yml
+      vars:
+        _reg_gone: true
+
+    - name: Recheck the original pool
+      ansible.builtin.command:
+        argv: "{{ _md_args + ['get', _reg_md, _reg_source, '-o', 'json'] }}"
+      changed_when: false
+      register: _reg_after
+
+    - name: Confirm the original pool remains available
+      ansible.builtin.assert:
+        that:
+          - _after.metadata.uid == _reg_pool.metadata.uid
+          - _after.spec.replicas == _reg_pool.spec.replicas
+          - _after.status.readyReplicas == _reg_pool.spec.replicas
+      vars:
+        _after: "{{ _reg_after.stdout | from_json }}"
+
+    - name: Record verified worker evidence
+      ansible.builtin.set_fact:
+        _reg_results: >-
+          {{ _reg_results | combine({'worker': {'scale': '0-1-0', 'node': _reg_node, 'ecs': _reg_acm.status.instanceID,
+             'infra_uid': _reg_acm.metadata.uid, 'reserved_tag_rejected': true, 'ecs_removed': true}}) }}
+  always:
+    - name: Delete only our temporary pool using its UID
+      ansible.builtin.include_tasks: cleanup.yml
+      vars:
+        _reg_path: "/apis/cluster.x-k8s.io/v1beta2/namespaces/{{ _reg_ns }}/machinedeployments/{{ _reg_id }}"
+        _reg_uid: "{{ _md_uid }}"
+        _reg_get: "{{ _reg_oc + ['-n', _reg_ns, 'get', _reg_md, _reg_id] }}"

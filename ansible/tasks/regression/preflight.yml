@@ -1,0 +1,116 @@
+---
+- name: Read the OpenShift cluster ID and actual version
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['get', 'clusterversion', 'version', '-o', 'json'] }}"
+  register: _reg_version
+  changed_when: false
+
+- name: Record the target
+  ansible.builtin.set_fact:
+    _reg_cluster_id: "{{ (_reg_version.stdout | from_json).spec.clusterID }}"
+    _reg_ocp: "{{ (_reg_version.stdout | from_json).status.desired.version }}"
+    _reg_images: {}
+
+- name: Identify this installation before creating billable resources
+  ansible.builtin.debug:
+    msg: "{{ cloud_platform }} {{ _reg_cluster_id }} OCP {{ _reg_ocp }}"
+
+- name: Require an isolated cluster and a pullable test image for live mode
+  ansible.builtin.assert:
+    that:
+      - _reg_cluster_id | length > 0
+      - regression_confirm_cluster | default('') == _reg_cluster_id
+      - regression_confirm_platform | default('') == cloud_platform
+      - regression_isolated | default(false) | bool
+      - regression_test_image | default('') is match('^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$')
+      - csi_managed | default(true) | bool
+      - csi_disk_enabled | default(true) | bool
+  when: _reg_live
+
+- name: Verify Phase 08 image selection and completed rollouts
+  ansible.builtin.include_tasks: image.yml
+  loop:
+    - {key: capa, ns: capa-system, deployment: capa-controller-manager}
+    - {key: csi, ns: alibaba-cloud-csi-operator-system, deployment: alibaba-cloud-csi-operator-controller-manager}
+  loop_control:
+    loop_var: component
+  vars:
+    _reg_repo: "{{ _reg_lock.capa_image_repo if component.key == 'capa' else _reg_lock.csi_operator_image_repo }}"
+    _reg_tag: "{{ _reg_lock.capa_image_tag if component.key == 'capa' else _reg_lock.csi_operator_image_tag }}"
+
+- name: Check for existing disk users before provisioning the temporary pool
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['get', 'pv', '-o', 'json'] }}"
+  changed_when: false
+  no_log: true
+  register: _reg_before_pvs
+
+- name: Require an isolated disk backend before running the suite
+  ansible.builtin.assert:
+    that:
+      - >-
+        (_reg_before_pvs.stdout | from_json)['items'] | selectattr('spec.csi.driver', 'defined')
+        | selectattr('spec.csi.driver', 'equalto', _reg_disk) | list | length == 0
+    fail_msg: This cluster has existing Alibaba disk PVs. Use a dedicated test cluster.
+
+- name: Read the Phase 12 source pool without changing its replica count
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['-n', _reg_ns, 'get', _reg_md, _reg_source, '-o', 'json'] }}"
+  register: _reg_source_raw
+  changed_when: false
+
+- name: Keep the source pool identity and template
+  ansible.builtin.set_fact:
+    _reg_pool: "{{ _reg_source_raw.stdout | from_json }}"
+
+- name: Require the ready Phase 12 template
+  ansible.builtin.assert:
+    that:
+      - _reg_pool.apiVersion == 'cluster.x-k8s.io/v1beta2'
+      - _reg_pool.spec.clusterName == 'caworkers'
+      - _reg_pool.spec.template.spec.infrastructureRef.kind == 'AlibabaCloudMachineTemplate'
+      - _reg_pool.spec.template.spec.bootstrap.dataSecretName | length > 0
+      - _reg_pool.spec.replicas > 0
+      - _reg_pool.status.readyReplicas == _reg_pool.spec.replicas
+      - _reg_pool.metadata.deletionTimestamp is not defined
+
+- name: Check CSI status and the protection finalizer
+  ansible.builtin.include_tasks: ready.yml
+
+- name: Record CSI identity
+  ansible.builtin.set_fact:
+    _reg_owner: "{{ (_reg_health.stdout | from_json).metadata.uid }}"
+
+- name: Read disk and snapshot classes
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['get', item, '-o', 'json'] }}"
+  loop:
+    - "storageclass/{{ _reg_sc }}"
+    - "volumesnapshotclass/{{ _reg_snap }}"
+  register: _reg_classes
+  changed_when: false
+
+- name: Refuse retained test data or a different driver
+  ansible.builtin.assert:
+    that:
+      - _sc.provisioner == _reg_disk and _sc.reclaimPolicy == 'Delete'
+      - _snap.driver == _reg_disk and _snap.deletionPolicy == 'Delete'
+  vars:
+    _sc: "{{ _reg_classes.results[0].stdout | from_json }}"
+    _snap: "{{ _reg_classes.results[1].stdout | from_json }}"
+
+- name: Check the selected cloud account can read the correct VPC
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DescribeInstances, --RegionId, "{{ region }}", --VpcId,
+           "{{ _reg_build.mirror_vpc_id }}", --PageSize, "10", --profile, "{{ aliyun_profile }}"]
+  delegate_to: local
+  environment: "{{ cloud_env }}"
+  register: _reg_probe
+  changed_when: false
+  no_log: true
+
+- name: Reject empty envelopes and wrong VPCs
+  ansible.builtin.assert:
+    that:
+      - _reg_build.mirror_vpc_id | length > 0
+      - (_reg_probe.stdout | from_json).Instances.Instance | selectattr('VpcAttributes.VpcId', 'equalto', _reg_build.mirror_vpc_id) | list | length > 0

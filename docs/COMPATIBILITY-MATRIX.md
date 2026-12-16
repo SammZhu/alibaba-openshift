@@ -22,7 +22,7 @@ v0.1.15** for the public images and pins the same source commits for Apsara rebu
 The provider uses the Cluster API v1.12.11 library. Phase 08a still deploys core
 v1.12.7. CCM v2.14.0 and the CSI plugin v1.35.3 are unchanged.
 See [release evidence and upgrade steps](PLATFORM-VERSIONS.md). CI and manifest
-checks cover this pair. Live public and Apsara acceptance remains pending.
+checks cover this pair. [Live public and Apsara acceptance](PLATFORM-REGRESSION.md) remains pending.
 
 ## 1. Historical deployment baseline
 
