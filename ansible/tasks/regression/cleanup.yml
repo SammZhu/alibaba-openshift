@@ -1,0 +1,17 @@
+---
+- name: Submit a UID-constrained foreground deletion of our own resource
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['delete', '--raw=' ~ _reg_path, '-f', '-'] }}"
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'propagationPolicy': 'Foreground',
+          'preconditions': {'uid': _reg_uid}} | to_json }}
+  changed_when: true
+
+- name: Wait for normal finalization without stripping finalizers
+  ansible.builtin.command:
+    argv: "{{ _reg_get + ['--ignore-not-found', '-o', 'name'] }}"
+  changed_when: false
+  register: _reg_cleanup
+  retries: "{{ _reg_attempts }}"
+  delay: "{{ _reg_delay }}"
+  until: _reg_cleanup.rc == 0 and _reg_cleanup.stdout | trim == ''

@@ -4,6 +4,7 @@
 > 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 联网准备时在 `ansible/` 运行 `ansible-playbook -i inventory.yml playbooks/platform-sync.yml`。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
+> 安装后按[组合实机验收指南](docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
 > 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
 
 Installing OpenShift Container Platform on Alibaba Cloud using the **External Platform** approach, modeled after [oracle-quickstart/oci-openshift](https://github.com/oracle-quickstart/oci-openshift).

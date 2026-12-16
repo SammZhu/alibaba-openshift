@@ -1,0 +1,19 @@
+---
+- name: Wait for a protected healthy disk backend on the original owner
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['get'] + _reg_cr + ['-o', 'json'] }}"
+  register: _reg_health
+  changed_when: false
+  retries: "{{ _reg_attempts }}"
+  delay: "{{ _reg_delay }}"
+  until:
+    - _current.metadata.uid == _reg_owner | default(_current.metadata.uid)
+    - _current.metadata.deletionTimestamp is not defined
+    - "'regression.alibabacloud.com/run' not in _current.metadata.annotations | default({})"
+    - "'csi.alibabacloud.com/storage-protection' in _current.metadata.finalizers | default([])"
+    - _current.spec.disk.enabled and _current.status.diskDriverReady | default(false)
+    - _current.status.observedGeneration | default(-1) == _current.metadata.generation
+    - _current.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']
+    - _current.status.conditions | selectattr('type', 'equalto', 'Degraded') | map(attribute='status') | list == ['False']
+  vars:
+    _current: "{{ _reg_health.stdout | from_json }}"

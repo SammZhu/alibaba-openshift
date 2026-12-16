@@ -1,0 +1,46 @@
+---
+- name: Resolve the expected mirror digest as in Phase 08
+  ansible.builtin.command:
+    argv:
+      - oc
+      - image
+      - info
+      - "{{ _reg_build.mirror_private_ip }}:8443/{{ _reg_repo.split('/', 1)[1] }}:{{ _reg_tag }}{{ '-apsara' if cloud_platform == 'apsara' else '' }}"
+      - --registry-config=/root/.dockerconfigjson
+      - --insecure
+      - -o
+      - json
+  changed_when: false
+  register: _reg_info
+
+- name: Verify private build provenance
+  ansible.builtin.assert:
+    that:
+      - _reg_build[component.key + '_image_built_sha'] == _reg_lock[component.key + '_apsara_sha']
+      - _reg_build[component.key + '_image_built_base_tag'] == _reg_tag
+      - _reg_build[component.key + '_image_built_digest'] == (_reg_info.stdout | from_json).digest
+  when: cloud_platform == 'apsara'
+
+- name: Read deployed manager
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['-n', component.ns, 'get', 'deployment', component.deployment, '-o', 'json'] }}"
+  changed_when: false
+  register: _reg_deploy
+
+- name: Require the selected digest and all current replicas
+  ansible.builtin.assert:
+    that:
+      - _digest is match('^sha256:[a-f0-9]{64}$')
+      - _dep.spec.template.spec.containers | selectattr('name', 'equalto', 'manager') | map(attribute='image') | list == [_reg_repo ~ '@' ~ _digest]
+      - _dep.status.observedGeneration == _dep.metadata.generation
+      - _dep.spec.replicas > 0 and _dep.status.updatedReplicas == _dep.spec.replicas
+      - _dep.status.availableReplicas == _dep.spec.replicas and _dep.status.replicas == _dep.spec.replicas
+  vars:
+    _dep: "{{ _reg_deploy.stdout | from_json }}"
+    _digest: "{{ (_reg_info.stdout | from_json).digest }}"
+
+- name: Save only the component version and digest
+  ansible.builtin.set_fact:
+    _reg_images: >-
+      {{ _reg_images | combine({component.key: {'tag': _reg_tag, 'digest': (_reg_info.stdout | from_json).digest,
+          'sha': _reg_lock[component.key + ('_apsara_sha' if cloud_platform == 'apsara' else '_release_sha')]}}) }}

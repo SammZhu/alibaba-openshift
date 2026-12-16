@@ -35,13 +35,8 @@
   vars:
     _driver: "{{ _csi_owner.stdout | from_json }}"
   block:
-    - name: Require matching UID and complete disablement
-      ansible.builtin.assert:
-        that:
-          - _driver.metadata.uid == csi_confirm_uid
-          - not _driver.spec.disk.enabled and not _driver.spec.nas.enabled
-          - _driver.status.observedGeneration == _driver.metadata.generation
-          - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1
+    - name: Check the uninstall guard
+      ansible.builtin.include_tasks: csi_uninstall_guard.yml
 
     - name: Delete the inspected CR using a resource version precondition
       ansible.builtin.command:

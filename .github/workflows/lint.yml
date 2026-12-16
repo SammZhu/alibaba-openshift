@@ -21,6 +21,26 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  platform-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cases:
+          - public inspect wrong tag
+          - apsara stale shared occupied
+          - corrupt unrelated conflict
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the offline test dependencies
+        run: python3 -m pip install ansible-core PyYAML
+      - name: Exercise the live playbook with simulated cloud and OpenShift clients
+        run: python3 scripts/platform_regression_test.py ${{ matrix.cases }}
+
   ansible-shell-quote-balance:
     runs-on: ubuntu-latest
     timeout-minutes: 5

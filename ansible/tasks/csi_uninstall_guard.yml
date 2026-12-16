@@ -1,0 +1,8 @@
+---
+- name: Require matching UID and complete disablement
+  ansible.builtin.assert:
+    that:
+      - _driver.metadata.uid == csi_confirm_uid
+      - not _driver.spec.disk.enabled and not _driver.spec.nas.enabled
+      - _driver.status.observedGeneration == _driver.metadata.generation
+      - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'False') | list | length == 1

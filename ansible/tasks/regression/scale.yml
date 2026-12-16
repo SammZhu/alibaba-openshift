@@ -1,0 +1,9 @@
+---
+- name: Change only the observed replica count of our temporary deployment
+  ansible.builtin.command:
+    argv: "{{ _md_args + ['patch', _reg_md, _reg_id, '--type=json', '--patch-file=/dev/stdin'] }}"
+    stdin: >-
+      {{ [{'op': 'test', 'path': '/metadata/uid', 'value': _md_uid},
+          {'op': 'test', 'path': '/spec/replicas', 'value': _from},
+          {'op': 'replace', 'path': '/spec/replicas', 'value': _to}] | to_json }}
+  changed_when: true

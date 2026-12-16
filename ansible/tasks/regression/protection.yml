@@ -1,0 +1,114 @@
+---
+- name: Recheck protection and readiness immediately before the probe
+  ansible.builtin.include_tasks: ready.yml
+
+- name: Keep a consumer until the original owner is healthy again
+  ansible.builtin.set_fact:
+    _reg_hold: true
+    _reg_generation: "{{ (_reg_health.stdout | from_json).metadata.generation }}"
+
+- name: Observe refusal to retire an in-use disk backend
+  block:
+    - name: Require an unclaimed driver
+      ansible.builtin.assert:
+        that:
+          - "'regression.alibabacloud.com/run' not in _metadata.annotations | default({})"
+      vars:
+        _metadata: "{{ (_reg_health.stdout | from_json).metadata }}"
+
+    - name: Disable only disk on the inspected revision
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['patch'] + _reg_cr + ['--type=json', '--patch-file=/dev/stdin'] }}"
+        stdin: >-
+          {{ [{'op': 'test', 'path': '/metadata/uid', 'value': _reg_owner},
+              {'op': 'test', 'path': '/metadata/resourceVersion', 'value': (_reg_health.stdout | from_json).metadata.resourceVersion},
+              {'op': 'test', 'path': '/spec/disk/enabled', 'value': true},
+              {'op': 'add', 'path': '/metadata/annotations',
+               'value': ((_reg_health.stdout | from_json).metadata.annotations | default({})) | combine({'regression.alibabacloud.com/run': _reg_id})},
+              {'op': 'replace', 'path': '/spec/disk/enabled', 'value': false}] | to_json }}
+      changed_when: true
+
+    - name: Require the new generation to report our PV as the blocker
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['get'] + _reg_cr + ['-o', 'json'] }}"
+      register: _reg_block
+      changed_when: false
+      retries: "{{ _reg_attempts }}"
+      delay: "{{ _reg_delay }}"
+      until:
+        - _live_cr.metadata.uid == _reg_owner
+        - _live_cr.metadata.deletionTimestamp is not defined
+        - _live_cr.metadata.annotations['regression.alibabacloud.com/run'] == _reg_id
+        - "'csi.alibabacloud.com/storage-protection' in _live_cr.metadata.finalizers"
+        - _live_cr.metadata.generation == _reg_generation | int + 1
+        - not _live_cr.spec.disk.enabled
+        - _live_cr.status.observedGeneration == _live_cr.metadata.generation
+        - _degraded | length == 1
+        - _degraded[0].reason == 'ReconcileError'
+        - _degraded[0].message in [_reg_disk ~ ' in use by PV ' ~ _reg_pvs[0], _reg_disk ~ ' in use by PV ' ~ _reg_pvs[1]]
+      vars:
+        _live_cr: "{{ _reg_block.stdout | from_json }}"
+        _degraded: "{{ _live_cr.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'True') | list }}"
+
+    - name: Verify the same uninstall guard used by csi-lifecycle without issuing DELETE
+      block:
+        - name: Run the shared precondition on the blocked owner
+          ansible.builtin.include_tasks: ../csi_uninstall_guard.yml
+          vars:
+            _driver: "{{ _reg_block.stdout | from_json }}"
+            csi_confirm_uid: "{{ _reg_owner }}"
+        - name: Reject an unexpectedly accepted uninstall
+          ansible.builtin.fail:
+            msg: Uninstall was allowed for an in-use backend
+      rescue:
+        - name: Accept only the expected assertion failure
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require matching UID and complete disablement'
+              - ansible_failed_result.assertion is defined
+              - ansible_failed_result.evaluated_to == false
+
+    - name: Verify the protected driver and controller still exist
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['-n', 'kube-system', 'get', item, '-o', 'json'] }}"
+      loop: ["csidriver/{{ _reg_disk }}", deployment/csi-disk-controller, daemonset/csi-disk-node]
+      register: _reg_preserved
+      changed_when: false
+      failed_when: >-
+        _reg_preserved.rc != 0 or (_reg_preserved.stdout | from_json).metadata.deletionTimestamp is defined or
+        _reg_owner not in ((_reg_preserved.stdout | from_json).metadata.ownerReferences | map(attribute='uid') | list)
+
+    - name: Check that the restored volume remains readable during refusal
+      ansible.builtin.command:
+        argv: "{{ _storage_oc + ['exec', 'restored', '--', 'cat', '/data/marker'] }}"
+      register: _reg_read
+      changed_when: false
+      failed_when: _reg_read.rc != 0 or _reg_read.stdout | trim != _reg_id
+  always:
+    - name: Read the owner again even if the patch response was lost
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['get'] + _reg_cr + ['-o', 'json'] }}"
+      register: _reg_restore
+      changed_when: false
+
+    - name: Re-enable only our generation of the original owner
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['patch'] + _reg_cr + ['--type=json', '--patch-file=/dev/stdin'] }}"
+        stdin: >-
+          {{ [{'op': 'test', 'path': '/metadata/uid', 'value': _reg_owner},
+              {'op': 'test', 'path': '/metadata/generation', 'value': _reg_generation | int + 1},
+              {'op': 'test', 'path': '/spec/disk/enabled', 'value': false},
+              {'op': 'test', 'path': '/metadata/annotations/regression.alibabacloud.com~1run', 'value': _reg_id},
+              {'op': 'remove', 'path': '/metadata/annotations/regression.alibabacloud.com~1run'},
+              {'op': 'replace', 'path': '/spec/disk/enabled', 'value': true}] | to_json }}
+      changed_when: true
+      when:
+        - (_reg_restore.stdout | from_json).metadata.deletionTimestamp is not defined
+        - not (_reg_restore.stdout | from_json).spec.disk.enabled
+
+    - name: Wait for the original protected driver to recover
+      ansible.builtin.include_tasks: ready.yml
+
+    - name: Allow normal storage cleanup
+      ansible.builtin.set_fact:
+        _reg_hold: false

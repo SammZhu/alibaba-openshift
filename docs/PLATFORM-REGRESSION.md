@@ -1,0 +1,115 @@
+# CAPA 与 CSI 组合实机验收
+
+本轮目标为 CAPA v0.1.25 和 CSI Operator v0.1.15。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
+安装或升级完成后，分别在两个隔离集群上使用同一份 [Ansible Playbook](../ansible/playbooks/platform-regression.yml)。
+
+| 平台 | 新组合的实机记录 | 访问路径 |
+|---|---|---|
+| Alibaba Cloud 公有云 | 待验收 | 操作机调用 aliyun，跳板机执行 oc |
+| Apsara 专有云 | 待验收 | 操作机调用 cloudcli，使用跳板机或本地直连 API |
+
+## 运行条件
+
+- 每个平台使用自己的安装目录、`inventory.yml`、`group_vars/all.yml`、`state.yml` 和同级源码仓库。
+  保留 Phase 08 部署机的 `/root/kubeconfig` 和 `/root/.dockerconfigjson`，确保镜像站可达。
+  专有云还需 08b、08c 的完整源码提交、基础标签和本地摘要。不要把公有云配置复制到专有云。
+- 运行环境需要已完成 08a、08、10、12，至少一个健康的 Phase 12 池、可用的快照 API 和磁盘后端。
+  缺省使用 `default/caworkers-a`，可在 all.yml 设置 `regression_worker_namespace` 和
+  `regression_worker_source`。源池必须属于 `caworkers`，测试只复用其 Machine 模板配置。
+- 云端账号需要同一地域和 VPC 的 DescribeInstances 权限。部署机账号需要读取集群资源、
+  操作临时 MachineDeployment、命名空间、卷、快照、Pod 和 exec，执行服务端 dry-run 及修补 CSI CR。
+  仅在受控测试集群运行，不得存在其他阿里云磁盘 PV。暂停其他发布、自动扩缩、GitOps 和新建存储的操作。
+- 实机模式会创建临时 Worker ECS、两块 20 GiB 云盘及快照，产生费用。
+  还会短时修改集群级 CSI 磁盘开关，可能触发告警。一次只运行一轮。
+  该入口独立于 site-post 和 site-apsara，不会随日常安装自动执行。
+
+## 1. 只读核对
+
+在安装工程根目录进入 `ansible/`。后续各段命令均在该目录执行。离线环境提前按版本指南准备干净的同级仓库。
+
+```sh
+cd ansible
+ansible-playbook -i inventory.yml playbooks/platform-versions.yml
+ansible-playbook -i inventory.yml playbooks/platform-regression.yml
+```
+
+默认 `inspect` 读取目标 OpenShift clusterID 和 OCP 版本、实际 Deployment 和镜像站摘要、
+CSI 保护与就绪状态、磁盘类、快照类、源池、现有 PV 和目标 VPC。它只在操作机保存报告。
+本入口不支持 `--check`。如果镜像或源码不一致，先按[安装后指南](POST-INSTALL.md)修复。
+CSI 同级检出应是发布标签的源码提交，不能用发布后只回填 CSV 的 main 替换。
+
+## 2. 隔离环境实测
+
+从上一步输出核对目标集群 ID。准备一个节点可拉取的工具镜像，使用完整的
+`仓库/路径@sha256:摘要`，需支持 OpenShift 随机非 root UID，并包含 sh、cat、sync 和 sleep。
+将两个值读入当前终端，分别在对应环境执行下面的命令。无需向命令行传 AK、SK 或 kubeconfig 内容。
+
+```bash
+read -r -p 'OpenShift clusterID: ' TARGET_ID
+read -r -p 'Test image with sha256 digest: ' TEST_IMAGE
+```
+
+公有云运行
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-regression.yml \
+  -e regression_mode=live -e regression_isolated=true -e regression_confirm_platform=public \
+  -e "regression_confirm_cluster=${TARGET_ID:?}" -e "regression_test_image=${TEST_IMAGE:?}"
+```
+
+Apsara 使用自己的操作机、目标 ID 和内部可拉取的镜像，运行
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-regression.yml \
+  -e regression_mode=live -e regression_isolated=true -e regression_confirm_platform=apsara \
+  -e "regression_confirm_cluster=${TARGET_ID:?}" -e "regression_test_image=${TEST_IMAGE:?}"
+```
+
+## 3. 验收判据
+
+| 环节 | 必须观察到的结果 |
+|---|---|
+| Worker | 临时池按 UID 限制执行 0 → 1 → 0。新 Machine 绑定 Ready Worker，原池 UID、期望及就绪副本数保持一致。 |
+| ECS 归属 | 核对 MachineSet、Machine 和 AlibabaCloudMachine 的属主关系，Node 与 Machine 的 providerID 一致。按实例 ID 和 UID 标签各查到一个相同 ECS，所在 VPC、命名空间、基础设施集群 UID 和基础设施机器 UID 均一致。 |
+| 防止伪造 | 服务端 dry-run 提交保留标签，必须收到身份标签专用拒绝原因。普通权限错误不算通过。缩容后两种 ECS 查询均返回零个实例，Kubernetes 对象也已退出。 |
+| CSI 数据 | 原卷写入本轮标识并同步，快照 readyToUse 后修改原卷。恢复卷读到修改前的标识，两个 PV 使用不同的 volumeHandle。 |
+| 驱动停用 | 磁盘开关关闭后，本代 Degraded 必须精确指向测试 PV。CSIDriver、控制器、节点插件及保护 finalizer 仍在，恢复卷仍可读。 |
+| 卸载保护 | 在真实 CR 上调用与卸载流程共享的前置检查并验证其拒绝。预期可见一次被 rescue 捕获的断言失败。不会向驱动 CR 发出 DELETE。真实删除后的 finalizer 行为由 CSI 工程的 TestProtection 使用模拟客户端覆盖。 |
+| 恢复与清理 | 同一 UID 的开关恢复，observedGeneration 追平，Available 为 True，Degraded 为 False。临时池、命名空间、PV 和快照内容退出。 |
+
+原有 `13-csi-smoke.yml` 单独覆盖裸块卷和可选 NAS，按[安装后指南](POST-INSTALL.md)在本轮清理后另行执行。
+本轮不做同名跨命名空间冲突注入、不直接删除 ECS，也不强制解除任何 finalizer。
+
+## 4. 证据与中断恢复
+
+- 记录开头打印的 `ali-reg-…`。操作机会在 `ansible/` 写入同名 JSON，权限为 0600，已忽略提交。
+  仅当命令成功退出、`mode=live`、`passed=true` 且存在 worker 和 storage 两项证据时才记录实机通过。
+  保存日期、平台、安装提交、OCP 版本、源码提交、镜像摘要、资源标识、费用清理复核和报告位置。
+  标记状态前核对云端磁盘与快照回收。不要公开包含内部标识的原始报告。
+- 超时、权限不足和清理失败均视为未通过。连接中断时 Ansible 可能无法执行 always 或写出报告。
+  先停止重试，核对目标集群和运行标识。以下诊断命令在有目标 kubeconfig 的部署机运行。
+  若源池使用其他命名空间请修改 WORKER_NS。
+
+```bash
+read -r -p 'Run ID: ' RUN_ID
+WORKER_NS=default
+oc --kubeconfig /root/kubeconfig -n "$WORKER_NS" get machinedeployments.cluster.x-k8s.io "${RUN_ID:?}" -o yaml
+oc --kubeconfig /root/kubeconfig -n "$WORKER_NS" get machines.cluster.x-k8s.io -l "cluster.x-k8s.io/deployment-name=$RUN_ID"
+oc --kubeconfig /root/kubeconfig get alibabacloudcsidriver cluster -o yaml
+oc --kubeconfig /root/kubeconfig -n "$RUN_ID" get pvc,pod,volumesnapshot
+```
+
+- 若开关未恢复，保留消费者。确认 CSI UID、本轮注解 `regression.alibabacloud.com/run`、
+  当前 generation 及其他管理员是否改动。按[CSI 维护](PLATFORM-VERSIONS.md#csi-维护)
+  恢复磁盘开关并保持原 NAS 配置，确认就绪后再清理本轮注解和测试命名空间。
+  清理只限经 UID 核实的本轮资源。核对 CAPI、ECS、PV 和快照状态后再开始新一轮。
+
+## 离线验证
+
+从仓库根目录、安装 ansible-core 和 PyYAML 的环境执行。测试使用独立临时仓库、模拟 oc 和云端只读查询，
+不连接集群。CI 分组运行相同场景，不能据此登记实机通过。
+
+```sh
+python3 scripts/platform_regression_test.py
+python3 scripts/csi_lifecycle_test.py
+```

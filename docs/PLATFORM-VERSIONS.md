@@ -6,7 +6,7 @@
 本次发布包含 ECS 实例归属校验、CSI 实际就绪状态、配置变更和停用保护。
 公有云取正式标签。专有云按相同提交重建，分别使用 `capa_apsara_sha` 和 `csi_apsara_sha`。
 CSI 插件 v1.35.3、CCM v2.14.0 和 08a 部署的 CAPI Core v1.12.7 保持不变。
-当前组合的实机验收待补，旧版本记录见[兼容矩阵](COMPATIBILITY-MATRIX.md)。
+当前组合的[公有云和 Apsara 实机验收](PLATFORM-REGRESSION.md)待补，旧版本记录见[兼容矩阵](COMPATIBILITY-MATRIX.md)。
 
 | Quay 镜像（linux/amd64） | 发布提交 | 镜像摘要 |
 |---|---|---|
@@ -60,7 +60,9 @@ ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 4. 公有云已有集群确认 08a 已完成后，按[安装后操作](POST-INSTALL.md)重跑 08。
    专有云按[重建顺序](apsara/DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)先执行 08b、08c。
    核对实际镜像、CRD、控制器就绪状态及 CR 的 conditions 和 finalizer。
-5. 在隔离环境验证 worker 扩缩容及存储，记录安装提交、平台、OCP 版本和实际镜像摘要。
+5. 在隔离环境按[组合验收指南](PLATFORM-REGRESSION.md)运行
+   `ansible-playbook -i inventory.yml playbooks/platform-regression.yml` 做只读检查，
+   再按平台进入 live 模式验证 Worker、ECS 归属、CSI 数据和退役保护，保存报告。
    `ansible-playbook -i inventory.yml playbooks/13-csi-smoke.yml` 会创建真实云资源并产生费用，
    核查读写、快照恢复、NAS 结果和清理情况。公有云和专有云分别验收后再推广到对应生产环境。
 

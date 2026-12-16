@@ -1,0 +1,109 @@
+---
+- name: Validate the installation and select the existing Phase 08 host
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  any_errors_fatal: true
+  tasks:
+    - name: Verify both source checkouts
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml
+
+    - name: Freeze evaluated image references for the deployment host
+      ansible.builtin.set_fact:
+        _reg_versions: "{{ _platform_lock }}"
+
+    - name: Read the installation state for routing and build checks
+      ansible.builtin.include_vars:
+        file: ../state.yml
+        name: _reg_state
+      no_log: true
+
+    - name: Require explicit routing and the configured cloud
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - regression_mode | default('inspect') in ['inspect', 'live']
+          - cloud_platform in ['public', 'apsara']
+          - region | length > 0
+          - _reg_state.mirror_private_ip | length > 0
+          - cloud_platform != 'public' or _reg_state.jump_host_ip | default('') | length > 0
+          - cloud_platform != 'apsara' or (cloud_env.CLOUD_PLATFORM == 'apsara' and cloud_env.ENDPOINT_ECS | length > 0)
+          - cloud_platform != 'public' or cloud_env.CLOUD_PLATFORM | default('public') == 'public'
+
+    - name: Use the installed kubeconfig without copying credentials
+      ansible.builtin.add_host:
+        name: regression_target
+        ansible_connection: "{{ 'ssh' if _jump else 'local' }}"
+        ansible_host: "{{ _jump or 'localhost' }}"
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ ssh_priv_key_file }}"
+      vars:
+        _jump: "{{ _reg_state.jump_host_ip | default('') }}"
+
+- name: Verify the deployed release and exercise isolated resources
+  hosts: regression_target
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  vars:
+    _reg_oc: [oc, --kubeconfig, "{{ regression_kubeconfig | default('/root/kubeconfig') }}"]
+    _reg_lock: "{{ hostvars.local._reg_versions }}"
+    _reg_build: "{{ hostvars.local._reg_state }}"
+    _reg_ns: "{{ regression_worker_namespace | default('default') }}"
+    _reg_source: "{{ regression_worker_source | default('caworkers-a') }}"
+    _reg_md: machinedeployments.cluster.x-k8s.io
+    _reg_cr: [alibabacloudcsidriver, cluster]
+    _reg_disk: diskplugin.csi.alibabacloud.com
+    _reg_sc: "alicloud-disk-essd{{ csi_disk_class_suffix | default('') }}"
+    _reg_snap: alibaba-cloud-disk-snapclass
+    _reg_live: "{{ regression_mode | default('inspect') == 'live' }}"
+    _reg_attempts: "{{ regression_retries | default(90) | int }}"
+    _reg_delay: "{{ regression_delay | default(10) | int }}"
+  tasks:
+    - name: Generate separate resource names and an evidence file per invocation
+      ansible.builtin.set_fact:
+        _reg_id: "ali-reg-{{ lookup('password', '/dev/null length=12 chars=ascii_lowercase') }}"
+        _reg_results: {}
+        _reg_pass: false
+
+    - name: Show the recovery identifier before any mutation
+      ansible.builtin.debug:
+        var: _reg_id
+
+    - name: Collect evidence even when a check fails
+      block:
+        - name: Check cluster and controller identities
+          ansible.builtin.include_tasks: ../tasks/regression/preflight.yml
+
+        - name: Exercise the worker and cloud identity
+          ansible.builtin.include_tasks: ../tasks/regression/worker.yml
+          when: _reg_live
+
+        - name: Exercise snapshots and blocked retirement
+          ansible.builtin.include_tasks: ../tasks/regression/storage.yml
+          when: _reg_live
+
+        - name: Mark the requested scope successful after cleanup
+          ansible.builtin.set_fact:
+            _reg_pass: true
+      rescue:
+        - name: Remember the failed stage without dumping command output
+          ansible.builtin.set_fact:
+            _reg_failed: "{{ ansible_failed_task.name }}"
+      always:
+        - name: Save a restricted evidence file on the operator
+          ansible.builtin.copy:
+            dest: "{{ playbook_dir }}/../{{ _reg_id }}.json"
+            mode: "0600"
+            content: >-
+              {{ {'run': _reg_id, 'platform': cloud_platform, 'installer': hostvars.local._platform_install.stdout,
+                  'mode': regression_mode | default('inspect'), 'passed': _reg_pass, 'failed_task': _reg_failed | default(''),
+                  'cluster': _reg_cluster_id | default(''), 'ocp': _reg_ocp | default(''),
+                  'images': _reg_images | default({}), 'checks': _reg_results,
+                  'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}
+          delegate_to: local
+
+    - name: Distinguish read-only inspection from a live acceptance result
+      ansible.builtin.assert:
+        that: _reg_pass
+        success_msg: "{{ regression_mode | default('inspect') }} passed. See ansible/{{ _reg_id }}.json"
+        fail_msg: "Regression failed at {{ _reg_failed | default('unknown') }}. See ansible/{{ _reg_id }}.json and the recovery guide."
