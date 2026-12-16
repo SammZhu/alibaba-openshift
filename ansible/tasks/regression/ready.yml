@@ -13,7 +13,11 @@
     - "'csi.alibabacloud.com/storage-protection' in _current.metadata.finalizers | default([])"
     - _current.spec.disk.enabled and _current.status.diskDriverReady | default(false)
     - _current.status.observedGeneration | default(-1) == _current.metadata.generation
-    - _current.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']
+    - _available | length == 1
+    - _available[0].status == 'True'
+    - _available[0].reason | default('') == 'Enabled'
+    - _current.status.conditions | selectattr('type', 'equalto', 'Progressing') | map(attribute='status') | list == ['False']
     - _current.status.conditions | selectattr('type', 'equalto', 'Degraded') | map(attribute='status') | list == ['False']
   vars:
+    _available: "{{ _current.status.conditions | default([]) | selectattr('type', 'equalto', 'Available') | list }}"
     _current: "{{ _reg_health.stdout | from_json }}"

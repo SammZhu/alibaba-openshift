@@ -8,6 +8,7 @@
       - _driver.metadata.deletionTimestamp is not defined
       - "'csi.alibabacloud.com/storage-protection' in _driver.metadata.finalizers"
       - _driver.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list == ['True']
+      - _driver.status.conditions | selectattr('type', 'equalto', 'Available') | map(attribute='reason', default='') | list == ['Disabled']
       - _driver.status.conditions | selectattr('type', 'equalto', 'Progressing') | map(attribute='status') | list == ['False']
       - _driver.status.conditions | selectattr('type', 'equalto', 'Degraded') | map(attribute='status') | list == ['False']
 

@@ -31,7 +31,7 @@ elif args[0] == "get":
 elif args[0] == "patch":
     data = json.load(sys.stdin)
     assert data["metadata"]["resourceVersion"] == "42"
-    assert data["spec"] == {"disk":{"enabled":False},"nas":{"enabled":False}}
+    assert data["spec"] == json.loads(file.read_text())["spec"]
     assert args[-2:] == ["-o", "json"]
     print(file.read_text())
     if (file.parent / "replacement").exists():
@@ -54,7 +54,7 @@ else:
     cr = {"metadata":{"uid":"owner","generation":5,"resourceVersion":"42"},
           "spec":{"disk":{"enabled":False},"nas":{"enabled":False}},
           "status":{"observedGeneration":5,"conditions":[{"type":"Degraded","status":"False"},
-                    {"type":"Available","status":"True"},{"type":"Progressing","status":"False"}]}}
+                    {"type":"Available","status":"True","reason":"Disabled"},{"type":"Progressing","status":"False"}]}}
     (work / "classes").write_text('{"items":[]}')
     def check(ok, **opts):
         path = work / "cr.json"
@@ -83,6 +83,16 @@ else:
     check(False)
     cr["status"]["conditions"][0]["status"]="False"
     configure = dict(csi_action="configure", csi_managed=True, csi_disk_enabled=False, csi_nas_enabled=False)
+    cr["spec"]["disk"]["enabled"] = True
+    check(False, **dict(configure, csi_disk_enabled=True))
+    cr["status"]["conditions"][1]["reason"] = "Enabled"
+    check(True, **dict(configure, csi_disk_enabled=True))
+    cr["spec"]["disk"]["enabled"] = False
+    for reason in ("AsExpected", "Draining", "Enabled"):
+        cr["status"]["conditions"][1]["reason"] = reason
+        check(False)
+        check(False, **configure)
+    cr["status"]["conditions"][1]["reason"] = "Disabled"
     for i, status in [(1,"False"), (2,"True")]:
         cond = cr["status"]["conditions"][i]
         old, cond["status"] = cond["status"], status

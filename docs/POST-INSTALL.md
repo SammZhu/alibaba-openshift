@@ -7,11 +7,11 @@
 > Verify rollout of v0.1.26 and the original infrastructure identity before
 > reducing a pool. If `ECSDeletionBlocked` appears, keep the finalizer in place.
 
-> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
-> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+> 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 Run on the same operator host and configuration used for cluster installation:
 
@@ -78,8 +78,9 @@ oc get nodes
 ```
 
 Check workload rollout status and observedGeneration as well as pod presence.
-The sibling CSI maintenance release reports actual workload readiness, so a
-newly created CR can remain Progressing while drivers start. Run
+CSI v0.1.16 reports Enabled on Available when the requested drivers are ready.
+While Draining or Uninstalling, keep the manager running. For Blocked inspect
+the Degraded message and migrate consumers. Require Disabled before full removal. Run
 playbooks/13-csi-smoke.yml separately for real PVC/snapshot/NAS acceptance;
 playbooks/14-ccm-smoke.yml and 15-ccm-dataplane.yml cover LB control/data paths.
 These tests create cloud resources; follow their cleanup output.
@@ -118,7 +119,7 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
 `ccm_enabled` 和 `ccm_static_credentials` 独立控制。
 
 等待条件为同一 UID 和提交的 generation、observedGeneration 一致、保护 finalizer 存在、
-无删除时间、Available=True、Progressing=False、Degraded=False。停用时额外核对
+无删除时间、Available=True、Progressing=False、Degraded=False。Available 的 reason 还须与目标一致，至少一个后端启用时为 Enabled，两项均关闭时为 Disabled。停用时额外核对
 Deployment、DaemonSet、CSIDriver 以及本 CR 拥有的类。需能读取 OpenShift 快照 API。
 残留或读取失败时检查事件和[停用、卸载步骤](PLATFORM-VERSIONS.md#csi-维护)，勿继续卸载。
 

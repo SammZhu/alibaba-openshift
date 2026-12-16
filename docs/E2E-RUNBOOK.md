@@ -1,10 +1,10 @@
 # End-to-End Install Runbook
 
-> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.15**，CSI 插件仍为 v1.35.3。
+> **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
-> 变更存储类请使用新名称。停用和卸载前必须确认已升级到带保护机制的 CSI Operator。
+> 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 Operational playbook for taking a brand-new Aliyun account from zero to a
 running OpenShift cluster via this repo's Ansible flow.  Distilled from the

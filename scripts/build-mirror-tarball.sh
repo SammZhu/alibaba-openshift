@@ -401,7 +401,7 @@ _pin_quay_public_image() {
 # This script can't read ansible vars, so keep this in sync
 # (or override via CSI_OPERATOR_VERSION). NOT the upstream csi-driver imageTag
 # (v1.35.3), which ships inside the operator image.
-CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.15}"
+CSI_OPERATOR_VERSION="${CSI_OPERATOR_VERSION:-v0.1.16}"
 _pin_quay_public_image ALIBABA_CSI_OPERATOR_IMAGE \
   "quay.io/samzhu/alibaba-cloud-csi-operator:${CSI_OPERATOR_VERSION}"          "2d/8"
 _pin_quay_public_image ALIBABA_CSI_BUNDLE_IMAGE \

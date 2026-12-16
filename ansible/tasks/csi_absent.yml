@@ -1,5 +1,5 @@
 ---
-# v0.1.15 may acknowledge DELETE while finalizers still hold children.
+# Independently verify backend absence before accepting a completed drain.
 - name: Wait for disabled CSI workloads and registrations to disappear
   ansible.builtin.command:
     argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", -n, kube-system, get,

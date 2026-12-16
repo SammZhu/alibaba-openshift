@@ -43,11 +43,15 @@
         - _live_cr.metadata.generation == _reg_generation | int + 1
         - not _live_cr.spec.disk.enabled
         - _live_cr.status.observedGeneration == _live_cr.metadata.generation
+        - _blocked | length == 1
+        - _blocked[0].status == 'False'
+        - _blocked[0].reason | default('') == 'Blocked'
         - _degraded | length == 1
         - _degraded[0].reason == 'ReconcileError'
         - _degraded[0].message in [_reg_disk ~ ' in use by PV ' ~ _reg_pvs[0], _reg_disk ~ ' in use by PV ' ~ _reg_pvs[1]]
       vars:
         _live_cr: "{{ _reg_block.stdout | from_json }}"
+        _blocked: "{{ _live_cr.status.conditions | default([]) | selectattr('type', 'equalto', 'Available') | list }}"
         _degraded: "{{ _live_cr.status.conditions | selectattr('type', 'equalto', 'Degraded') | selectattr('status', 'equalto', 'True') | list }}"
 
     - name: Verify the same uninstall guard used by csi-lifecycle without issuing DELETE

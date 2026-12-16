@@ -28,9 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         cases:
-          - public inspect wrong tag
+          - public inspect wrong tag old-status
           - apsara stale shared occupied
-          - corrupt unrelated conflict
+          - corrupt unrelated conflict wrong-reason
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

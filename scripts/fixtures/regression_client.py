@@ -81,7 +81,13 @@ if cmd == "get":
         gen = data["generation"]
         on = gen != 2
         message = "unrelated" if case == "unrelated" else disk + " in use by PV pv-a"
-        conditions = [dict(type="Available", status=str(on)),
+        reason = "Enabled" if on else "Blocked"
+        if case == "old-status":
+            reason = "AsExpected"
+        elif case == "wrong-reason" and not on:
+            reason = "Degraded"
+        conditions = [dict(type="Available", status=str(on), reason=reason),
+                      dict(type="Progressing", status="False", reason=reason),
                       dict(type="Degraded", status=str(not on), reason="ReconcileError", message=message)]
         reply(metadata=dict(uid="owner", generation=gen, resourceVersion=str(gen),
                             annotations={} if on else {"regression.alibabacloud.com/run": name},
