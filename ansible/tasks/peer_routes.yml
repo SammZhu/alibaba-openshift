@@ -9,4 +9,4 @@
 
 - name: Validate next hops and route identity
   ansible.builtin.set_fact:
-    _peer_route_ids: "{{ _peer_route_q.results | peer_routes(_peer_ids) }}"
+    _peer_route_ids: "{{ _peer_route_q.results | peer_routes([] if _peer_expect_absent | default(false) else _peer_ids) }}"

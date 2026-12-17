@@ -122,6 +122,8 @@ with tempfile.TemporaryDirectory() as temp:
     for case in ("partial","foreign","hop","denied"):
         log = run("delete",case,False)
         assert "DeleteRouterInterface" not in log and ("DeleteRouteEntry" not in log or case=="denied")
+        if case == "denied":
+            assert log.count("DeleteRouteEntry") == 1
         assert saved.read_text() == receipt
     saved.write_text(yaml.safe_dump(state))
     assert "Create" not in run("peer","unowned",False)

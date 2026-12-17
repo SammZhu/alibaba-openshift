@@ -8,21 +8,29 @@
   ansible.builtin.assert:
     that: _td_peer == _peer_prior and _td_peer | length > 0
 
-- name: Delete only the two verified routes by immutable ID
+- name: Delete only the two verified routes by immutable ID (side 1)
   ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", vpc, DeleteRouteEntry, --RegionId, "{{ region }}", --RouteEntryId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-  loop: "{{ _peer_route_ids }}"
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouteEntry, --RegionId, "{{ region }}", --RouteEntryId, "{{ _peer_route_ids[0] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Delete only the two verified routes by immutable ID (side 2)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouteEntry, --RegionId, "{{ region }}", --RouteEntryId, "{{ _peer_route_ids[1] }}", --profile, "{{ aliyun_profile }}"]
   changed_when: true
 
 - name: Check route removal before disconnecting interfaces
   ansible.builtin.include_tasks: peer_routes.yml
   vars:
-    _peer_ids: []
+    _peer_expect_absent: true
 
-- name: Deactivate only the verified interfaces
+- name: Deactivate only the verified interfaces (side 1)
   ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", vpc, DeactivateRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-  loop: "{{ _peer_ids }}"
+    argv: ["{{ cloud_cli }}", vpc, DeactivateRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[0] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Deactivate only the verified interfaces (side 2)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeactivateRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[1] }}", --profile, "{{ aliyun_profile }}"]
   changed_when: true
 
 - name: Wait for both interfaces to become inactive
@@ -40,10 +48,14 @@
   ansible.builtin.assert:
     that: (_peer_down.stdout | from_json) | peer_pair(_peer_net, _peer_ids, 'Inactive') == _peer_ids
 
-- name: Delete only the confirmed interface IDs
+- name: Delete only the confirmed interface IDs (side 2)
   ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", vpc, DeleteRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-  loop: "{{ _peer_ids | reverse | list }}"
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[1] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Delete only the confirmed interface IDs (side 1)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[0] }}", --profile, "{{ aliyun_profile }}"]
   changed_when: true
 
 - name: Require complete absence before allowing mirror stack deletion
