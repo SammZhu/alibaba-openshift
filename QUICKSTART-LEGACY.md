@@ -250,27 +250,12 @@ export KUBECONFIG=install-dir/auth/kubeconfig
 # 验证集群可达
 oc get nodes
 
-# 一键部署 CAPI + CSI Operator + CSI Driver CR
-./scripts/05-deploy-post-install.sh
-
-# 如果要装 OADP 备份：
-./scripts/05-deploy-post-install.sh --with-oadp
-# 然后编辑 OSS 凭证并 apply：
-vi custom_manifests/05-oadp-oss-credentials.yaml
-oc apply -f custom_manifests/05-oadp-oss-credentials.yaml
-oc apply -f custom_manifests/05-oadp-dpa.yaml
 ```
 
-**仅测试，不上 OperatorHub**：脚本默认走 OLM 旁路（`kustomize build | oc apply`）。
-
-**走 OLM 正式路径**：把脚本里的 CSI 阶段换成：
-```sh
-oc apply -f custom_manifests/04-csi-catalogsource.yaml
-oc apply -f custom_manifests/04-csi-operatorgroup.yaml
-oc apply -f custom_manifests/04-csi-subscription.yaml
-# 等 Subscription Healthy 后
-oc apply -f custom_manifests/04-csi-driver-cr.yaml
-```
+这里仅保留旧环境的手动诊断。已登记的 split 集群从操作机按[当前安装指南](QUICKSTART.md)
+执行 Phase 08。旧单栈不要直接套用该流程。独立安装请遵循对应组件的版本文档。
+`04-csi-driver-cr.yaml` 含模板变量，不能直接 apply。可选 CatalogSource 示例跟随组合摘要，
+Phase 08 不安装 OLM 订阅。不要在同一集群并行安装两套 Operator。
 
 ---
 

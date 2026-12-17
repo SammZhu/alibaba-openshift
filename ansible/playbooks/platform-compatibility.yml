@@ -9,18 +9,31 @@
     - name: Check clean companion commits
       ansible.builtin.include_tasks: ../tasks/platform_versions.yml
 
-    - name: Render the actual provider and operator Kustomize bases
-      ansible.builtin.command:
-        argv: ["{{ compatibility_cli | default('oc') }}", kustomize, "{{ item.path }}/config/default"]
-      loop: "{{ _platform_sources }}"
-      register: _rendered
-      changed_when: false
+    - name: Render the CAPA manager through the Phase 08 task
+      ansible.builtin.include_tasks: ../tasks/render_manager.yml
+      vars:
+        _render_cli: "{{ compatibility_cli | default('oc') }}"
+        _render_path: "{{ _platform_sources[0].path }}"
+        _render_source: "{{ capa_image_repo }}:{{ capa_image_tag }}"
+        _render_target: "{{ capa_image_repo }}@{{ ('sha256:' ~ ('b' * 64)) if cloud_platform == 'apsara' else capa_release_digest }}"
+
+    - name: Save the final CAPA render
+      ansible.builtin.set_fact:
+        _compat_capa: "{{ _manager_yaml }}"
+
+    - name: Render the CSI manager through the Phase 08 task
+      ansible.builtin.include_tasks: ../tasks/render_manager.yml
+      vars:
+        _render_cli: "{{ compatibility_cli | default('oc') }}"
+        _render_path: "{{ _platform_sources[1].path }}"
+        _render_source: "{{ csi_operator_image_repo }}:{{ csi_operator_image_tag }}"
+        _render_target: "{{ csi_operator_image_repo }}@{{ ('sha256:' ~ ('c' * 64)) if cloud_platform == 'apsara' else csi_release_digest }}"
 
     - name: Check installer templates against the served APIs and bound role permissions
       ansible.builtin.command:
         argv: [python3, "{{ playbook_dir }}/../../scripts/check_combination.py"]
         stdin: >-
-          {{ {'components': _rendered.results | map(attribute='stdout') | list,
+          {{ {'components': [_compat_capa, _manager_yaml], 'case': item,
               'workers': lookup('template', _manifests ~ '/capa-worker-machinedeployment.yaml'),
               'ccm': lookup('template', _manifests ~ '/01-alibaba-ccm.yaml.j2'),
               'storage': lookup('template', _manifests ~ '/04-csi-driver-cr.yaml'),
@@ -32,7 +45,14 @@
         boot_image: m-test
         cp_host: api.example.invalid
         cp_k8s_version: v1.33.0
-        worker_zones: [{zone: cn-test-a, vsw: vsw-test, key: a}]
+        _zones:
+          - {zone: cn-test-a, vsw: vsw-a, key: a}
+          - {zone: cn-test-b, vsw: vsw-b, key: b}
+          - {zone: cn-test-c, vsw: vsw-c, key: c}
+        worker_zones: "{{ [_zones[0]] if item.zones == 1 else _zones }}"
+        csi_disk_enabled: "{{ item.disk }}"
+        csi_nas_enabled: "{{ item.nas }}"
+        nas_available: "{{ item.available }}"
         instance_type: ecs.g7.xlarge
         sg: sg-test
         ram_role: test-role
@@ -47,10 +67,17 @@
         cloud_env: {ENDPOINT_ECS: ecs.test.invalid, ENDPOINT_NAS: nas.test.invalid}
         csi_static_credentials: true
         csi_credentials_secret: alibaba-csi-creds
-        _csi_revision: {stdout: "uid:42"}
+        _csi_revision: {stdout: "{{ item.revision }}"}
+      loop:
+        - {zones: 1, disk: true, nas: true, available: true, revision: "uid:42"}
+        - {zones: 3, disk: true, nas: true, available: true, revision: "uid:43"}
+        - {zones: 3, disk: true, nas: true, available: false, revision: "uid:42"}
+        - {zones: 1, disk: true, nas: false, available: true, revision: "uid:42"}
+        - {zones: 3, disk: false, nas: false, available: true, revision: "uid:42"}
+      no_log: true
       changed_when: false
       register: _combination
 
     - name: Report the validated combination
       ansible.builtin.debug:
-        msg: "{{ _combination.stdout | from_json }}"
+        msg: "{{ _combination.results | map(attribute='stdout') | map('from_json') | list }}"

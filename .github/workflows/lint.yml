@@ -69,6 +69,8 @@ jobs:
           - corrupt unrelated conflict wrong-reason
           - replace-node next-page api-timeout partial mirror-drift
           - nas new-cr
+          - recover-worker recover-swapped
+          - restore-disk restore-changed
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,7 +89,7 @@ jobs:
       matrix:
         cases:
           - configure wrong swapped missing override imports fresh collision
-          - cluster retain snapshot drift zone
+          - cluster interrupted retain snapshot drift zone
           - network preview snat partial disk upload reuse
           - image legacy remap error preserve worker
     steps:
@@ -108,6 +110,8 @@ jobs:
           - plan mirror wrong denied outage reachable unregistered
           - vpc bad-tag truncated replaced enroll
           - health degraded diagnostics preview
+          - health-ecs_ownership health-workers health-capa_digest
+          - health-disk health-nas health-ccm
           - audit audit-mismatch foreign
           - lifecycle hidden
           - online apsara

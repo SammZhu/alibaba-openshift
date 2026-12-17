@@ -137,3 +137,40 @@ python3 scripts/platform_regression_test.py
 python3 scripts/csi_lifecycle_test.py
 python3 scripts/p1_maintenance_test.py
 ```
+
+## 5. 按检查点恢复
+
+在扩容和关闭 Disk 前，操作机保存 `ansible/ali-recovery-<原运行 ID>.json`（0600）。
+先按第 4 节检查现场。保留原安装目录、源池参数、镜像和源码，停止并发写入。
+从 `ansible/` 运行，PLATFORM 为 public 或 apsara，TARGET_ID 为已独立核对的集群 ID，
+RUN_ID 为原始 ali-reg- 开头的完整标识。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-regression.yml \
+  -e regression_mode=recover -e regression_isolated=true \
+  -e "regression_confirm_platform=${PLATFORM:?}" -e "regression_confirm_cluster=${TARGET_ID:?}" \
+  -e "regression_recover_run=${RUN_ID:?}"
+```
+
+worker 阶段只收回仍为一副本且身份可证的本轮临时池，重新核对源池、属主链、节点和 ECS。
+disk 阶段只恢复原驱动的本轮开关，写入前验证 UID、代次、注解及关闭状态。已开启时只核对就绪。
+保留命名空间和消费者供人工核查。缺少检查点、池已缩零、资源替换或状态冲突时回到第 4 节。
+恢复另存报告，不能登记通过。完成清理并确认无遗留费用后再单独重跑完整验收。
+
+## 6. 本地验收记录
+
+公有云和 Apsara 各自使用独立安装目录。只有完成完整 live 且人工核对回收后，才用该轮 RUN_ID 登记。
+下列第二条命令可独立运行，重新核对当前状态。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-acceptance.yml \
+  -e "acceptance_run=${RUN_ID:?}" -e acceptance_cleanup_verified=true
+ansible-playbook -i inventory.yml playbooks/platform-acceptance.yml
+```
+
+本机保留 `acceptance-<平台>.run` 指针和 `acceptance-<平台>.json` 脱敏快照，权限 0600。
+快照包含安装提交、OCP、时间、两个组件的源码与摘要、原报告 SHA-256、组合指纹和四项结果
+（Worker、ECS、磁盘快照、CSI 生命周期）。保留原始私有报告供复核。来源检出不符时先修正检出。
+无记录、原报告改变、版本锁、安装提交、登记身份、转存或专有构建记录变化会令复核返回 pending。
+静态快照仅代表当时结果。复核不访问集群，也不验证证据签名。保护操作机与原始文件，模拟数据不得登记。
+仓库中的两个平台状态仍需独立评审，不能用本机结果自动改写。

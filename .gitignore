@@ -16,3 +16,8 @@ ansible/state.yml
 ansible/ali-reg-*.json
 /ansible/platform-health-*.json
 /ansible/teardown-*.json
+
+/ansible/ali-recovery-*.json
+/ansible/acceptance-*.json
+/ansible/ali-push-*.json
+/ansible/acceptance-*.run

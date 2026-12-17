@@ -204,3 +204,19 @@ ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml
 : "${CSI_UID:?set CSI_UID to the inspected owner UID}"
 ansible-playbook -i inventory.yml playbooks/csi-lifecycle.yml -e csi_action=uninstall -e "csi_confirm_uid=$CSI_UID"
 ```
+
+## 私有推送恢复
+
+Apsara 的 08b、08c、08d 在推送并按摘要回读 linux/amd64 清单后，暂存
+`ansible/ali-push-<组件>.json`（0600），保存状态成功后移除。若写状态失败，先停止并发构建和部署，
+核对原镜像站、版本锁、构建记录与推送返回的摘要。保持操作机原有 registry 登录，从 `ansible/` 执行。
+COMPONENT 只允许 capa、csi 或 ccm，PUSH_DIGEST 为已独立确认的完整 sha256 摘要。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/recover-image.yml \
+  -e "recover_component=${COMPONENT:?}" -e "recover_digest=${PUSH_DIGEST:?}"
+```
+
+入口按标签重新读回摘要及架构，验证来源、原状态和镜像站身份，仅提交这一组件的本地记录。
+它不会推送或部署。记录缺失、标签漂移或来源冲突时先查明原因，必要时按锁定版本重建对应阶段。
+若只是清理记录前中断且状态已经正确，核对后归档残留文件即可。不要手填摘要跳过检查。

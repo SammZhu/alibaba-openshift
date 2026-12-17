@@ -22,6 +22,8 @@
 > 准备好 oc、PyYAML 和 jsonschema 后，从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml` 核对真实组合。
 > 运行中的已登记集群可用[只读巡检、诊断、资源审计和销毁预览](PLATFORM-OPERATIONS.md)。
 > 安装后按[组合实机验收指南](PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
+> 回归中断后按原运行 ID 检查身份并按该指南恢复。使用 `platform-acceptance.yml` 复核完整实测证据。
+> 08b 至 08d 推送成功但保存失败时先核对[私有推送记录](PLATFORM-VERSIONS.md#私有推送恢复)。
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 Run on the same operator host and configuration used for cluster installation:

@@ -1,0 +1,28 @@
+---
+- name: Render the pinned companion on the operator
+  ansible.builtin.command:
+    argv: ["{{ _render_cli | default('oc') }}", kustomize, "{{ _render_path }}/config/default"]
+  register: _base_render
+  delegate_to: local
+  changed_when: false
+
+- name: Require one locked source image and the selected digest
+  ansible.builtin.assert:
+    that:
+      - >-
+        _base_render.stdout_lines | map('trim') | select('equalto', 'image: ' ~ _render_source) | list | length == 1
+      - >-
+        _render_target.split('@')[0] == _render_source.split(':')[0]
+      - >-
+        _render_target is match('^[^@]+@sha256:[0-9a-f]{64}$')
+    fail_msg: Check the source pins and selected manager digest before Phase 08.
+
+- name: Substitute only the exact image line without modifying the checkout
+  ansible.builtin.set_fact:
+    _manager_yaml: >-
+      {{ _base_render.stdout | regex_replace('(?m)(?<=image: )' ~ (_render_source | regex_escape) ~ '$', _render_target) }}
+
+- name: Verify the final manager reference
+  ansible.builtin.assert:
+    that: >-
+      _manager_yaml.splitlines() | map('trim') | select('equalto', 'image: ' ~ _render_target) | list | length == 1

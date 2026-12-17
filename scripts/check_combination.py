@@ -34,7 +34,7 @@ def manager(objects, repo, tag, name, namespace, group, resource):
     pod, = [o['spec']['template']['spec'] for o in objects if o['kind'] == 'Deployment'
             and o['metadata']['name'] == name and o['metadata']['namespace'] == namespace]
     container, = [c for c in pod['containers'] if c['name'] == 'manager']
-    require(container['image'] == repo + ':' + tag, 'Unexpected manager image for ' + name)
+    require(container['image'] == repo + '@' + tag, 'Unexpected manager image for ' + name)
     sa = pod['serviceAccountName']
     require(any(o['kind'] == 'ServiceAccount' and o['metadata']['name'] == sa and
                 o['metadata']['namespace'] == namespace for o in objects), 'Missing service account')
@@ -55,10 +55,10 @@ def check(data):
     core = (ROOT/'custom_manifests/cluster-api-core.yaml').read_text()
     require('image: registry.k8s.io/cluster-api/cluster-api-controller:'+lock['capi_core_tag']+'\n' in core, 'Core version')
     capa, csi = map(docs, data['components'])
-    container = manager(capa, lock['capa_image_repo'], lock['capa_image_tag'], 'capa-controller-manager',
+    container = manager(capa, lock['capa_image_repo'], ('sha256:'+'b'*64 if platform=='apsara' else lock['capa_release_digest']), 'capa-controller-manager',
                         'capa-system', 'infrastructure.cluster.x-k8s.io', 'alibabacloudmachines')
     require(any(e.get('secretRef', {}).get('name') == 'alibaba-creds' for e in container['envFrom']), 'CAPA secret')
-    manager(csi, lock['csi_operator_image_repo'], lock['csi_operator_image_tag'],
+    manager(csi, lock['csi_operator_image_repo'], ('sha256:'+'c'*64 if platform=='apsara' else lock['csi_release_digest']),
             'alibaba-cloud-csi-operator-controller-manager', 'alibaba-cloud-csi-operator-system',
             'csi.alibabacloud.com', 'alibabacloudcsidrivers')
     schemas = {}
@@ -91,7 +91,23 @@ def check(data):
     if platform == 'apsara':
         names = [e['valueFrom']['secretKeyRef']['name'] for e in cloud['env'] if 'secretKeyRef' in e.get('valueFrom', {})]
         require(names == ['alibaba-ccm-creds']*2, 'CCM credentials')
+    case = data['case']
+    pools = {o['metadata']['name']:o['spec']['template']['spec']['failureDomain'] for o in workers if o['kind']=='MachineDeployment'}
+    infra, = [o for o in workers if o['kind']=='AlibabaCloudCluster']
+    zones = 'abc'[:case['zones']]
+    require(pools == {'caworkers-'+z:'cn-test-'+z for z in zones}, 'Zone assignments')
+    require(infra['spec']['failureDomains']==[dict(zoneID='cn-test-'+z,vSwitchID='vsw-'+z) for z in zones], 'Zone mapping')
     spec = storage['spec']
+    require(spec['disk']['enabled'] is case['disk'] and
+            spec['nas']['enabled'] is (case['nas'] and case['available']), 'Unexpected CSI backend')
+    revisions = [e.get('value') for e in spec.get('extraEnv', []) if e['name']=='CSI_CREDENTIALS_REVISION']
+    require(revisions == ([case['revision']] if platform=='apsara' else []), 'Credential revision')
+    catalog, = docs((ROOT/'custom_manifests/04-csi-catalogsource.yaml').read_text())
+    subscription, = docs((ROOT/'custom_manifests/04-csi-subscription.yaml').read_text())
+    require(catalog['spec']['image'] == lock['csi_operator_image_repo']+'-catalog@'+lock['csi_catalog_release_digest']
+            and subscription['spec']['source']==catalog['metadata']['name']
+            and subscription['spec']['sourceNamespace']==catalog['metadata']['namespace']
+            and subscription['spec']['channel']=='stable', 'OLM source drift')
     require(spec['imageTag'] == lock['csi_driver_tag'], 'CSI driver version')
     refs = {e['name']: e['secretKeyRef'] for e in spec.get('extraEnv', []) if 'secretKeyRef' in e}
     expected = {'ALIBABA_CLOUD_'+k.upper(): dict(name='alibaba-csi-creds', key=k)
@@ -101,7 +117,7 @@ def check(data):
     mirror = (ROOT/'scripts/build-mirror-tarball.sh').read_text()
     for name, tag in lock['csi_mirror_sidecars'].items():
         require('acs/'+name+':'+tag in install and 'acs/'+name+':'+tag in mirror, 'Sidecar mismatch '+name)
-    return dict(platform=platform, installer=data['installer'], crs=len(workers)+1, baseline=lock['platform_ocp_baseline'],
+    return dict(platform=platform, case=case, installer=data['installer'], crs=len(workers)+1, baseline=lock['platform_ocp_baseline'],
                 acceptance=lock[platform+'_acceptance'], core=lock['capi_core_tag'], driver=spec['imageTag'],
                 **{k:v for k,v in lock.items() if k.endswith(('_release_digest', '_image_tag', '_sha'))})
 

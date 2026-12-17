@@ -118,6 +118,20 @@
         - teardown_target in ['cluster', 'both']
         - cluster_stack_id is defined and cluster_stack_id | length > 0
       block:
+        - name: Record the exact cluster deletion before submitting it
+          ansible.builtin.include_tasks: ../tasks/save_state.yml
+          vars:
+            new_state:
+              pending_ros_delete:
+                target: "{{ teardown_target }}"
+                kind: cluster
+                id: "{{ cluster_stack_id }}"
+                platform: "{{ cloud_platform | default('public') }}"
+                profile: "{{ aliyun_profile }}"
+                region: "{{ region }}"
+                name: "{{ cluster_name }}"
+                utc: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
         - name: DeleteStack — cluster
           ansible.builtin.command:
             argv:
@@ -170,6 +184,7 @@
           vars:
             new_state:
               cluster_stack_id: ''
+              pending_ros_delete: {}
               ownership: {}
               worker_boot_image_id: ''
               worker_import: {}
@@ -284,6 +299,21 @@
           ansible.builtin.include_tasks: ../tasks/apsara_unpeer_vpc.yml
           when: (cloud_platform | default('public')) == 'apsara'
 
+        - name: Record the exact mirror deletion before submitting it
+          ansible.builtin.include_tasks: ../tasks/save_state.yml
+          when: mirror_stack_id | default('') | length > 0
+          vars:
+            new_state:
+              pending_ros_delete:
+                target: "{{ teardown_target }}"
+                kind: mirror
+                id: "{{ mirror_stack_id }}"
+                platform: "{{ cloud_platform | default('public') }}"
+                profile: "{{ aliyun_profile }}"
+                region: "{{ region }}"
+                name: "{{ cluster_name }}"
+                utc: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
         - name: DeleteStack — mirror
           when: mirror_stack_id is defined and mirror_stack_id | length > 0
           ansible.builtin.command:
@@ -366,6 +396,7 @@
               worker_networks: []
               mirror_snapshot_receipt: "{{ {} if delete_mirror_snapshots | bool else pipeline_state.mirror_snapshot_receipt | default({}) }}"
               mirror_stack_id: ''
+              pending_ros_delete: {}
               mirror_vpc_id: ''
               mirror_vpc_cidr: ''
               mirror_private_vsw_1: ''

@@ -16,6 +16,10 @@
       vars:
         _metadata: "{{ (_reg_health.stdout | from_json).metadata }}"
 
+    - ansible.builtin.include_tasks: checkpoint.yml
+      vars:
+        _boundary: disk
+
     - name: Disable only disk on the inspected revision
       ansible.builtin.command:
         argv: "{{ _reg_oc + ['patch'] + _reg_cr + ['--type=json', '--patch-file=/dev/stdin'] }}"
@@ -92,36 +96,7 @@
       changed_when: false
       failed_when: _reg_read.rc != 0 or _reg_read.stdout | trim != _reg_id
   always:
-    - name: Read the owner again even if the patch response was lost
-      ansible.builtin.command:
-        argv: "{{ _reg_oc + ['get'] + _reg_cr + ['-o', 'json'] }}"
-      register: _reg_restore
-      changed_when: false
-
-    - name: Refuse to patch a replacement or terminating driver
-      ansible.builtin.assert:
-        that:
-          - (_reg_restore.stdout | from_json).metadata.uid == _reg_owner
-          - (_reg_restore.stdout | from_json).metadata.deletionTimestamp is not defined
-
-    - name: Re-enable only our generation of the original owner
-      ansible.builtin.command:
-        argv: "{{ _reg_oc + ['patch'] + _reg_cr + ['--type=json', '--patch-file=/dev/stdin'] }}"
-        stdin: >-
-          {{ [{'op': 'test', 'path': '/metadata/uid', 'value': _reg_owner},
-              {'op': 'test', 'path': '/metadata/generation', 'value': _reg_generation | int + 1},
-              {'op': 'test', 'path': '/spec/disk/enabled', 'value': false},
-              {'op': 'test', 'path': '/metadata/annotations/regression.alibabacloud.com~1run', 'value': _reg_id},
-              {'op': 'remove', 'path': '/metadata/annotations/regression.alibabacloud.com~1run'},
-              {'op': 'replace', 'path': '/spec/disk/enabled', 'value': true}] | to_json }}
-      changed_when: true
-      when:
-        - (_reg_restore.stdout | from_json).metadata.deletionTimestamp is not defined
-        - not (_reg_restore.stdout | from_json).spec.disk.enabled
-
-    - name: Wait for the original protected driver to recover
-      ansible.builtin.include_tasks: ready.yml
-
-    - name: Allow normal storage cleanup
-      ansible.builtin.set_fact:
-        _reg_hold: false
+    - ansible.builtin.include_tasks: restore_disk.yml
+    - ansible.builtin.include_tasks: checkpoint.yml
+      vars:
+        _boundary: restored

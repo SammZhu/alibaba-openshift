@@ -1,0 +1,76 @@
+---
+- name: Require a specific interrupted run
+  ansible.builtin.assert:
+    that: regression_recover_run is match('^ali-reg-[a-z]{12}$')
+
+- name: Load only the original operator checkpoint
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../ali-recovery-{{ regression_recover_run }}.json"
+    name: _prior_run
+  no_log: true
+
+- name: Match run, original route, source and reviewed installation
+  ansible.builtin.assert:
+    that:
+      - _prior_run.run == regression_recover_run
+      - _prior_run.stage in ['worker', 'disk']
+      - _prior_run.cluster == _reg_cluster_id and _prior_run.stack == _reg_build.ownership.stack
+      - _prior_run.installer == hostvars.local._platform_install.stdout
+      - _prior_run.images == _reg_images
+      - _prior_run.namespace == _reg_ns and _prior_run.source == _reg_source
+      - _prior_run.source_uid == _reg_pool.metadata.uid
+      - _prior_run.pool | length > 0 and _prior_run.pool != _prior_run.source_uid
+      - _prior_run.driver | length > 0
+
+- name: Select only the checkpointed identities
+  ansible.builtin.set_fact:
+    _reg_id: "{{ _prior_run.run }}"
+    _reg_pool_uid: "{{ _prior_run.pool }}"
+    _reg_owner: "{{ _prior_run.driver }}"
+    _reg_generation: "{{ _prior_run.generation }}"
+    _source_before: "{{ _prior_run.inventory }}"
+
+- name: Read the original infrastructure UID
+  ansible.builtin.command:
+    argv: "{{ _reg_oc + ['-n', _reg_ns, 'get', 'alibabacloudcluster', 'caworkers', '-o', 'json'] }}"
+  register: _reg_infra_cluster
+  changed_when: false
+
+- name: Check infrastructure and original pool before recovery
+  ansible.builtin.include_tasks: source.yml
+
+- name: Refuse any source replacement
+  ansible.builtin.assert:
+    that:
+      - _prior_run.infra == (_reg_infra_cluster.stdout | from_json).metadata.uid
+      - (_reg_infra_cluster.stdout | from_json).spec.region == region
+      - _source_before == _source_inventory
+
+- name: Resume only a fully verifiable one-replica pool
+  when: _prior_run.stage == 'worker'
+  block:
+    - name: Fetch the checkpointed pool
+      ansible.builtin.command:
+        argv: "{{ _reg_oc + ['-n', _reg_ns, 'get', _reg_md, _reg_id, '-o', 'json'] }}"
+      register: _resume_pool
+      changed_when: false
+    - name: Reject replaced or repurposed test pools
+      ansible.builtin.assert:
+        that:
+          - _pool.metadata.uid == _reg_pool_uid and _pool.metadata.deletionTimestamp is not defined
+          - _pool.metadata.labels.pool == _reg_id
+          - _pool.spec.clusterName == 'caworkers' and _pool.spec.replicas == 1
+          - _pool.spec.selector.matchLabels.pool == _reg_id
+          - _pool.spec.template.metadata.labels.pool == _reg_id
+      vars:
+        _pool: "{{ _resume_pool.stdout | from_json }}"
+    - name: Recheck the live chain and ECS twice before reducing the temporary pool
+      ansible.builtin.include_tasks: drain_test_pool.yml
+
+- name: Restore only the checkpointed disk setting and preserve test data for audit
+  ansible.builtin.include_tasks: restore_disk.yml
+  when: _prior_run.stage == 'disk'
+
+- ansible.builtin.include_tasks: checkpoint.yml
+  vars:
+    _boundary: recovered

@@ -1,4 +1,9 @@
 ---
+- name: Stop after an interrupted ROS delete, including a wider retry
+  ansible.builtin.assert:
+    that: pipeline_state.pending_ros_delete | default({}) == {}
+    fail_msg: Review pending_ros_delete and reconcile the original stack in docs/TEARDOWN.md before any new plan.
+
 - name: Verify the selected ROS stack identifiers before any action
   ansible.builtin.assert:
     that:
@@ -24,6 +29,7 @@
 - name: Require the recorded stacks, mirror VPC and cluster endpoint
   ansible.builtin.assert:
     that:
+      - not (_stack.Status | default('')).startswith('DELETE_')
       - _stack.StackId == item.item.id
       - _stack.StackName == cluster_name ~ '-' ~ item.item.kind
       - _stack.Outputs | selectattr('OutputKey', 'equalto', _key) | map(attribute='OutputValue') | list == [_value]

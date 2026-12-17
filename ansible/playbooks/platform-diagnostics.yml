@@ -2,6 +2,7 @@
 - name: Save a redacted health report even for degraded controllers
   hosts: local
   gather_facts: false
+  vars_files: [../vars/images.yml]
   tasks:
     - name: Inspect the platform
       ansible.builtin.include_tasks: ../tasks/platform_observe.yml
@@ -14,7 +15,7 @@
         suffix: .json
       register: _report
 
-    - name: Save only health flags and a timestamp
+    - name: Save only health flags, counts and a timestamp
       ansible.builtin.copy:
         dest: "{{ _report.path }}"
         mode: "0600"

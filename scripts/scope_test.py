@@ -67,12 +67,12 @@ def run(case):
                 book = "10-prepare-worker-bootimage.yml"
                 receipt.update(name="rhcos-worker-aliyun")
                 state.update(jump_host_ip="192.0.2.2", worker_boot_image_id="m-test", worker_import=receipt)
-        elif case in ("retain", "snapshot", "drift", "cluster", "zone"):
+        elif case in ("retain", "snapshot", "drift", "cluster", "interrupted", "zone"):
             if case == "zone":
                 state.update(forward_zone_id="shared")
                 state["ownership"]["stack"]["platform"] = "apsara"
                 opts.update(cloud_platform="apsara")
-            if case in ("cluster", "zone"):
+            if case in ("cluster", "interrupted", "zone"):
                 expected = ["services", "persistentvolumeclaims", "pods", "DeleteStack"]
         else:
             state.update(cluster_stack_id="", ownership={}, mirror_snapshot_data_id="s-mine",
@@ -129,7 +129,7 @@ def run(case):
         events = log.read_text().splitlines() if log.exists() else []
         assert (result.returncode == 0) == success and events == expected, (case, events, result.stdout[-2300:], result.stderr[-650:])
         if not success:
-            reason = dict(collision="Refuse ambiguous or unrecorded", wrong="Match the installed cluster", override="Match the installed cluster",
+            reason = dict(interrupted="lost ROS response", collision="Refuse ambiguous or unrecorded", wrong="Match the installed cluster", override="Match the installed cluster",
                           missing="Refuse fallback", swapped="Require the same registered", retain="Require the confirmed",
                           snapshot="Require the confirmed", drift="Require the confirmed", partial="Require an exact snapshot",
                           disk="Require an exact snapshot", snat="Reject partial results", error="Forbidden",
@@ -148,7 +148,16 @@ def run(case):
             record, = work.glob("teardown-*.json")
             assert record.stat().st_mode & 0o777 == 0o600
             assert json.loads(record.read_text())["inventory"]["pv"][0]["handle"] == "d-mine"
-        if case == "preview" or not success:
+        if case in ("interrupted", "error"):
+            saved = yaml.safe_load((work / "state.yml").read_text())
+            pending = saved.pop("pending_ros_delete")
+            assert saved == state and pending["id"] == pending["kind"] == opts["teardown_target"]
+            for target in (opts["teardown_target"], "both"):
+                retry = subprocess.run([*result.args[:-1], json.dumps(dict(opts, teardown_target=target))],
+                                       cwd=work, env=env, text=True, capture_output=True, timeout=60)
+                assert retry.returncode and "Review pending_ros_delete" in retry.stdout, retry.stdout[-1200:]
+                assert log.read_text().splitlines() == expected
+        elif case == "preview" or not success:
             assert yaml.safe_load((work / "state.yml").read_text()) == state
         print(case, "OK", flush=True)
 

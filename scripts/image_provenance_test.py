@@ -41,7 +41,10 @@ elif tool == "podman":
         assert args[0] == "push" and args[-2:] == ["f"*64, "docker://"+os.environ["TEST_TARGET"]]
         Path(args[args.index("--digestfile")+1]).write_text("bad" if mode == "bad-push" else digest)
 elif tool == "skopeo":
-    assert args[-1] == "docker://" + os.environ["TEST_BASE"].split("@")[0] + "@" + digest
+    assert args[-1] in ("docker://" + os.environ["TEST_BASE"].split("@")[0] + "@" + digest,
+                        "docker://" + os.environ["TEST_TARGET"])
+    if mode == "moved":
+        digest = "sha256:"+"0"*64
     print(json.dumps(dict(Digest=digest, Os="linux", Architecture="arm64" if mode=="arm" else "amd64")))
 """
 with tempfile.TemporaryDirectory() as td:
@@ -60,8 +63,8 @@ with tempfile.TemporaryDirectory() as td:
     pins = yaml.safe_load(lock.read_text())
     state = ans / "state.yml"
     mirror = "192.0.2.10"
-    state.write_text(yaml.safe_dump(dict(mirror_private_ip=mirror, mirror_init_password="fixture")))
-    opts = dict(cloud_platform="apsara", platform_build_offline=True, cluster_name="demo",
+    state.write_text(yaml.safe_dump(dict(mirror_stack_id="mirror", mirror_private_ip=mirror, mirror_init_password="fixture")))
+    opts = dict(region="test", cloud_platform="apsara", platform_build_offline=True, cluster_name="demo",
                 base_domain="example.invalid", ccm_output=str(work / "ccm.yml"))
     env = dict(os.environ, PATH=str(work)+os.pathsep+os.environ['PATH'])
 
@@ -75,7 +78,8 @@ with tempfile.TemporaryDirectory() as td:
         if mode:
             assert before == state.read_bytes()
             assert {"bad-push":"Require a complete push digest", "arm":"Require the pushed linux",
-                    "dirty":"Reject local changes", "pin":"Check source commit",
+                    "lost":"simulated state failure", "moved":"Require unchanged tag",
+                    "prior":"Match push journal", "dirty":"Reject local changes", "pin":"Check source commit",
                     "stale":"stale private build record"}[mode] in result.stdout, result.stdout
 
     play("render-ccm", cloud_platform="public")
@@ -103,7 +107,24 @@ with tempfile.TemporaryDirectory() as td:
                 source_digest=digest, target_repo=dest, target_digest=converted, platform="linux/amd64"))
             digest = converted
         env.update(TEST_BASE=dest+"@"+digest, TEST_TARGET=dest+":"+tag+"-apsara")
-        play(phase)
+        if key == "ccm":
+            save = ans/"tasks/save_state.yml"
+            original = save.read_bytes()
+            save.write_text('- fail: {msg: simulated state failure}\n')
+            play(phase, "lost")
+            save.write_bytes(original)
+            journal = ans/"ali-push-ccm.json"
+            assert journal.stat().st_mode & 0o777 == 0o600
+            args = dict(recover_component=key, recover_digest=pushed)
+            play("recover-image", "moved", **args)
+            before = state.read_bytes()
+            state.write_text(yaml.safe_dump(dict(yaml.safe_load(before), ccm_image_built_digest=converted)))
+            play("recover-image", "prior", **args)
+            state.write_bytes(before)
+            play("recover-image", **args)
+            assert not journal.exists()
+        else:
+            play(phase)
         record = yaml.safe_load(state.read_text())
         assert record[key+"_image_built_sha"] == sha and record[key+"_image_built_digest"] == pushed
         assert record[key+"_image_built_source"]["target_digest"] == digest

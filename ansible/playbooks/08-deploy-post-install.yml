@@ -607,33 +607,12 @@
         wmc_changed: "{{ _itms_apply.changed | default(false)
                          or _idms_capa_apply.changed | default(false) }}"
 
-    - name: Render CAPA deployment set from config/ kustomize (image override)
-      # `oc kustomize` renders the provider repo's config/default SSOT (CRDs + RBAC
-      # + controller + webhooks). The controller image is the only thing overridden:
-      # sed swaps the placeholder TAG for {{ capi_provider_img }} (the mirror DIGEST
-      # on air-gapped clusters, see the digest-pin block above).
-      # Rendered on the operator host (delegate_to: local) from the controller's
-      # repo checkout; only the apply below touches the cluster (on the jump host).
-      # pipefail is essential: without it the pipeline's status comes from sed,
-      # which happily returns 0 on empty input.  A missing capi_repo then renders
-      # to an empty string, the task reports success, and the failure only
-      # surfaces several tasks later as oc's opaque "no objects passed to apply".
-      ansible.builtin.shell: |
-        set -o pipefail
-        oc kustomize '{{ capi_repo }}/config/default' \
-          | sed 's|image: quay.io/samzhu/openshift-capi-alicloud:.*|image: {{ capi_provider_img }}|'
-      args:
-        executable: /bin/bash
-      delegate_to: local
-      register: capa_rendered
-      changed_when: false
-
-    - name: "08 — the CAPA render must not be empty"
-      ansible.builtin.assert:
-        that: "('image: ' ~ capi_provider_img) in capa_rendered.stdout_lines | map('trim') | list"
-        fail_msg: >-
-          CAPA render did not contain the selected image. Check config/default
-          in the pinned companion checkout and run playbooks/platform-versions.yml.
+    - name: Render the final capa manifest by digest
+      ansible.builtin.include_tasks: ../tasks/render_manager.yml
+      vars:
+        _render_path: "{{ capi_repo }}"
+        _render_source: "{{ _ssot.capa_image_repo }}:{{ _ssot.capa_image_tag }}"
+        _render_target: "{{ capi_provider_img }}"
 
     - name: Apply CAPA deployment set (CRDs + RBAC + controller + webhooks)
       # Server-side apply so the service-ca-injected webhook caBundle is not
@@ -645,7 +624,7 @@
         argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, --server-side=true,
                --force-conflicts, -f, "-"]
       args:
-        stdin: "{{ capa_rendered.stdout }}"
+        stdin: "{{ _manager_yaml }}"
       register: capa_apply
       changed_when: "'unchanged' not in capa_apply.stdout"
 
@@ -687,26 +666,21 @@
         # ── CSI operator ──────────────────────────────────────────────────────
         # Rendered on the operator host (delegate_to: local) with `oc kustomize`
         # (RHEL8 has oc, not a standalone kustomize binary). The controller image is
-        # the only override: sed swaps the placeholder TAG for {{ csi_operator_img }}
+        # the only override. The shared task checks the original tag and digest.
         # (IDMS routes the pinned manager digest to the mirror).
         # No `kustomize edit` — that would dirty the repo working tree.
-        - name: Render CSI operator kustomize (image override)
-          ansible.builtin.shell: >
-            oc kustomize '{{ csi_repo }}/config/default'
-            | sed 's|image: quay.io/samzhu/alibaba-cloud-csi-operator:.*|image: {{ csi_operator_img }}|'
-          delegate_to: local
-          register: csi_rendered
-          changed_when: false
-
-        - name: Verify rendered CSI image
-          ansible.builtin.assert:
-            that: "('image: ' ~ csi_operator_img) in csi_rendered.stdout_lines | map('trim') | list"
+        - name: Render the final csi_operator manifest by digest
+          ansible.builtin.include_tasks: ../tasks/render_manager.yml
+          vars:
+            _render_path: "{{ csi_repo }}"
+            _render_source: "{{ _ssot.csi_operator_image_repo }}:{{ _ssot.csi_operator_image_tag }}"
+            _render_target: "{{ csi_operator_img }}"
 
         - name: Apply CSI operator
           ansible.builtin.command:
             argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
           args:
-            stdin: "{{ csi_rendered.stdout }}"
+            stdin: "{{ _manager_yaml }}"
           register: csi_apply
           changed_when: "'unchanged' not in csi_apply.stdout"
 
