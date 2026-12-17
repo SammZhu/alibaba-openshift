@@ -97,8 +97,8 @@ that's what upstream documents.
 
 ### Mirror flow in this project
 
-1. `scripts/build-mirror-tarball.sh` pins CCM image to digest via
-   `skopeo inspect`, writes into `imageset-config.yaml`'s
+1. `ansible/playbooks/mirror-build.yml` supplies the locked CCM digest to
+   `scripts/build-mirror-tarball.sh`, which writes into `imageset-config.yaml`'s
    `additionalImages` + records in `tag-mapping.tsv` so the tag form
    survives mirror push.
 2. Tarball built once → uploaded to OSS → 04 pulls + extracts on the
@@ -231,29 +231,17 @@ operator** that doesn't gate node initialization.
 
 ## 6. Upgrading CCM versions
 
-When kubernetes/cloud-provider-alibaba-cloud cuts a new release:
-
-1. Bump `image:` tag in
-   `custom_manifests/01-alibaba-ccm.yaml`.
-2. Bump default `ALIBABA_CCM_IMAGE` in `scripts/build-mirror-tarball.sh`
-   (or override per-build via `ALIBABA_CCM_IMAGE=...` env var).
-3. Rebuild mirror tarball + upload to OSS.
-4. On existing mirror ECS, 04 will pick up the new digest and push it
-   via the idempotent pre-pull task.  No teardown needed if version
-   compatible.
-5. Check release notes for flag / config schema changes — v2.x line
-   has been stable but new major could break our manifest.
-
-For a sanity smoke test before rolling out widely:
-
-```bash
-podman pull registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager:vNEW
-podman run --rm registry-cn-hangzhou.ack.aliyuncs.com/.../cloud-controller-manager:vNEW --help \
-  | head -50
-```
-
-Confirm `/cloud-controller-manager` is the binary path and that our
-flag set is still all recognized.
+1. Check release notes, binary path, flags and configuration. Review the CCM
+   source repository, tag, linux/amd64 digest and Apsara Git SHA in
+   `ansible/vars/images.yml`. Align packaging defaults and mirror routes.
+2. Run the [mirror refresh and receipt checks](PLATFORM-VERSIONS.md) for the
+   selected installation. Discard stale conversion records. Verify that the
+   exact manifest is available in the target repository before boot.
+3. New installs render the verified digest in 06a or 07. For connected public
+   manual rendering see [the legacy procedure](../README.md#step-2--complete-installation-in-red-hat-console).
+   Existing enrolled installations use 08e in a maintenance window.
+   On Apsara first rebuild with 08d. Follow the [two-step rollout](apsara/DEPLOY.md#adding-it-to-a-cluster-installed-without-it)
+   and verify Node identities, service reconciliation and logs before proceeding.
 
 ---
 

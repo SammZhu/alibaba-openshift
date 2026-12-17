@@ -9,9 +9,8 @@
   vars:
     _private: "{{ cloud_platform | default('public') == 'apsara' }}"
     _expected: >-
-      {{ _built[item.key ~ '_image_built_digest'] if _private else
-         (platform_mirror_digests | default({})).get(item.key, _ssot[item.key ~ '_release_digest'])
-         if mirror_private_ip | default('') else _ssot[item.key ~ '_release_digest'] }}
+      {{ _ssot | deployment_digest(item.key, mirror_private_ip | default(''),
+          platform_mirror_digests | default({}), cloud_platform | default('public'), _built | default({})) }}
   loop:
     - {key: capa, repo: "{{ _ssot.capa_image_repo }}", ref: "{{ capi_provider_img }}"}
     - {key: csi, repo: "{{ _ssot.csi_operator_image_repo }}", ref: "{{ csi_operator_img }}"}

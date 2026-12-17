@@ -23,6 +23,8 @@ csi_operator_image_tag: "v0.1.16"
 # Alibaba cloud-controller-manager. Apsara enables CCM by default. The "-apsara" tag
 # is what 08d builds: upstream v2.14.0 plus a forked SDK that can decode this
 # gateway's LoadBalancer.Tags shape.
+ccm_apsara_sha: "2d9b5dc04b7c050e8cb321c698f78464640d9484"
+ccm_image_repo: "registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager"
 ccm_image_tag: "v2.14.0"
 ccm_image_mirror_repo: "acs/cloud-controller-manager"
 

@@ -1,0 +1,18 @@
+---
+- name: Read the reviewed CCM source independently of inventory
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../vars/images.yml"
+    name: _ccm_lock
+
+- name: Resolve the CCM digest for this mirror and build
+  ansible.builtin.set_fact:
+    _verified_ccm_digest: >-
+      {{ _ccm_lock | deployment_digest('ccm', mirror_private_ip | default(''),
+          platform_mirror_digests | default({}), cloud_platform | default('public'),
+          _ccm_records | default(pipeline_state | default({}))) }}
+
+- name: Reject overrides of the verified CCM reference
+  ansible.builtin.assert:
+    that:
+      - ccm_image_repo == _ccm_lock.ccm_image_repo
+      - cloud_platform | default('public') != 'apsara' or ccm_image_digest | default('') == _verified_ccm_digest

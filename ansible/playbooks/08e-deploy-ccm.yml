@@ -167,6 +167,11 @@
           (from {{ _built.ccm_image_built_sha | default('?') }})
       when: _built is defined
 
+    - name: Verify CCM before applying the manifest
+      ansible.builtin.include_tasks: ../tasks/ccm_provenance.yml
+      vars:
+        _ccm_records: "{{ _built | default({}) }}"
+
     - name: "08e — the image tag must be one built for this platform"
       ansible.builtin.assert:
         that:
@@ -328,7 +333,7 @@
           The CCM is applied but NOT running.  Nothing has touched the Nodes.
           When the readback above is right:
             ansible-playbook playbooks/08e-deploy-ccm.yml \
-              -e ccm_image_tag={{ ccm_image_tag }} -e ccm_scale_up=true
+              -e ccm_scale_up=true
           Watch, in another shell:
             oc -n {{ _ccm_ns }} logs -f deploy/{{ _ccm_deploy }}
             oc get nodes -w

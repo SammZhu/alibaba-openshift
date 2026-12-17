@@ -38,7 +38,7 @@
         ram_role: test-role
         cluster_name: test-cluster
         base_domain: example.invalid
-        ccm_image_digest: "{{ 'sha256:' ~ ('a' * 64) }}"
+        _verified_ccm_digest: "{{ 'sha256:' ~ ('a' * 64) if cloud_platform | default('public') == 'apsara' else ccm_release_digest }}"
         ccm_static_credentials: true
         ccm_credentials_secret: alibaba-ccm-creds
         mirror_private_ip: ""

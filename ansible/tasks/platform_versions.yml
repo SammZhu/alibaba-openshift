@@ -8,6 +8,7 @@
   ansible.builtin.assert:
     that:
       - cloud_platform | default('public') in ['public', 'apsara']
+      - _platform_lock.ccm_apsara_sha is match('^[0-9a-f]{40}$')
       - _platform_lock[item ~ '_release_digest'] is match('^sha256:[a-f0-9]{64}$')
   loop: [capa, csi, csi_bundle, csi_catalog, ccm]
 

@@ -231,12 +231,11 @@ spec:
           # border to Hangzhou.
           # Public mirror conversions use an independently reviewed receipt.
           # Private bootstraps require the digest of the 08d build.
-{% set _ccm_public = (platform_mirror_digests | default({})).get('ccm', ccm_release_digest) if mirror_private_ip | default('') else ccm_release_digest %}
-{% set _ccm_pin = ccm_image_digest | default('') if cloud_platform | default('public') == 'apsara' else _ccm_public %}
+{% set _ccm_pin = _verified_ccm_digest | mandatory %}
 {% if not (_ccm_pin is match('^sha256:[a-f0-9]{64}$')) %}
 {{ undef(hint='Missing valid CCM digest. Check images.yml or rebuild with 08d for Apsara.') }}
 {% endif %}
-          image: registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager@{{ _ccm_pin }}
+          image: {{ ccm_image_repo }}@{{ _ccm_pin }}
           imagePullPolicy: IfNotPresent
           # v2.x of the Alibaba CCM has its own minimal flag set — quite
           # different from the generic kube-controller-manager / out-of-tree
@@ -280,8 +279,7 @@ spec:
           # Templated per-cluster by ansible/playbooks/07-install-cluster.yml
           # (renders this .j2 to <output_dir>/rendered/01-alibaba-ccm.yaml
           # before slurp+upload).  Do NOT `oc apply -f` the .j2 directly —
-          # render with `ansible.builtin.template` or
-          # `jinja2 -D cluster_name=... base_domain=...` first.
+          # use render-ccm.yml for connected public manual installs.
           env:
             - name: KUBERNETES_SERVICE_HOST
               value: api-int.{{ cluster_name }}.{{ base_domain }}

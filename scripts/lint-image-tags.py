@@ -62,12 +62,10 @@ def main():
         problems.append(f"CSI_OPERATOR_VERSION 默认值是 {got},"
                         f"images.yml 的 csi_operator_image_tag 是 {csi_tag}")
 
-    # CCM:脚本里是完整引用,仓库路径是上游的固定地址,只比 tag
-    got = sh_default(script, "ALIBABA_CCM_IMAGE") or ""
-    got_tag = got.rsplit(":", 1)[-1] if ":" in got else None
-    if got_tag != ccm_tag:
-        problems.append(f"ALIBABA_CCM_IMAGE 的 tag 是 {got_tag},"
-                        f"images.yml 的 ccm_image_tag 是 {ccm_tag}")
+    want = yaml_scalar(images, "ccm_image_repo") + ":" + ccm_tag
+    got = sh_default(script, "ALIBABA_CCM_IMAGE")
+    if got != want:
+        problems.append(f"ALIBABA_CCM_IMAGE 默认值是 {got},images.yml 说应该是 {want}")
 
     if problems:
         print("镜像 tag 在两处不一致 —— 改一处就要改另一处:")

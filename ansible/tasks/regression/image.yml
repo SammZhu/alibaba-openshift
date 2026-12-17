@@ -19,13 +19,13 @@
     that:
       - _reg_build[component.key + '_image_built_sha'] == _reg_lock[component.key + '_apsara_sha']
       - _reg_build[component.key + '_image_built_base_tag'] == _reg_tag
-      - _reg_build[component.key + '_image_built_digest'] == (_reg_info.stdout | from_json).digest
+      - (_reg_info.stdout | from_json).digest == (_reg_lock | deployment_digest(component.key, _reg_build.mirror_private_ip, platform_mirror_digests | default({}), cloud_platform, _reg_build))
   when: cloud_platform == 'apsara'
 
 - name: Require reviewed public mirror provenance
   ansible.builtin.assert:
     that:
-      - (_reg_info.stdout | from_json).digest == (platform_mirror_digests | default({})).get(component.key, _reg_lock[component.key ~ '_release_digest'])
+      - (_reg_info.stdout | from_json).digest == (_reg_lock | deployment_digest(component.key, _reg_build.mirror_private_ip, platform_mirror_digests | default({}), cloud_platform, _reg_build))
   when: cloud_platform == 'public'
 
 - name: Read deployed manager

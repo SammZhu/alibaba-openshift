@@ -1,302 +1,190 @@
-# build_image_on_operator.yml — rebuild a Go operator/controller image ON the
-# operator host and push it to the in-VPC mirror.
-#
-# WHY THIS SHAPE: from a China-side operator, upstream base images
-# (gcr.io/distroless/static and friends) are unreachable and so is a push to a
-# public registry.  These projects' Dockerfiles only copy one static binary, so
-# compile here and layer that binary onto the image ALREADY IN THE MIRROR: the
-# same runtime layer, no egress at all, pushed straight back to the mirror under
-# a new tag.
-#
-# Inputs:
-#   bi_name        short label used in task names and messages
-#   bi_repo        path to the source checkout on the operator host
-#   bi_ref         git ref to build ("" = build the working tree as-is)
-#   bi_binary      path (relative to bi_repo) that `make build` produces
-#   bi_mirror_repo repository path inside the mirror, e.g. samzhu/foo
-#   bi_base_tag    tag to layer onto (normally the currently deployed one)
-#   bi_image_path  where the binary lands in the image (default /manager).  The
-#                  CCM's manifest runs /cloud-controller-manager, and a pod's
-#                  `command` replaces ENTRYPOINT rather than finding the binary
-#                  elsewhere, so the path has to match what the manifest asks for.
-#   bi_image_user  USER line, or "" to inherit the base image's.  The controllers
-#                  built here run unprivileged; the CCM reads a hostPath mount of
-#                  /etc/kubernetes, so forcing 65532 on it would be a new failure
-#                  mode rather than a hardening win.
-#   bi_build_tag   tag to produce
-#   bi_goproxy     module proxy (proxy.golang.org is blocked here)
-# From state: mirror_private_ip, mirror_init_user, mirror_init_password.
+---
+# Shared by 08b/c/d. Keep credentials out of argv and transient files out of state.
+- name: Read immutable inputs independently of build overrides
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../vars/images.yml"
+    name: _bi_lock
 
-- name: "{{ bi_name }} — build context path"
+- name: Resolve reviewed base image for this mirror
   ansible.builtin.set_fact:
-    _bi_ctx: "/tmp/image-build-{{ bi_mirror_repo | regex_replace('[^A-Za-z0-9]', '-') }}"
+    _bi_base: "{{ _bi_lock | image_source(bi_state_prefix, mirror_private_ip, platform_mirror_digests | default({})) }}"
 
-- name: "{{ bi_name }} — the source repo must be present"
-  ansible.builtin.stat:
-    path: "{{ bi_repo }}/Makefile"
-  register: _bi_repo
-
-# Say which path was looked at.  The bare stat failure reports only
-# "exists: false", which leaves the reader to re-derive bi_repo from
-# playbook_dir by hand before they can even tell whether the repo is missing or
-# the path is wrong.
-- name: "{{ bi_name }} — where the source repo was expected"
-  ansible.builtin.assert:
-    that: _bi_repo.stat.exists
-    fail_msg: >-
-      No {{ bi_repo }}/Makefile — {{ bi_name }} expects the source checkout at
-      {{ bi_repo | realpath }} (a sibling of the alibaba-openshift checkout).
-      Clone it there, or point {{ bi_name }} elsewhere with bi_repo. 00a clones
-      the companion repos; a repo added after 00a last ran will not be there.
-    success_msg: "{{ bi_repo }}"
-    quiet: true
-
-# Fetch first.  Checking out a ref the clone already has silently builds
-# whatever it happened to hold — a stale clone once produced a "successful"
-# build of the previous commit, and that only surfaced later as the cluster
-# rejecting a fix which had never been in the image.
-- name: "{{ bi_name }} — fetch the requested ref"
-  ansible.builtin.command:
-    chdir: "{{ bi_repo }}"
-    argv: [git, fetch, origin, "{{ bi_ref }}"]
-  when: bi_ref | length > 0
-  register: _bi_fetch
-  changed_when: true
-  failed_when: false
-  retries: 3
-  delay: 20
-  # Retrying a flaky github.com is the point; retrying a refusal to trust the
-  # checkout just spends a minute arriving at the same answer, so stop on it.
-  until: _bi_fetch.rc == 0 or (_bi_fetch.stderr | default('')) is search('dubious ownership')
-
-# github.com is reachable from here only intermittently, and a failed fetch must
-# not quietly build whatever the clone happens to hold — that is how a "fix" got
-# deployed once without being in the image.  Stop, unless told explicitly to
-# build offline, and then say which commit is being built so the choice is made
-# with the facts.
-# git reports "dubious ownership" when the checkout belongs to another user —
-# the normal shape here, where a sync drops the repos in a user's tree and root
-# runs the playbooks. It is not a network failure and retrying never fixes it,
-# but it arrives through the same non-zero rc, so without this it was reported
-# as "retry when the network is back" and the reader waits for a network that
-# was never down. Offline mode is no escape either: `git log` needs the same
-# trust, so the build would fail again one task later.
-- name: "{{ bi_name }} — git does not trust this checkout"
-  ansible.builtin.assert:
-    that: not ((_bi_fetch.stderr | default('')) is search('dubious ownership'))
-    fail_msg: >-
-      git refuses to work in {{ bi_repo | realpath }}: it is owned by another
-      user ("detected dubious ownership"). This is not a network problem and
-      {{ bi_name }}_allow_offline will not get past it. Register the checkout
-      once, as the user running this playbook:
-      git config --global --add safe.directory {{ bi_repo | realpath }}
-      00a does this for the repos it clones; a repo that arrived another way
-      (a sync, a manual clone) needs it too.
-    quiet: true
-  when: bi_ref | length > 0
-
-- name: "{{ bi_name }} — could not reach the remote"
-  ansible.builtin.assert:
-    that: (_bi_fetch.rc | default(0)) == 0
-    fail_msg: >-
-      git fetch failed ({{ (_bi_fetch.stderr | default('')) | trim | truncate(160) }}).
-      The image would otherwise be built from whatever this clone already has,
-      which may not contain the change you are deploying.  Retry when the
-      network is back, or pass -e {{ bi_name }}_allow_offline=true to build the
-      checked-out commit deliberately — it is printed below either way.
-  when:
-    - bi_ref | length > 0
-    - not (lookup('vars', bi_name ~ '_allow_offline', default=false) | bool)
-
-- name: "{{ bi_name }} — check out exactly what the remote has"
-  ansible.builtin.command:
-    chdir: "{{ bi_repo }}"
-    argv: [git, checkout, --detach, FETCH_HEAD]
-  when:
-    - bi_ref | length > 0
-    - (_bi_fetch.rc | default(0)) == 0
-  changed_when: true
-
-- name: "{{ bi_name }} — WARN building offline from the local clone"
-  ansible.builtin.debug:
-    msg: >-
-      Remote unreachable and offline build requested: building whatever
-      {{ bi_repo }} has checked out.  Confirm the commit printed next is the one
-      you mean to deploy.
-  when:
-    - bi_ref | length > 0
-    - (_bi_fetch.rc | default(0)) != 0
-
-- name: "{{ bi_name }} — which commit is being built"
-  ansible.builtin.command:
-    chdir: "{{ bi_repo }}"
-    argv: [git, log, "--format=%H %s", -1]
-  register: _bi_commit
-  changed_when: false
-
-- name: Check the build source for local changes
-  ansible.builtin.command:
-    chdir: "{{ bi_repo }}"
-    argv: [git, status, --porcelain]
-  register: _bi_dirty
-  changed_when: false
-  when: bi_state_prefix | default('') in ['capa', 'csi']
-
-- name: Require the pinned clean source even when offline
+- name: Check source commit, destination and tags before changing the checkout
   ansible.builtin.assert:
     that:
-      - _bi_dirty.stdout == ''
-      - _bi_commit.stdout.split()[0] == (capa_apsara_sha if bi_state_prefix == 'capa' else csi_apsara_sha)
-  when: bi_state_prefix | default('') in ['capa', 'csi']
+      - cloud_platform | default('public') == 'apsara'
+      - mirror_private_ip | length > 0
+      - bi_ref is match('^[0-9a-f]{40}$')
+      - bi_ref == _bi_lock[bi_state_prefix ~ '_apsara_sha']
+      - bi_base_tag == _bi_base.source_tag
+      - bi_build_tag == _bi_base.source_tag ~ '-apsara'
+      - _bi_base.target_repo == mirror_private_ip ~ ':8443/' ~ bi_mirror_repo
 
-- name: "{{ bi_name }} — building"
-  ansible.builtin.debug:
-    msg: "building {{ _bi_commit.stdout }}"
-
-# The binary MUST be static (CGO_ENABLED=0) and linux/amd64: it is layered onto
-# a distroless base with no libc, so a dynamically linked build produces an image
-# that fails at exec with nothing useful in the logs.  Projects whose own `make
-# build` already guarantees that can use it (bi_build_argv); the default here
-# does not rely on it.
-#
-# GOPROXY must be the China mirror: proxy.golang.org is blocked, and a module
-# fetch that hangs looks exactly like a slow compile.
-- name: "{{ bi_name }} — compile (static, linux/amd64)"
+- name: Reject local changes before switching commits
   ansible.builtin.command:
     chdir: "{{ bi_repo }}"
-    argv: "{{ bi_build_argv | default(['make', 'build']) }}"
-  environment:
-    GOPROXY: "{{ bi_goproxy | default('https://goproxy.cn,direct') }}"
-    GOSUMDB: "off"
-    GOFLAGS: "{{ '-mod=readonly' if bi_state_prefix | default('') in ['capa', 'csi'] else '-mod=mod' }}"
-    CGO_ENABLED: "0"
-    GOOS: linux
-    GOARCH: amd64
-  changed_when: true
-
-- name: "{{ bi_name }} — the binary must be statically linked"
-  # A dynamically linked binary on a distroless base fails at exec with no
-  # useful message, so catch it here rather than in a CrashLoop.
-  ansible.builtin.command:
-    argv: [file, "{{ bi_repo }}/{{ bi_binary }}"]
-  register: _bi_file
+    argv: [git, status, --porcelain, --untracked-files=normal]
+  register: _bi_dirty
   changed_when: false
-  failed_when:
-    - _bi_file.rc == 0
-    - "'statically linked' not in _bi_file.stdout"
-    - "'static-pie' not in _bi_file.stdout"
+  failed_when: _bi_dirty.rc != 0 or _bi_dirty.stdout != ''
 
-- name: "{{ bi_name }} — the binary must exist"
-  ansible.builtin.stat:
-    path: "{{ bi_repo }}/{{ bi_binary }}"
-  register: _bi_bin
-  failed_when: not _bi_bin.stat.exists
-
-# The mirror registry requires auth; without it the base-image pull fails with a
-# bare "unauthorized" that reads like a missing image.
-- name: "{{ bi_name }} — log podman in to the mirror registry"
+- name: Fetch the exact reviewed commit
   ansible.builtin.command:
-    argv: [podman, login, --tls-verify=false,
-           "{{ mirror_private_ip }}:8443",
-           -u, "{{ mirror_init_user | default('mirror-admin') }}",
-           -p, "{{ mirror_init_password }}"]
+    chdir: "{{ bi_repo }}"
+    argv: [git, fetch, --no-tags, origin, "{{ bi_ref }}"]
+  when: not (platform_build_offline | default(false) | bool)
   changed_when: true
-  no_log: true
 
-# Build from a context holding only the binary, NOT from the repo.  These repos
-# .dockerignore bin/ (their real image is built by a multi-stage Dockerfile that
-# compiles inside the builder), so a COPY from the repo context silently finds
-# nothing: "no items matching glob ... (1 filtered out using .dockerignore)".
-# A dedicated context sidesteps the ignore rules instead of trying to predict
-# them, and does not ship the whole checkout to the build either.
-- name: "{{ bi_name }} — staging directory for the build context"
-  ansible.builtin.file:
-    path: "{{ _bi_ctx }}"
+- name: Select the pinned commit even when using a preloaded clone
+  ansible.builtin.command:
+    chdir: "{{ bi_repo }}"
+    argv: [git, checkout, --detach, "{{ bi_ref }}"]
+  changed_when: true
+
+- name: Require the selected commit
+  ansible.builtin.command:
+    chdir: "{{ bi_repo }}"
+    argv: [git, rev-parse, HEAD]
+  register: _bi_head
+  changed_when: false
+  failed_when: _bi_head.rc != 0 or _bi_head.stdout != bi_ref
+
+- name: Create private staging area
+  ansible.builtin.tempfile:
     state: directory
-    mode: "0755"
+    prefix: platform-build-
+  register: _bi_tmp
 
-- name: "{{ bi_name }} — stage the binary into the build context"
-  ansible.builtin.copy:
-    src: "{{ bi_repo }}/{{ bi_binary }}"
-    dest: "{{ _bi_ctx }}/manager"
-    mode: "0755"
-    remote_src: true
+- name: Compile the committed tree and verify the exact push
+  block:
+    - name: Export tracked files without ignored build inputs
+      ansible.builtin.command:
+        chdir: "{{ bi_repo }}"
+        argv: [git, archive, --format=tar, --prefix=src/, -o, "{{ _bi_tmp.path }}/src.tar", "{{ bi_ref }}"]
+      changed_when: true
 
-- name: "{{ bi_name }} — Dockerfile layering the new binary onto the mirrored image"
-  ansible.builtin.copy:
-    dest: "{{ _bi_ctx }}/Dockerfile"
-    mode: "0644"
-    content: |
-      FROM {{ mirror_private_ip }}:8443/{{ bi_mirror_repo }}:{{ bi_base_tag }}
-      COPY manager {{ bi_image_path | default('/manager') }}
-      {% if (bi_image_user | default('65532:65532')) | length > 0 %}
-      USER {{ bi_image_user | default('65532:65532') }}
-      {% endif %}
-      ENTRYPOINT ["{{ bi_image_path | default('/manager') }}"]
+    - name: Extract clean source tree
+      ansible.builtin.command:
+        chdir: "{{ _bi_tmp.path }}"
+        argv: [tar, -xf, src.tar]
+      changed_when: true
 
-- name: "{{ bi_name }} — build the image"
-  ansible.builtin.command:
-    chdir: "{{ _bi_ctx }}"
-    argv: [podman, build, --tls-verify=false,
-           -t, "{{ mirror_private_ip }}:8443/{{ bi_mirror_repo }}:{{ bi_build_tag }}",
-           .]
-  changed_when: true
+    - name: Compile for linux/amd64 with locked modules
+      ansible.builtin.command:
+        chdir: "{{ _bi_tmp.path }}/src"
+        argv: "{{ bi_build_argv }}"
+      environment:
+        GOPROXY: "{{ bi_goproxy | default('https://goproxy.cn,direct') }}"
+        GOWORK: "off"
+        GOFLAGS: "-mod=readonly"
+        CGO_ENABLED: "0"
+        GOOS: linux
+        GOARCH: amd64
+        VERSION: "{{ bi_ref }}"
+      changed_when: true
 
-- name: "{{ bi_name }} — push it to the mirror"
-  ansible.builtin.command:
-    argv: [podman, push, --tls-verify=false,
-           "{{ mirror_private_ip }}:8443/{{ bi_mirror_repo }}:{{ bi_build_tag }}"]
-  changed_when: true
+    - name: Check for a static x86-64 ELF
+      ansible.builtin.command:
+        argv: [file, "{{ _bi_tmp.path }}/src/{{ bi_binary }}"]
+      register: _bi_file
+      changed_when: false
+      failed_when: >-
+        _bi_file.rc != 0 or 'ELF' not in _bi_file.stdout or 'x86-64' not in _bi_file.stdout or
+        ('statically linked' not in _bi_file.stdout and 'static-pie' not in _bi_file.stdout)
 
-# Resolve the digest from the mirror we just pushed to.  A tag reference is
-# only redirected by an ImageTagMirrorSet, which needs a running cluster with
-# MCO — useless for an image that has to be pullable during bootstrap.  A digest
-# reference is redirected by the install-config's ImageDigestMirrorSet, which
-# exists before the first node boots.
-- name: "{{ bi_name }} — resolve the pushed image digest"
-  ansible.builtin.command:
-    argv: [skopeo, inspect, --tls-verify=false,
-           "docker://{{ mirror_private_ip }}:8443/{{ bi_mirror_repo }}:{{ bi_build_tag }}"]
-  register: _bi_inspect
-  changed_when: false
+    - name: Authenticate to this mirror
+      ansible.builtin.command:
+        argv: [podman, login, --tls-verify=false, "{{ mirror_private_ip }}:8443",
+               -u, "{{ mirror_init_user | default('mirror-admin') }}", --password-stdin]
+        stdin: "{{ mirror_init_password }}"
+      changed_when: true
+      no_log: true
 
-- name: "{{ bi_name }} — capture the digest"
-  ansible.builtin.set_fact:
-    bi_digest: "{{ (_bi_inspect.stdout | from_json).Digest }}"
+    - name: Separate the image context from source and receipts
+      ansible.builtin.file:
+        path: "{{ _bi_tmp.path }}/context"
+        state: directory
+        mode: '0700'
 
-# Record what was built.  The tag is a fact this file already knows and used to
-# throw away, leaving the operator to carry it to 08 by hand as `-e` — and on
-# 2026-09-06 a run that carried only one of the two silently reverted the other
-# component to its base image, surfacing fifteen minutes later as an unrelated-
-# looking x509 error in CSI.
-#
-# base_tag and sha ride along because the tag alone cannot say whether a build
-# is still current: an `-apsara` image layered onto v0.1.13 keeps that name
-# after vars/images.yml moves to v0.1.14, and would otherwise be deployed
-# against the newer manifests.  08 compares them and refuses.
-- name: "{{ bi_name }} — record the build in state.yml"
-  ansible.builtin.include_tasks: ../tasks/save_state.yml
-#
-# The keys deliberately do NOT match the callers' own variables (08b has a play
-# var `capa_build_tag`): load_state.yml promotes every state key with set_fact,
-# which outranks play vars, so a colliding name would make the next 08b build
-# under the PREVIOUSLY recorded tag instead of re-deriving it from
-# vars/images.yml — reintroducing the staleness this is meant to catch.
-  vars:
-    new_state: >-
-      {{ {
-           bi_state_prefix ~ '_image_built_tag': bi_build_tag,
-           bi_state_prefix ~ '_image_built_base_tag': bi_base_tag,
-           bi_state_prefix ~ '_image_built_sha': (_bi_commit.stdout | trim).split() | first,
-           bi_state_prefix ~ '_image_built_digest': bi_digest,
-           bi_state_prefix ~ '_image_built_at': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')
-         } }}
-  when: (bi_state_prefix | default('')) | length > 0
+    - name: Stage only the binary
+      ansible.builtin.copy:
+        src: "{{ _bi_tmp.path }}/src/{{ bi_binary }}"
+        dest: "{{ _bi_tmp.path }}/context/manager"
+        mode: '0755'
+        remote_src: true
 
-- name: "{{ bi_name }} — built"
-  ansible.builtin.debug:
-    msg: |
-      ✓ {{ mirror_private_ip }}:8443/{{ bi_mirror_repo }}:{{ bi_build_tag }}
-        from {{ _bi_commit.stdout }}
-        base {{ bi_mirror_repo }}:{{ bi_base_tag }}
-        digest {{ bi_digest }}
+    - name: Pin the mirrored base manifest
+      ansible.builtin.copy:
+        dest: "{{ _bi_tmp.path }}/context/Dockerfile"
+        mode: '0600'
+        content: |
+          FROM {{ _bi_base.target_repo }}@{{ _bi_base.target_digest }}
+          COPY manager {{ bi_image_path | default('/manager') }}
+          {% if (bi_image_user | default('65532:65532')) | length > 0 %}
+          USER {{ bi_image_user | default('65532:65532') }}
+          {% endif %}
+          ENTRYPOINT ["{{ bi_image_path | default('/manager') }}"]
+
+    - name: Capture the local image ID without reusing a tag
+      ansible.builtin.command:
+        chdir: "{{ _bi_tmp.path }}"
+        argv: [podman, build, --platform=linux/amd64, --tls-verify=false, --iidfile, image.id, context]
+      changed_when: true
+
+    - name: Read local image ID
+      ansible.builtin.slurp:
+        src: "{{ _bi_tmp.path }}/image.id"
+      register: _bi_id
+
+    - name: Push by ID and capture the resulting manifest digest
+      ansible.builtin.command:
+        chdir: "{{ _bi_tmp.path }}"
+        argv: [podman, push, --tls-verify=false, --digestfile, pushed.digest,
+               "{{ _bi_id.content | b64decode | trim }}", "docker://{{ _bi_base.target_repo }}:{{ bi_build_tag }}"]
+      changed_when: true
+
+    - name: Read the digest written by this push
+      ansible.builtin.slurp:
+        src: "{{ _bi_tmp.path }}/pushed.digest"
+      register: _bi_push
+
+    - name: Select only the returned digest
+      ansible.builtin.set_fact:
+        _bi_digest: "{{ _bi_push.content | b64decode | trim }}"
+
+    - name: Require a complete push digest
+      ansible.builtin.assert:
+        that: _bi_digest is match('^sha256:[0-9a-f]{64}$')
+
+    - name: Read back the pushed manifest by digest
+      ansible.builtin.command:
+        argv: [skopeo, inspect, --tls-verify=false, "docker://{{ _bi_base.target_repo }}@{{ _bi_digest }}"]
+      register: _bi_inspect
+      changed_when: false
+
+    - name: Require the pushed linux/amd64 manifest
+      ansible.builtin.assert:
+        that:
+          - _manifest.Digest == _bi_digest
+          - _manifest.Os == 'linux'
+          - _manifest.Architecture == 'amd64'
+      vars:
+        _manifest: "{{ _bi_inspect.stdout | from_json }}"
+
+    - name: Save the verified build and any CCM alias together
+      ansible.builtin.include_tasks: save_state.yml
+      vars:
+        new_state: >-
+          {{ {
+               bi_state_prefix ~ '_image_built_tag': bi_build_tag,
+               bi_state_prefix ~ '_image_built_base_tag': bi_base_tag,
+               bi_state_prefix ~ '_image_built_sha': _bi_head.stdout,
+               bi_state_prefix ~ '_image_built_source': _bi_base,
+               bi_state_prefix ~ '_image_built_digest': _bi_digest,
+               bi_state_prefix ~ '_image_built_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')
+             } | combine({'ccm_image_digest': _bi_digest} if bi_state_prefix == 'ccm' else {}) }}
+  always:
+    - name: Remove this build's private staging area
+      ansible.builtin.file:
+        path: "{{ _bi_tmp.path }}"
+        state: absent

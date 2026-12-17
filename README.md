@@ -26,7 +26,7 @@ Supports two installation methods via the same ROS template — choose `Installa
 > - **全自动（推荐）**：[`ansible/README.md`](ansible/README.md) —— 一条命令端到端，~90 分钟
 > - **专有云 Apsara Stack（私有云）**：[`docs/apsara/QUICKSTART.md`](docs/apsara/QUICKSTART.md) —— 从零装出一套集群：一个配置文件 + 一条命令（`playbooks/site-apsara.yml`）
 > - **简要 split-flow 入口**：[`QUICKSTART.md`](QUICKSTART.md) —— 一页内跑通 + 故障排查链接
-> - **LEGACY 单栈 / 手动控制台流程**：[`QUICKSTART-LEGACY.md`](QUICKSTART-LEGACY.md) —— 不跑 Ansible 时用
+> - **LEGACY 单栈 / 手动控制台流程**：[`QUICKSTART-LEGACY.md`](QUICKSTART-LEGACY.md) —— 手工参考，CCM 渲染使用 Ansible
 > - **手动控制台流程深度解析（LEGACY 单栈）**：[`docs/legacy/test-walkthrough.md`](docs/legacy/test-walkthrough.md) —— 每步含预期输出 + 控制台操作，仅当排查 Ansible 自动化失败时参考
 > - **China region / 跨境拉 quay.io 不稳**：[`docs/MIRROR.md`](docs/MIRROR.md) —— 私有 mirror 完整方案（架构 / 成本 / 工作流 / 故障排查）
 > - **Alibaba CCM（platform=external 契约 / image / config / 升级）**：[`docs/CCM.md`](docs/CCM.md) —— CCM 设计 + 踩坑表
@@ -205,6 +205,16 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-post.yml
 
 ```
 
+### Installation identity and mirror upgrades
+
+First installation runs through 07 without a prior Cluster ID. Phase 07 registers
+the split installation. Before site-post, live maintenance or inspection of an
+existing cluster, [verify the stored identity](docs/PLATFORM-OPERATIONS.md).
+Apsara image builds run before enrollment. Keep the published CAPA v0.1.26,
+CSI Operator v0.1.16 and CCM v2.14.0 pins. Replace bare mirror digest overrides
+with [reviewed conversion records](docs/PLATFORM-VERSIONS.md#镜像来源与升级失效).
+Rebuild old Apsara receipts with 08b/08c and, for CCM, 08d before reuse.
+
 ### Before removing a split cluster
 
 Phase 07 records the OpenShift Cluster ID and stack details in `ansible/state.yml`.
@@ -219,6 +229,9 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e t
 Only on a dedicated cluster, confirm the stack IDs, VPC, cluster and worker list.
 The following command prompts before **cluster-wide** LoadBalancer, PVC and
 consumer cleanup, CAPI scale-down and stack deletion. The mirror stays up.
+Review PV reclaim policies and snapshot contents first. The plan lists evidence,
+including tracked imports and network entries. Audit orphan disks, NAS, retained
+zones and untracked network resources separately. See [scope and blockers](docs/TEARDOWN.md).
 
 ```sh
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown.yml -e teardown_target=cluster
@@ -344,22 +357,22 @@ exact command above if it's missing.
 
 1. Discovery agents will appear in the console as nodes boot (~5 minutes)
 2. Assign roles: **3 masters** + N workers
-3. Go to **Custom manifests** → upload these **3 files**:
+3. Go to **Custom manifests** → upload these **5 files**:
 
    | File | Source |
    |------|--------|
    | `alibaba-ccm-config.yaml` | ROS `DynamicCustomManifest` output |
+   | `00-ovn-mtu.yaml` | `custom_manifests/00-ovn-mtu.yaml` |
    | `01-alibaba-ccm.yaml` | `custom_manifests/01-alibaba-ccm.yaml.j2` in this repo — **render first** (see below) |
    | `03-machineconfig-providerid-master.yaml` | `custom_manifests/03-machineconfig-providerid-master.yaml` |
    | `03-machineconfig-providerid-worker.yaml` | `custom_manifests/03-machineconfig-providerid-worker.yaml` |
 
-   To render the CCM template manually (Ansible flow does this automatically in Phase 07):
+   For this connected public legacy flow, run from the repository root with
+   the actual cluster name and domain. Use a clean inventory without mirror settings.
+
    ```bash
-   jinja2 custom_manifests/01-alibaba-ccm.yaml.j2 \
-     -D cluster_name=<your-cluster> \
-     -D base_domain=<your-domain> \
-     > /tmp/01-alibaba-ccm.yaml
-   # then upload /tmp/01-alibaba-ccm.yaml as the manifest
+   ansible-playbook -i ansible/inventory.yml ansible/playbooks/render-ccm.yml \
+     -e cluster_name=my-cluster -e base_domain=example.com -e "ccm_output=$PWD/01-alibaba-ccm.yaml"
    ```
 
 4. Click **Start installation** — takes ~45 minutes
@@ -367,8 +380,8 @@ exact command above if it's missing.
 ### Post-Installation
 
 ```bash
-# Apply CAPA (CRDs + RBAC + controller + webhooks) from the provider repo config/ SSOT
-oc kustomize ../openshift-capi-alicloud/config/default | oc apply --server-side=true --force-conflicts -f -
+# For standalone worker management follow the provider setup, including credentials.
+# https://github.com/SammZhu/openshift-capi-alicloud/blob/main/docs/GETTING-STARTED.md
 
 # Get Ingress SLB IP (CCM creates it automatically for the ingress-operator Service)
 oc get svc -n openshift-ingress router-default -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
@@ -437,12 +450,11 @@ rendezvousIP: 10.0.16.5
 hosts: []
 EOF
 
-# Render the CCM template (per-cluster api-int FQDN), then copy in
-# alongside the static manifests
-jinja2 custom_manifests/01-alibaba-ccm.yaml.j2 \
-  -D cluster_name=<your-cluster> \
-  -D base_domain=<your-domain> \
-  > install-dir/openshift/01-alibaba-ccm.yaml
+# Connected public legacy flow only. Match install-config.yaml and use a clean inventory.
+mkdir -p install-dir/openshift
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/render-ccm.yml \
+  -e cluster_name=my-cluster -e base_domain=example.com -e "ccm_output=$PWD/install-dir/openshift/01-alibaba-ccm.yaml"
+cp custom_manifests/00-ovn-mtu.yaml install-dir/openshift/
 cp custom_manifests/03-machineconfig-providerid-master.yaml install-dir/openshift/
 cp custom_manifests/03-machineconfig-providerid-worker.yaml install-dir/openshift/
 # Note: alibaba-ccm-config.yaml is added AFTER the ROS stack outputs are available
@@ -489,8 +501,8 @@ openshift-install agent wait-for install-complete --dir install-dir/
 ### Post-Installation
 
 ```bash
-# CAPA (CRDs + RBAC + controller + webhooks) from the provider repo config/ SSOT
-oc kustomize ../openshift-capi-alicloud/config/default | oc apply --server-side=true --force-conflicts -f -
+# For standalone worker management follow the provider setup, including credentials.
+# https://github.com/SammZhu/openshift-capi-alicloud/blob/main/docs/GETTING-STARTED.md
 
 # Get Ingress SLB IP and add *.apps DNS record (same as Assisted post-install)
 oc get svc -n openshift-ingress router-default -o jsonpath='{.status.loadBalancer.ingress[0].ip}'

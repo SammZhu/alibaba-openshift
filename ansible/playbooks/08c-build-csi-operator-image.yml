@@ -45,11 +45,6 @@
     - name: "08c — next steps"
       ansible.builtin.debug:
         msg: |
-          {{ csi_build_tag }} is recorded in state.yml — just re-run 08 (it also
-          re-applies the CRD, which the extraEnv field needs), no tag to pass:
-            ansible-playbook playbooks/08-deploy-post-install.yml
-          then re-run the smoke:
-            ansible-playbook playbooks/13-csi-smoke.yml
-
-          08 reads both this tag and CAPA's from state, so re-running it can no
-          longer revert the component whose tag you did not think to pass.
+          Recorded {{ csi_build_tag }} in state.yml. For new installs continue site-apsara.yml.
+          For upgrades complete both 08b and 08c before Phase 08 on the registered cluster.
+          See docs/apsara/DEPLOY.md for CCM rollout and acceptance.

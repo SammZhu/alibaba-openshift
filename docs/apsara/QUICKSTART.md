@@ -90,7 +90,10 @@ ansible-playbook -i inventory.yml playbooks/00a-prepare-operator.yml \
   -e cloud_platform=apsara -e "operator_proxy=${PROXY:-}"
 ```
 
-08b 和 08c 需要 Go 1.26.12 或更新版本，请确认工具链和模块可用。
+08b、08c、08d 使用 Go 1.26.12 或更新版本。准备好模块缓存或代理、tar、file、make、
+Podman 和 Skopeo。按[构建说明](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)
+准备三个干净的同级仓库，含 CCM fork。旧版单摘要配置和旧构建记录需要按
+[镜像来源指南](../PLATFORM-VERSIONS.md#镜像来源与升级失效)重新复核、构建。
 这一步可以反复跑,已经做好的会自动跳过。填好 `all.yml` 之后就不用再带 `-e` 了,
 它会自己从配置里读。
 

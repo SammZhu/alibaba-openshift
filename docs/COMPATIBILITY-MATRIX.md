@@ -129,9 +129,9 @@ trigger clears.
 3. Build + push to a registry we control (same Quay org as the CSI images), and
    **mirror it** (add to `04-prepare-mirror.yml` + the IDMS map, like the CSI/CAPA
    images) so air-gapped installs resolve it by digest.
-4. Repoint the image reference in `custom_manifests/01-alibaba-ccm.yaml.j2`
-   (`registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager:v2.14.0`)
-   to the fork tag, and update §1 of this page.
+4. Review the repository, tag, manifest digest and Apsara source commit in
+   `ansible/vars/images.yml`. Align mirror packaging and routing, renew conversion
+   records, rebuild 08d and update §1 of this page.
 5. **Exit criterion:** when upstream ships a release that runs on the target k8s,
    discard the fork and repoint back to the upstream image. The fork is a bridge,
    not a destination.
