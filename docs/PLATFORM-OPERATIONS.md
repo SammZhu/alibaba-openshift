@@ -24,7 +24,7 @@ ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml -e cloud_
 | 操作 | 前置条件与核对范围 |
 |---|---|
 | 首次 split 安装，含 00 至 07 | 无需预先登记。07 在安装后记录 OpenShift Cluster ID 和栈信息。08b、08c、08d 只依赖源码、构建环境和已准备的镜像站 |
-| site-post、08a、08、08e、09 至 15、CVO 恢复、CSI 生命周期 | 先核验登记的 ID、栈、VPC 和端点。集群写入口再核对实际部署机的 kubeconfig。10 准备云镜像，复用部署机前置核验 |
+| site-post、08a、08、08e、09 至 15、CVO 恢复、CSI 生命周期 | 先核验登记的 ID、栈、VPC 和端点。集群写入口再核对实际部署机的 kubeconfig。10 上传云镜像时复用部署机前置核验。CI 仅处理本地启动盘的 `skip_upload_until_gate=true` 模式无需登记 |
 | 巡检、诊断、资源审计、组合验收 | 使用已登记集群。12 成功后记录池 UID 和实例映射。旧安装或 Worker 正常替换后先按[归属指南](TEARDOWN.md)独立复核、登记或刷新 |
 | 预览与 99 | cluster 和 both 核对登记的集群与 Worker。mirror 仅允许集群栈和归属均已清空。单独的预览入口不会进入删除流程 |
 

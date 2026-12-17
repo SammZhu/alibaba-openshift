@@ -330,7 +330,7 @@ done
 echo "    → tag mapping written to $TAG_MAPPING"
 
 # Alibaba Cloud Controller Manager — third-party image referenced by
-# custom_manifests/01-alibaba-ccm.yaml.  Upstream publishes ONLY to
+# custom_manifests/01-alibaba-ccm.yaml.j2.  Upstream publishes ONLY to
 # registry-cn-hangzhou.ack.aliyuncs.com (NOT registry.k8s.io despite
 # the repo slot existing there).  Pin to digest like the rhai images
 # so oc-mirror v2 reliably picks it up.
@@ -348,8 +348,7 @@ if [[ -z "$_CCM_DIGEST" || "$_CCM_DIGEST" == "null" ]]; then
   exit 1
 fi
 echo "    - name: ${_CCM_REPO}@${_CCM_DIGEST}" >> imageset-config.yaml
-# Tag alias for mirror so v2.14.0 tag form resolves (CCM Deployment
-# uses tag, not digest, so 04's commit-tag-aliases task needs this entry).
+# Retain the mirror tag alias for inventory checks. The CCM Deployment uses a digest.
 _CCM_REPO_PATH="${_CCM_REPO#registry-cn-hangzhou.ack.aliyuncs.com/}"
 printf '%s\t%s\t%s\n' "$_CCM_REPO_PATH" "$_CCM_TAG" "$_CCM_DIGEST" >> "$TAG_MAPPING"
 echo "    → pinned ${_CCM_TAG} → ${_CCM_DIGEST}"
@@ -826,13 +825,14 @@ Next step — on your local ansible host:
   # Add to ansible/group_vars/all.yml:
   mirror_oss_object: $OSS_OBJECT
 
-  # Spin up mirror ECS + import tarball:
-  ansible-playbook ansible/playbooks/04-prepare-mirror.yml
+  # New public split install from the repository root. Choose ONE path.
+  # Assisted Installer
+  ansible-playbook -i ansible/inventory.yml ansible/playbooks/site.yml
+  # Agent-based Installer
+  ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-agent.yml
 
-  # Then proceed with the normal cluster install:
-  ansible-playbook ansible/playbooks/01-prepare-iso.yml
-  ansible-playbook ansible/playbooks/02-import-image.yml
-  ansible-playbook ansible/playbooks/03-create-stack-LEGACY.yml
-  ansible-playbook ansible/playbooks/07-install-cluster.yml
+  Apsara operators should continue docs/apsara/QUICKSTART.md.
+  Existing mirror refresh requires Phase 03 state. Follow docs/MIRROR.md.
+  Check converted manifests against docs/PLATFORM-VERSIONS.md before deployment.
 ═══════════════════════════════════════════════════════════════════════
 EOF

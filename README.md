@@ -254,15 +254,15 @@ the mirror**, so each cluster rebuild re-runs the ~30 min mirror
 preparation.
 
 ```bash
-ansible-playbook ansible/playbooks/00-preflight.yml
-ansible-playbook ansible/playbooks/01-prepare-iso.yml
-ansible-playbook ansible/playbooks/02-import-image.yml
-ansible-playbook ansible/playbooks/03-create-stack-LEGACY.yml          # ← monolithic stack
-ansible-playbook ansible/playbooks/04-prepare-mirror.yml
-ansible-playbook ansible/playbooks/07-install-cluster.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/00-preflight.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/01-prepare-iso.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/02-import-image.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/03-create-stack-LEGACY.yml          # ← monolithic stack
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/04-prepare-mirror.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/07-install-cluster.yml
 
 # teardown (uses the LEGACY-specific teardown playbook + teardown_from index):
-ansible-playbook ansible/playbooks/99-teardown-LEGACY.yml \
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/99-teardown-LEGACY.yml \
   -e teardown_from=3 -e teardown_confirmed=true
 ```
 

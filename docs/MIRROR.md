@@ -173,6 +173,8 @@ ansible-playbook -i inventory.yml playbooks/05-verify-mirror.yml
 ```
 
 已有健康镜像站可能跳过整包导入。04 会另行检查并补齐组件标签，需要联网或预置镜像。
+转存改变清单摘要时，按[来源记录](PLATFORM-VERSIONS.md#镜像来源与升级失效)核对实际 linux/amd64 清单、配置与层，
+更新结构化记录。Apsara 使用这些基础镜像重建 08b、08c 和启用 CCM 时的 08d。
 确认可拉取新镜像后按[安装后操作](POST-INSTALL.md)升级控制器。
 
 > 以下扩展和拆除步骤保留为旧单栈的手动参考，当前 split 环境按
@@ -235,7 +237,7 @@ aliyun oss cp aliocp1-4.20.tar oss://openshift-iso-samzhu-test/mirror-tarballs/a
 
 ```bash
 # 在 ansible 机器
-ansible-playbook ansible/playbooks/mirror-rebuild.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/mirror-rebuild.yml
 ```
 
 **Step 3：通知 OpenShift 用新的 catalog**
@@ -348,14 +350,14 @@ sudo journalctl -u agent.service -f
 | 错误 | 原因 | 处理 |
 |------|------|------|
 | `401 Unauthorized` | `pull_secret` 没有 mirror auth | 重跑 Phase 01（auto-injects）|
-| `connection refused` | mirror ECS 没起来 | `ansible-playbook 05-verify-mirror.yml` |
+| `connection refused` | mirror ECS 没起来 | `ansible-playbook -i ansible/inventory.yml ansible/playbooks/05-verify-mirror.yml` |
 | `manifest unknown` | tarball 没包含这个 image | 重 build tarball + `mirror-rebuild.yml` |
 | `tls: bad certificate` | CA cert 没 PATCH 到 AI | 检查 Phase 03 最后两个 PATCH task 是否成功 |
 
 ### Mirror 健康检查
 
 ```bash
-ansible-playbook ansible/playbooks/05-verify-mirror.yml
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/05-verify-mirror.yml
 ```
 
 会检查：

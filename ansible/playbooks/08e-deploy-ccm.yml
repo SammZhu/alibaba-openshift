@@ -1,10 +1,8 @@
 ---
 # 08e — deploy the Alibaba CCM onto an already-installed cluster.
 #
-# The manifest is normally baked into the agent ISO at install time (07), so a
-# cluster installed with ccm_enabled=false has no way to gain it later.  This
-# renders the same template and applies it live.  For a fresh install this play
-# is not needed: set ccm_enabled (now the default) and 07 does it.
+# New clusters consume the manifest in 06a (Agent ISO) or 07 (Assisted).
+# Use 08e on a registered cluster to add or replace the CCM.
 #
 # It lands the Deployment at replicas=0 and stops.  The CCM's node controller
 # resolves Nodes by providerID; whether it deletes a Node it cannot find in the
