@@ -44,7 +44,7 @@ ansible-playbook -i inventory.yml playbooks/platform-teardown-plan.yml -e teardo
   不覆盖未被引用的资源、NAS 文件系统或全账号孤儿扫描。不可作为删除授权。
 - 销毁预览仅包含只读任务，复用 99 的 ROS、VPC、集群及 Worker 检查。
   另可选择 mirror 或 both。输出含真实标识，请留在本地。集合变化需重新核对。
-  预览不枚举所有将受影响的 PVC、Pod、负载均衡器等，具体范围见[销毁手册](TEARDOWN.md)。
+  在线预览列出 PVC、直接引用的 Pod、LoadBalancer 服务、PV 和快照内容，以及目标范围内的已登记云资源。具体限制见[销毁手册](TEARDOWN.md)。
 
 ## 离线故障测试
 

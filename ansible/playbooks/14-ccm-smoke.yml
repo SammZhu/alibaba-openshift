@@ -23,6 +23,7 @@
 # slb:DescribeVServerGroups and slb:DescribeLoadBalancerListeners.
 - name: Resolve the deploy host and record the cloud's load balancers (14)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   environment: "{{ cloud_env | default({}) }}"
   tasks:
@@ -87,11 +88,15 @@
 
 - name: LoadBalancer Service smoke (executed on the deploy host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars:
     kubeconfig_file: /root/kubeconfig
     _svc: ccm-smoke-lb
     lb_wait_seconds: 180
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     # No Pods and no Deployment: the CCM provisions the load balancer from the
     # Service alone, and a workload would only add image-pull failures to a test

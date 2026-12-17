@@ -52,7 +52,7 @@
 # cn-wulanchabu-c), and the Alibaba SDK then rejects the "expired" STS creds so CSI
 # NodeGetInfo's DescribeDisks goes out unsigned (IllegalTimestamp) → disk-node
 # CrashLoop. _nat_snat_table_id / _nat_snat_ip are resolved once in phase-12.
-# Idempotent: a duplicate entry on re-run is tolerated.
+# Stop on duplicates. A failed creation must never register a pre-existing rule.
 - name: "[{{ _tz }}] add a NAT SNAT entry for the new vSwitch (egress for NTP/SDK)"
   when:
     - not _tz_has_vsw
@@ -62,10 +62,39 @@
     argv: ["{{ cloud_cli }}", vpc, CreateSnatEntry, --RegionId, "{{ region }}",
            --SnatTableId, "{{ _nat_snat_table_id }}",
            --SourceVSwitchId, "{{ (_vsw_create.stdout | from_json).VSwitchId }}",
-           --SnatIp, "{{ _nat_snat_ip }}"]
+           --SnatIp, "{{ _nat_snat_ip }}", --profile, "{{ aliyun_profile }}"]
   register: _snat_create
-  changed_when: '"already" not in (_snat_create.stderr | default("") | lower) and "duplicat" not in (_snat_create.stderr | default("") | lower)'
-  failed_when:
-    - _snat_create.rc != 0
-    - '"already" not in (_snat_create.stderr | default("") | lower)'
-    - '"duplicat" not in (_snat_create.stderr | default("") | lower)'
+  changed_when: true
+
+# Reused subnets and duplicate rules never become teardown candidates.
+- name: Record only creation responses from this installation
+  when: not _tz_has_vsw
+  block:
+    - name: Require exact IDs before recording new network resources
+      ansible.builtin.assert:
+        that:
+          - (_vsw_create.stdout | from_json).VSwitchId | length > 0
+          - _snat_create is skipped or (_snat_create.rc == 0 and (_snat_create.stdout | from_json).SnatEntryId | length > 0)
+
+    - name: Append the new zone to the mirror's network inventory
+      ansible.builtin.set_fact:
+        worker_networks: "{{ worker_networks | default([]) + [_created] }}"
+      vars:
+        _created:
+          id: "{{ (_vsw_create.stdout | from_json).VSwitchId }}"
+          zone: "{{ _tz }}"
+          cidr: "{{ _cidr_base }}.{{ _new_octet }}.0/24"
+          vpc: "{{ mirror_vpc_id }}"
+          mirror: "{{ mirror_stack_id }}"
+          region: "{{ region }}"
+          platform: "{{ cloud_platform }}"
+          profile: "{{ aliyun_profile }}"
+          table: "{{ '' if _snat_create is skipped else _nat_snat_table_id }}"
+          entry: "{{ '' if _snat_create is skipped else (_snat_create.stdout | from_json).SnatEntryId }}"
+          ip: "{{ '' if _snat_create is skipped else _nat_snat_ip }}"
+
+    - name: Persist the creation record across cluster rebuilds
+      ansible.builtin.include_tasks: save_state.yml
+      vars:
+        new_state:
+          worker_networks: "{{ worker_networks }}"

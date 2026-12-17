@@ -1,0 +1,32 @@
+---
+- name: Require a recorded import before retiring a bootstrap image
+  ansible.builtin.assert:
+    that:
+      - ecs_image_id == pipeline_state.ecs_image_id
+      - pipeline_state.boot_import.id | default('') == ecs_image_id
+    fail_msg: Unverified image. Review its original import on the installation host before proceeding.
+
+- name: Initialize the image inventory
+  ansible.builtin.set_fact:
+    _td_mappings: {}
+
+- name: Inspect the recorded image and repeat the query before deletion
+  ansible.builtin.include_tasks: image.yml
+  loop: [false, true]
+  loop_control:
+    loop_var: _td_execute
+  vars:
+    _image:
+      id: "{{ ecs_image_id }}"
+      receipt: "{{ pipeline_state.boot_import }}"
+
+- name: Clear the retired import from persistent state
+  ansible.builtin.include_tasks: ../save_state.yml
+  vars:
+    new_state:
+      ecs_image_id: ""
+      boot_import: {}
+
+- name: Prevent reusing a retired image in the same run
+  ansible.builtin.set_fact:
+    ecs_image_id: ""

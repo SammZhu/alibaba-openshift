@@ -3,6 +3,7 @@
 # work documented in docs/CAPI-UPGRADES.md. This changes overrides ONLY.
 - name: Resolve deploy host for CAPI override restoration
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   tasks:
     - name: Load installation state
@@ -19,10 +20,14 @@
 
 - name: Restore only CAPI override entries from their original baseline
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars:
     kubeconfig_file: /root/kubeconfig
     capi_override_mode: restore
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Restore CAPI-owned override entries
       ansible.builtin.include_tasks: ../tasks/capi_cvo_overrides.yml

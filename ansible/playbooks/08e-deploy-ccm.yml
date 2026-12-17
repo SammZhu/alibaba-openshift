@@ -22,6 +22,7 @@
 # Prerequisites: 08d built the image, and cloud_env carries ENDPOINT_SLB.
 - name: Resolve the deploy host (08e runs standalone)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   tasks:
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
@@ -73,6 +74,7 @@
 
 - name: Deploy the Alibaba CCM (executed on the deploy host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: true
   vars_files:
     - "{{ playbook_dir }}/../vars/images.yml"
@@ -85,6 +87,9 @@
     # manifest (alibaba-cloud-controller-manager vs cloud-controller-manager);
     # naming it once here stops the wrong one being used by habit.
     _ccm_deploy: alibaba-cloud-controller-manager
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: "08e — running on the deploy host"
       ansible.builtin.debug:

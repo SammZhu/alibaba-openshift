@@ -1,0 +1,32 @@
+---
+# A name can reveal a collision. Only a recorded import can authorize reuse.
+- name: Check for a bootstrap image collision in the installation profile
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
+           --ImageName, "{{ _boot_name }}", --ImageOwnerAlias, self, --profile, "{{ aliyun_profile }}"]
+  register: _boot_lookup
+  changed_when: false
+
+- name: Refuse ambiguous or unrecorded bootstrap images
+  ansible.builtin.assert:
+    that:
+      - not _page.NextToken | default('') and _page.PageNumber | default(1) == 1
+      - _page.TotalCount == _rows | length and _rows | length <= 1
+      - not _rows or (_rows[0].ImageOwnerAlias == 'self' and _rows[0].ImageName == _boot_name)
+      - not _rows or (_rows[0].ImageId == _receipt.id and _receipt.id == pipeline_state.ecs_image_id and _receipt.id == ecs_image_id)
+      - not _rows or (_receipt.name == _boot_name and _receipt.region == region and _receipt.profile == aliyun_profile)
+      - not _rows or (_receipt.cluster == cluster_name and _receipt.platform == cloud_platform)
+    fail_msg: Check the original import record and cloud profile before proceeding. A matching name alone cannot authorize reuse.
+  vars:
+    _page: "{{ _boot_lookup.stdout | from_json }}"
+    _rows: "{{ _page.Images.Image }}"
+    _receipt: "{{ pipeline_state.boot_import | default({}) }}"
+
+- name: Clear a stale in-memory ID when no matching image exists
+  ansible.builtin.set_fact:
+    ecs_image_id: ""
+  when: (_boot_lookup.stdout | from_json).TotalCount == 0
+
+- name: Ensure an override cannot select a different image
+  ansible.builtin.assert:
+    that: (ecs_image_id | length > 0) == ((_boot_lookup.stdout | from_json).TotalCount == 1)

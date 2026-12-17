@@ -137,6 +137,10 @@ ansible-playbook -i localhost, playbooks/propose-component.yml -e component=csi 
 
 ## CSI 维护
 
+先按[安装后指南](POST-INSTALL.md)验证登记和同名资源归属。检查、配置和卸载都使用
+原安装目录和已登记的目标。UID 确认仍是卸载的必要条件。当前锁定的 v0.1.16 尚未包含
+开发分支的同名对象拒绝机制。
+
 首次开启生命周期操作前，确认集群已运行包含保护逻辑的 CSI Operator 并完成验收。
 暂停独立 GitOps 写入和新建卷、快照，备份 CR 和数据。先检查保护状态和 UID。
 

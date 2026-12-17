@@ -1,0 +1,59 @@
+---
+- name: Require an installation-specific Phase 12 creation record
+  ansible.builtin.assert:
+    that:
+      - _net.mirror == mirror_stack_id and _net.vpc == mirror_vpc_id
+      - _net.region == region and _net.platform == cloud_platform
+      - _net.profile == aliyun_profile
+      - _net.id is match('^vsw-[A-Za-z0-9-]+$')
+      - _net.table | length == 0 or _net.entry | length > 0
+    fail_msg: Incomplete or mismatched Phase 12 network record. Review cloud IDs before proceeding.
+
+- name: Read the exact worker subnet
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DescribeVSwitchAttributes, --RegionId, "{{ region }}",
+           --VSwitchId, "{{ _net.id }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: false
+  register: _subnet
+
+- name: Match the recorded subnet and VPC
+  ansible.builtin.assert:
+    that:
+      - _row.VSwitchId == _net.id and _row.VpcId == mirror_vpc_id
+      - _row.ZoneId == _net.zone and _row.CidrBlock == _net.cidr
+  vars:
+    _row: "{{ _subnet.stdout | from_json }}"
+
+- name: Verify the exact SNAT entry and source subnet
+  when: _net.table | length > 0
+  block:
+    - name: Query one SNAT entry by table and ID
+      ansible.builtin.command:
+        argv: ["{{ cloud_cli }}", vpc, DescribeSnatTableEntries, --RegionId, "{{ region }}",
+               --SnatTableId, "{{ _net.table }}", --SnatEntryId, "{{ _net.entry }}", --profile, "{{ aliyun_profile }}"]
+      register: _snat
+      changed_when: false
+
+    - name: Reject partial results and reassigned entries
+      ansible.builtin.assert:
+        that:
+          - _page.TotalCount == 1 and _page.PageNumber | default(1) == 1 and not _page.NextToken | default('')
+          - _rows | length == 1 and _rows[0].SnatEntryId == _net.entry
+          - _rows[0].SnatTableId == _net.table and _rows[0].SourceVSwitchId == _net.id
+          - _rows[0].SnatIp == _net.ip
+      vars:
+        _page: "{{ _snat.stdout | from_json }}"
+        _rows: "{{ _page.SnatTableEntries.SnatTableEntry }}"
+
+    - name: Remove only the verified Phase 12 SNAT entry
+      ansible.builtin.command:
+        argv: ["{{ cloud_cli }}", vpc, DeleteSnatEntry, --RegionId, "{{ region }}",
+               --SnatTableId, "{{ _net.table }}", --SnatEntryId, "{{ _net.entry }}", --profile, "{{ aliyun_profile }}"]
+      changed_when: true
+      when: _td_execute
+
+- name: Remove only the verified Phase 12 subnet
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteVSwitch, --RegionId, "{{ region }}", --VSwitchId, "{{ _net.id }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+  when: _td_execute

@@ -1,6 +1,7 @@
 ---
 - name: Resolve deployment host for CSI maintenance
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   tasks:
     - name: Load installation state
@@ -17,9 +18,13 @@
 
 - name: Apply CSI backend switches or retire the installation
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars:
     kubeconfig_file: /root/kubeconfig
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Change CSI lifecycle
       ansible.builtin.include_tasks: ../tasks/csi_lifecycle.yml

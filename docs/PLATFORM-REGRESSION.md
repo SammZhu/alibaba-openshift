@@ -10,6 +10,9 @@
 
 ## 运行条件
 
+实测前先按[归属指南](TEARDOWN.md)核对登记。除了手工确认的 Cluster ID，还要匹配
+安装记录中的 ID、平台、地域、集群名、两个栈、VPC 和端点。检查模式不授予写权限。
+
 - 每个平台使用自己的安装目录、`inventory.yml`、`group_vars/all.yml`、`state.yml` 和同级源码仓库。
   保留 Phase 08 部署机的 `/root/kubeconfig` 和 `/root/.dockerconfigjson`，确保镜像站可达。
   专有云还需 08b、08c 的完整源码提交、基础标签和本地摘要。不要把公有云配置复制到专有云。

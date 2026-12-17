@@ -396,6 +396,9 @@
     capi_repo: "{{ playbook_dir }}/../../../openshift-capi-alicloud"
     deploy_repo: "{{ playbook_dir }}/../.."
     kc: "--kubeconfig /root/kubeconfig"
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Verify the actual deployment kubeconfig before writes
       ansible.builtin.command:

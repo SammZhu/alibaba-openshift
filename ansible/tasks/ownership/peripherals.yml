@@ -1,0 +1,58 @@
+---
+- name: Reject name-only cleanup options and state overrides
+  ansible.builtin.assert:
+    that:
+      - not (teardown_preserves_ai | default(false) | bool and delete_mirror_snapshots | default(false) | bool)
+      - not teardown_sweep_orphan_nas | default(false) | bool
+      - mirror_stack_id == pipeline_state.mirror_stack_id
+      - mirror_vpc_id == pipeline_state.mirror_vpc_id
+      - teardown_target == 'mirror' or cluster_stack_id == pipeline_state.cluster_stack_id
+      - not (teardown_target != 'cluster' and delete_mirror_snapshots | default(false) | bool and pipeline_state.mirror_snapshot_system_id | default(''))
+    fail_msg: Unsupported sweep, historical system snapshot or mismatched state. See docs/TEARDOWN.md.
+
+- name: Select only state records that match the requested scope
+  ansible.builtin.set_fact:
+    _td_networks: "{{ pipeline_state.worker_networks | default([]) if teardown_target != 'cluster' else [] }}"
+    _td_snapshot: "{{ pipeline_state.mirror_snapshot_data_id | default('') if teardown_target != 'cluster' and delete_mirror_snapshots | default(false) | bool else '' }}"
+    _td_mappings: {}
+    _td_images: >-
+      {{ ([_worker] if teardown_target != 'mirror' and _worker.id else []) +
+         ([_boot] if _remove_boot and _boot.id else []) }}
+  vars:
+    _worker:
+      id: "{{ pipeline_state.worker_boot_image_id | default('') }}"
+      receipt: "{{ pipeline_state.worker_import | default({}) }}"
+    _boot:
+      id: "{{ pipeline_state.ecs_image_id | default('') }}"
+      receipt: "{{ pipeline_state.boot_import | default({}) }}"
+    _remove_boot: >-
+      {{ (teardown_target != 'cluster' and not teardown_preserves_ai | default(false) | bool)
+         or (teardown_target == 'cluster' and (cluster_includes_ai | default(false) | bool or
+             installation_method | default('Assisted') | lower in ['agent', 'agent-based'])) }}
+
+- name: Refuse overlapping import identities
+  ansible.builtin.assert:
+    that: _td_images | map(attribute='id') | unique | list | length == _td_images | length
+
+- name: Preview only confirmed imported images
+  ansible.builtin.include_tasks: image.yml
+  loop: "{{ _td_images }}"
+  loop_control:
+    loop_var: _image
+  vars:
+    _td_execute: false
+
+- name: Preview only recorded Phase 12 network resources
+  ansible.builtin.include_tasks: network.yml
+  loop: "{{ _td_networks }}"
+  loop_control:
+    loop_var: _net
+  vars:
+    _td_execute: false
+
+- name: Preview only the confirmed mirror data snapshot
+  ansible.builtin.include_tasks: snapshot.yml
+  when: _td_snapshot | length > 0
+  vars:
+    _snap: "{{ pipeline_state.mirror_snapshot_receipt }}"
+    _td_execute: false

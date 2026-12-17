@@ -1,0 +1,23 @@
+---
+- name: Reject different routes for verification and maintenance
+  ansible.builtin.assert:
+    that:
+      - kubeconfig_file | default('/root/kubeconfig') == '/root/kubeconfig'
+      - not ansible_check_mode
+
+# The second play can have a different SSH host or kubeconfig override.
+- name: Verify the effective kubeconfig on the actual writer
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file | default('/root/kubeconfig') }}", get, clusterversion, version, -o, json]
+  register: _writer_cv
+  changed_when: false
+  no_log: true
+
+- name: Require the same registered installation on both routes
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - hostvars.local.pipeline_state.ownership.stack == hostvars.local._own_stack
+      - hostvars.local.pipeline_state.ownership.cluster_id | length > 0
+      - (_writer_cv.stdout | from_json).spec.clusterID == hostvars.local.pipeline_state.ownership.cluster_id
+    fail_msg: Refusing writes to an unverified cluster. Check routing and docs/TEARDOWN.md.

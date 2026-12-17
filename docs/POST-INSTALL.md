@@ -1,7 +1,16 @@
 # Post-install components: CAPI / CSI / optional OADP
 
 > Existing installations must [register their verified identity](TEARDOWN.md)
-> before rerunning Phase 12 or 09. New split installs bind the cluster in Phase 07.
+> before running site-post, standalone deployments (08, 08a, 08e), 09–15,
+> CVO restore or CSI lifecycle operations. Phase 07 registers new split installations.
+> Keep the original inventory, installation state, stack IDs, VPC and API endpoint.
+> Direct access verifies `output_dir/auth/kubeconfig` before staging it. The writer
+> checks `/root/kubeconfig` against the registered Cluster ID again, including on
+> a jump host. Do not override the kubeconfig or run selected tasks out of sequence.
+> Stop on a mismatch and restore the original route. Never enroll the unexpected cluster.
+> Before installing v0.1.16, check existing CSI RBAC, workloads, driver and classes
+> against the UID of `AlibabaCloudCSIDriver/cluster`. Stop on missing or different
+> controller ownership. That release can adopt unowned objects.
 > Pause other writers. Phase 12 reconciles in place, checks ownership and saves
 > the converged worker identities. Investigate conflicts before retrying.
 > Verify rollout of v0.1.26 and the original infrastructure identity before

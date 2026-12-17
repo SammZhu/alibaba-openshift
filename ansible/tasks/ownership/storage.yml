@@ -1,0 +1,14 @@
+---
+- name: Inventory storage and its consumers before any cluster-wide deletion
+  ansible.builtin.command:
+    argv: "{{ ['oc', '--kubeconfig', _own_kc, 'get', item, '-o', 'json'] + (['-A'] if item in ['pvc', 'svc', 'pods'] else []) }}"
+  delegate_to: ownership_target
+  loop: [pv, volumesnapshotcontents.snapshot.storage.k8s.io, pvc, svc, pods]
+  register: _td_objects
+  no_log: true
+  changed_when: false
+
+- name: Keep only identities, handles and policies
+  ansible.builtin.set_fact:
+    _td_storage: "{{ _td_objects.results | map(attribute='stdout') | map('from_json') | list | teardown_scope }}"
+  no_log: true

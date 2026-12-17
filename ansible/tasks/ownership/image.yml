@@ -1,0 +1,60 @@
+---
+- name: Validate the specific image against its import receipt
+  ansible.builtin.assert:
+    that:
+      - _image.receipt.id == _image.id
+      - _image.receipt.region == region and _image.receipt.profile == aliyun_profile
+      - _image.receipt.platform == cloud_platform and _image.receipt.cluster == cluster_name
+    fail_msg: Image was not imported by this installation. Verify the receipt before retiring it.
+
+- name: Query the recorded image by ID
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}", --ImageId, "{{ _image.id }}", --profile, "{{ aliyun_profile }}"]
+  register: _img_query
+  changed_when: false
+
+- name: Reject conflicting, partial or ambiguous image results
+  ansible.builtin.assert:
+    that:
+      - _page.TotalCount == 1 and _page.PageNumber | default(1) == 1 and not _page.NextToken | default('')
+      - _rows | length == 1 and _rows[0].ImageId == _image.id
+      - _rows[0].ImageName == _image.receipt.name
+      - _rows[0].ImageOwnerAlias == 'self'
+  vars:
+    _page: "{{ _img_query.stdout | from_json }}"
+    _rows: "{{ _page.Images.Image }}"
+
+- name: Capture the exact image mapping for comparison at execution
+  ansible.builtin.set_fact:
+    _image_disks: >-
+      {{ (_img_query.stdout | from_json).Images.Image[0].DiskDeviceMappings.DiskDeviceMapping
+         | map(attribute='SnapshotId') | sort }}
+
+- name: Require complete backing snapshot IDs
+  ansible.builtin.assert:
+    that:
+      - _image_disks | length > 0
+      - _image_disks | select('match', '^s-[A-Za-z0-9-]+$') | unique | list | length == _image_disks | length
+
+- name: Record the mapping in the read-only plan
+  ansible.builtin.set_fact:
+    _td_mappings: "{{ _td_mappings | combine({_image.id: _image_disks}) }}"
+  when: not _td_execute
+
+- name: Retire the verified import and its confirmed backing snapshots
+  when: _td_execute
+  block:
+    - name: Refuse changed mappings
+      ansible.builtin.assert:
+        that: _td_mappings[_image.id] == _image_disks
+
+    - name: Delete the recorded import without force
+      ansible.builtin.command:
+        argv: ["{{ cloud_cli }}", ecs, DeleteImage, --RegionId, "{{ region }}", --ImageId, "{{ _image.id }}", --profile, "{{ aliyun_profile }}"]
+      changed_when: true
+
+    - name: Delete only confirmed import snapshots without force
+      ansible.builtin.command:
+        argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --RegionId, "{{ region }}", --SnapshotId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
+      loop: "{{ _image_disks }}"
+      changed_when: true

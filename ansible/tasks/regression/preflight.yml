@@ -19,12 +19,24 @@
   ansible.builtin.assert:
     that:
       - _reg_cluster_id | length > 0
+      - _reg_build.ownership.cluster_id == _reg_cluster_id
+      - _reg_build.ownership.stack == _registered
+      - _registered.values() | select | list | length == _registered | length
       - regression_confirm_cluster | default('') == _reg_cluster_id
       - regression_confirm_platform | default('') == cloud_platform
       - regression_isolated | default(false) | bool
       - regression_test_image | default('') is match('^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$')
       - csi_managed | default(true) | bool
       - csi_disk_enabled | default(true) | bool
+  vars:
+    _registered:
+      stack: "{{ _reg_build.cluster_stack_id }}"
+      mirror: "{{ _reg_build.mirror_stack_id }}"
+      region: "{{ region }}"
+      platform: "{{ cloud_platform }}"
+      vpc: "{{ _reg_build.mirror_vpc_id }}"
+      endpoint: "{{ _reg_build.api_lb_endpoint }}"
+      name: "{{ cluster_name }}"
   when: _reg_live
 
 - name: Verify Phase 08 image selection and completed rollouts

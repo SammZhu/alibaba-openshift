@@ -39,7 +39,6 @@
     _m_tmp: /var/lib/quay-storage/agent-build/tmp
     _m_iso: /var/lib/quay-storage/agent-build/install/agent.x86_64.iso
     _oss_internal_endpoint: "{{ _oss_int_endpoint }}"
-    oss_object: "agent-{{ cluster_name }}.iso"
 
 - name: ABI — set _ssh_root_mirror
   ansible.builtin.set_fact:
@@ -633,6 +632,25 @@
       it (node disk install on /dev/vda) before relying on this path.
   when: not (abi_clone_hook_enabled | default(false) | bool)
 
+- name: ABI — verify any prior agent image before reuse or rebuild
+  ansible.builtin.include_tasks: ownership/bootstrap_image.yml
+  vars:
+    _boot_name: "openshift-{{ cluster_name }}-agent"
+
+- name: ABI — was the ISO (re)built this run?
+  ansible.builtin.set_fact:
+    _abi_iso_rebuilt: "{{ _cb_build_iso | default(agent_iso_force_rebuild | default(false)) | bool }}"
+
+- name: ABI — retire only the verified prior import
+  ansible.builtin.include_tasks: ownership/retire_import.yml
+  when: _abi_iso_rebuilt | bool and ecs_image_id | default('') | length > 0
+
+- name: Allocate an agent ISO transfer key
+  ansible.builtin.include_tasks: ownership/import_key.yml
+  vars:
+    _import_file: agent.iso
+  when: not ecs_image_id
+
 # ── upload to OSS (internal endpoint) + ImportImage, from the mirror ECS ──────
 # aliyun on the mirror ECS authenticates via its instance RAM role (Instance
 # Principal) — no AK/SK on the box.  STS creds are read from IMDS for ossutil.
@@ -643,13 +661,13 @@
 # reachability; and `{{ cloud_cli }} ecs --mode EcsRamRole --ram-role-name` inline flags.
 # public / mirror-ECS build: upload from the mirror via its instance RAM role.
 - name: ABI — upload agent ISO to OSS via internal endpoint (mirror ECS RAM role)
-  when: not (_agent_build_container | default(false))
+  when: not ecs_image_id and not (_agent_build_container | default(false))
   ansible.builtin.shell: |
     {{ _ssh_root_mirror }} 'set -e
     RR=$(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/)
     C=$(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/$RR)
     AK=$(echo "$C" | jq -r .AccessKeyId); SK=$(echo "$C" | jq -r .AccessKeySecret); TK=$(echo "$C" | jq -r .SecurityToken)
-    {{ oss_cli }} cp {{ _m_iso }} oss://{{ oss_bucket }}/{{ oss_object }} -f --access-key-id="$AK" --access-key-secret="$SK" --sts-token="$TK" --region={{ region }} --endpoint={{ _oss_internal_endpoint }}'
+    {{ oss_cli }} cp {{ _m_iso }} oss://{{ oss_bucket }}/{{ _import_key }} -f --access-key-id="$AK" --access-key-secret="$SK" --sts-token="$TK" --region={{ region }} --endpoint={{ _oss_internal_endpoint }}'
   changed_when: true
 
 # container build: upload from THIS operator host with the SAME AK/SK that runs
@@ -663,7 +681,7 @@
   when: _agent_build_container | default(false)
 
 - name: ABI — upload agent ISO to OSS from the operator host (container build)
-  when: _agent_build_container | default(false)
+  when: not ecs_image_id and _agent_build_container | default(false)
   ansible.builtin.include_tasks: ../tasks/run_cli.yml
   vars:
     rc_label: "OSS upload agent ISO"
@@ -672,7 +690,7 @@
     _oss_rest:
       - cp
       - "{{ install_dir }}/agent.x86_64.iso"
-      - "oss://{{ oss_bucket }}/{{ oss_object }}"
+      - "oss://{{ oss_bucket }}/{{ _import_key }}"
       - "--endpoint={{ _oss_pub_endpoint }}"
       - -f
     rc_argv: "{{ oss_cli_argv + _oss_rest }}"
@@ -720,130 +738,13 @@
     echo "rootfs HTTP never came up:"; systemctl status abi-rootfs.service --no-pager -l | tail -20; exit 1'
   changed_when: true
 
-# ── adopt / ImportImage / poll ────────────────────────────────────────────────
-# public cloud: run on the mirror ECS via its instance RAM role (no AK/SK there).
-# apsara: cloud_cli (cloudcli) lives on the operator host, NOT the mirror ECS, so
-# run these LOCALLY on the operator (like Phase 06 does) using cloud_env AK/SK —
-# no _ssh_root_mirror, no RAM role.  (OSS upload/delete stay on the mirror, where
-# apsara-oss + the instance RAM role work.)
-- name: ABI — adopt existing agent image by name (mirror ECS / RAM role)
-  when: (cloud_platform | default('public')) != 'apsara'
-  ansible.builtin.shell: |
-    {{ _ssh_root_mirror }} '{{ cloud_cli }} ecs DescribeImages --region {{ region }} --RegionId {{ region }} --ImageName openshift-{{ cluster_name }}-agent --mode EcsRamRole --ram-role-name $(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/) | jq -r ".Images.Image[0].ImageId // empty"'
-  register: _abi_img_lookup
-  changed_when: false
-
-- name: ABI — adopt existing agent image by name (apsara, local cloudcli)
-  when: (cloud_platform | default('public')) == 'apsara'
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
-           --ImageName, "openshift-{{ cluster_name }}-agent", --profile, "{{ aliyun_profile }}"]
-  register: _abi_img_lookup_ap
-  changed_when: false
-
-- name: ABI — set ecs_image_id from adopted image
-  ansible.builtin.set_fact:
-    ecs_image_id: >-
-      {{ (_abi_img_lookup.stdout | default('') | trim)
-         if (cloud_platform | default('public')) != 'apsara'
-         else ((_abi_img_lookup_ap.stdout | from_json).Images.Image | default([]) | map(attribute='ImageId') | list | first | default('')) }}
-
-# Adoption above matches on IMAGE NAME alone, with no notion of freshness.  That
-# silently defeats a rebuild: the new ISO is pushed to OSS, ImportImage is skipped
-# because the previous round's image still holds the name, and the OSS object is
-# then deleted as "consumed" — so the cluster boots the PREVIOUS config while every
-# task reports success.  When the ISO was actually rebuilt this run, retire the
-# stale image so the name is free and ImportImage below runs.
-- name: ABI — was the ISO (re)built this run?
-  ansible.builtin.set_fact:
-    _abi_iso_rebuilt: "{{ _cb_build_iso | default(agent_iso_force_rebuild | default(false)) | bool }}"
-
-- name: ABI — WARN retiring the stale agent image so the rebuilt ISO is imported
-  ansible.builtin.debug:
-    msg: >-
-      Agent image {{ ecs_image_id }} already holds the name
-      openshift-{{ cluster_name }}-agent but the ISO was rebuilt this run —
-      deleting it so ImportImage picks up the new ISO. Without this the rebuild
-      would be discarded and the node would boot the previous configuration.
-  when:
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-
-- name: ABI — delete the stale agent image (mirror ECS / RAM role)
-  when:
-    - (cloud_platform | default('public')) != 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.shell: |
-    {{ _ssh_root_mirror }} '{{ cloud_cli }} ecs DeleteImage --region {{ region }} --RegionId {{ region }} --ImageId {{ ecs_image_id }} --Force true --mode EcsRamRole --ram-role-name $(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/)'
-  changed_when: true
-
-# DeleteImage does NOT cascade to the snapshot backing the image — teardown
-# says so explicitly and does the cascade itself, but this path did not, so
-# every ISO rebuild left a SnapshotForImage-* snapshot behind with no image to
-# account for it.  One such orphan survived a full cluster teardown before this
-# was noticed.  Read the mapping BEFORE deleting the image; afterwards it is
-# gone and the snapshot is unattributable.
-- name: ABI — read the stale image's backing snapshots (before deleting it)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DescribeImages, --RegionId, "{{ region }}",
-           --ImageId, "{{ ecs_image_id }}", --profile, "{{ aliyun_profile }}"]
-  register: _abi_stale_img
-  changed_when: false
-  failed_when: false
-
-- name: ABI — extract those snapshot ids
-  ansible.builtin.set_fact:
-    _abi_stale_snaps: >-
-      {{ (((_abi_stale_img.stdout | default('{}') | from_json).Images | default({})).Image
-          | default([]) | first | default({})).DiskDeviceMappings | default({})
-         | dict2items | map(attribute='value') | flatten
-         | selectattr('SnapshotId', 'defined') | map(attribute='SnapshotId') | list }}
-  when: _abi_stale_img is not skipped and (_abi_stale_img.rc | default(1)) == 0
-
-- name: ABI — delete the stale agent image (apsara, local cloudcli)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DeleteImage, --RegionId, "{{ region }}",
-           --ImageId, "{{ ecs_image_id }}", --Force, "true",
-           --profile, "{{ aliyun_profile }}"]
-  changed_when: true
-
-- name: ABI — cascade-delete the stale image's snapshots (aliyun does not)
-  when:
-    - (cloud_platform | default('public')) == 'apsara'
-    - _abi_iso_rebuilt | bool
-    - (_abi_stale_snaps | default([]) | length) > 0
-  ansible.builtin.command:
-    argv: ["{{ cloud_cli }}", ecs, DeleteSnapshot, --RegionId, "{{ region }}",
-           --SnapshotId, "{{ item }}", --profile, "{{ aliyun_profile }}"]
-  loop: "{{ _abi_stale_snaps | default([]) }}"
-  loop_control:
-    label: "{{ item }} (backed the retired agent image)"
-  changed_when: true
-  failed_when: false
-
-- name: ABI — clear the adopted image id so ImportImage runs
-  ansible.builtin.set_fact:
-    ecs_image_id: ""
-  when:
-    - _abi_iso_rebuilt | bool
-    - ecs_image_id | default('') | length > 0
-
 - name: ABI — ImportImage the agent ISO (mirror ECS / RAM role) when needed
   when:
     - (cloud_platform | default('public')) != 'apsara'
     - ecs_image_id is not defined or ecs_image_id | length == 0
   ansible.builtin.shell: |
     {{ _ssh_root_mirror }} 'RR=$(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/)
-    {{ cloud_cli }} ecs ImportImage --region {{ region }} --RegionId {{ region }} --mode EcsRamRole --ram-role-name "$RR" --ImageName openshift-{{ cluster_name }}-agent --OSType Linux --Platform CoreOS --Architecture x86_64 --BootMode UEFI --DiskDeviceMapping.1.Format RAW --DiskDeviceMapping.1.OSSBucket {{ oss_bucket }} --DiskDeviceMapping.1.OSSObject {{ oss_object }} | jq -r .ImageId'
+    {{ cloud_cli }} ecs ImportImage --region {{ region }} --RegionId {{ region }} --mode EcsRamRole --ram-role-name "$RR" --ImageName openshift-{{ cluster_name }}-agent --OSType Linux --Platform CoreOS --Architecture x86_64 --BootMode UEFI --DiskDeviceMapping.1.Format RAW --DiskDeviceMapping.1.OSSBucket {{ oss_bucket }} --DiskDeviceMapping.1.OSSObject {{ _import_key }} | jq -r .ImageId'
   register: _abi_import
   changed_when: true
 
@@ -857,7 +758,7 @@
            --OSType, Linux, --Platform, CoreOS, --Architecture, x86_64, --BootMode, UEFI,
            --DiskDeviceMapping.1.Format, RAW,
            --DiskDeviceMapping.1.OSSBucket, "{{ oss_bucket }}",
-           --DiskDeviceMapping.1.OSSObject, "{{ oss_object }}",
+           --DiskDeviceMapping.1.OSSObject, "{{ _import_key }}",
            --profile, "{{ aliyun_profile }}"]
   register: _abi_import_ap
   changed_when: true
@@ -870,6 +771,37 @@
          else ((_abi_import_ap.stdout | default('{}') | from_json).ImageId | default(''))
               if ((cloud_platform | default('public')) == 'apsara' and (_abi_import_ap is not skipped))
               else ecs_image_id }}
+
+- name: Require the returned agent image ID
+  ansible.builtin.assert:
+    that: ecs_image_id is match('^m-[A-Za-z0-9-]+$')
+
+# ── record outputs + tidy scratch ───────────────────────────────────────────
+# When the ISO was reused rather than rebuilt, this must carry the ISO's own
+# mtime.  Stamping "now" onto a resumed build makes a two-day-old ISO look
+# freshly made — which is precisely the fact anyone checking the 24h window
+# needs, and would not get.
+- name: ABI — record ISO build timestamp (24h ignition-cert window)
+  ansible.builtin.set_fact:
+    agent_iso_built_at: >-
+      {{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')
+         if (_cb_build_iso | default(true) | bool)
+         else lookup('pipe', 'date -u -d @' ~ (_cb_iso_epoch | default(0)) ~ ' +%Y-%m-%dT%H:%M:%SZ') }}
+
+- name: ABI — persist ecs_image_id + build timestamp to state
+  ansible.builtin.include_tasks: ../tasks/save_state.yml
+  vars:
+    new_state:
+      boot_import: >-
+        {{ {'id': ecs_image_id, 'name': 'openshift-' ~ cluster_name ~ '-agent', 'cluster': cluster_name, 'profile': aliyun_profile,
+            'platform': cloud_platform, 'region': region}
+           if (_abi_import is not skipped or _abi_import_ap is not skipped) else pipeline_state.boot_import | default({}) }}
+      ecs_image_id: "{{ ecs_image_id }}"
+      agent_iso_built_at: "{{ agent_iso_built_at }}"
+      # What the ISO was actually built from.  agent_iso_built_at answers "how
+      # old", which does not survive a teardown+rebuild inside the age window;
+      # this answers "built from the same inputs?", which does.
+      agent_iso_config_sha: "{{ _cb_cfg_sha.stdout | default('') | trim }}"
 
 - name: ABI — poll agent image until Available (mirror ECS / RAM role, ~15-30 min)
   when: (cloud_platform | default('public')) != 'apsara'
@@ -892,43 +824,24 @@
   delay: 30
   until: ((_abi_img_status_ap.stdout | default('{}') | from_json).Images.Image | default([]) | map(attribute='Status') | list | first | default('')) == 'Available'
 
-# Delete the OSS agent ISO object now that the image is Available — it only
-# existed to feed ImportImage (same as the AI path deletes its discovery-ISO
-# object right after import).  The image keeps its own backing snapshot, which
-# the teardown's ECS-image block cascade-deletes.  Keeps OSS clean (no ~133 MB
-# leftover) without relying on teardown.
 - name: ABI — delete the OSS agent ISO object (consumed by ImportImage)
   ansible.builtin.shell: |
     {{ _ssh_root_mirror }} 'set -e
     RR=$(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/)
     C=$(curl -s http://100.100.100.200/latest/meta-data/ram/security-credentials/$RR)
     AK=$(echo "$C" | jq -r .AccessKeyId); SK=$(echo "$C" | jq -r .AccessKeySecret); TK=$(echo "$C" | jq -r .SecurityToken)
-    {{ oss_cli }} rm oss://{{ oss_bucket }}/{{ oss_object }} --access-key-id="$AK" --access-key-secret="$SK" --sts-token="$TK" --region={{ region }} --endpoint={{ _oss_internal_endpoint }} -f'
+    {{ oss_cli }} rm oss://{{ oss_bucket }}/{{ _import_key }} --access-key-id="$AK" --access-key-secret="$SK" --sts-token="$TK" --region={{ region }} --endpoint={{ _oss_internal_endpoint }} -f'
   changed_when: true
-  ignore_errors: true
+  when: (_abi_import is not skipped or _abi_import_ap is not skipped) and not (_agent_build_container | default(false))
 
-# ── record outputs + tidy scratch ───────────────────────────────────────────
-# When the ISO was reused rather than rebuilt, this must carry the ISO's own
-# mtime.  Stamping "now" onto a resumed build makes a two-day-old ISO look
-# freshly made — which is precisely the fact anyone checking the 24h window
-# needs, and would not get.
-- name: ABI — record ISO build timestamp (24h ignition-cert window)
-  ansible.builtin.set_fact:
-    agent_iso_built_at: >-
-      {{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')
-         if (_cb_build_iso | default(true) | bool)
-         else lookup('pipe', 'date -u -d @' ~ (_cb_iso_epoch | default(0)) ~ ' +%Y-%m-%dT%H:%M:%SZ') }}
-
-- name: ABI — persist ecs_image_id + build timestamp to state
-  ansible.builtin.include_tasks: ../tasks/save_state.yml
+- name: ABI — remove the operator upload using the same credentials
+  ansible.builtin.command:
+    argv: "{{ oss_cli_argv + _a }}"
   vars:
-    new_state:
-      ecs_image_id: "{{ ecs_image_id }}"
-      agent_iso_built_at: "{{ agent_iso_built_at }}"
-      # What the ISO was actually built from.  agent_iso_built_at answers "how
-      # old", which does not survive a teardown+rebuild inside the age window;
-      # this answers "built from the same inputs?", which does.
-      agent_iso_config_sha: "{{ _cb_cfg_sha.stdout | default('') | trim }}"
+    _a: [rm, "oss://{{ oss_bucket }}/{{ _import_key }}", "--endpoint={{ _oss_pub_endpoint }}", -f]
+  changed_when: true
+  no_log: true
+  when: (_abi_import is not skipped or _abi_import_ap is not skipped) and _agent_build_container | default(false)
 
 - name: ABI — free transient scratch on the mirror ECS (keep ISO + .cache)
   ansible.builtin.shell: >-

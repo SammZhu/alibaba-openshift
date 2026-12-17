@@ -166,6 +166,7 @@
 
 - name: CAPA behavioural smoke (executed on the jump host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   # ECS operations are delegated to the operator.
   environment: "{{ cloud_env | default({}) }}"
@@ -174,6 +175,9 @@
 
   module_defaults:
     ansible.builtin.command: { }
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     - name: Verify the actual smoke kubeconfig
       ansible.builtin.command:

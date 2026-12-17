@@ -14,6 +14,7 @@
 
 - name: Resolve jump host from state (Phase 08 runs standalone)
   hosts: local
+  any_errors_fatal: true
   gather_facts: false
   vars_files: [../vars/images.yml]
   tasks:
@@ -57,22 +58,11 @@
     # API, the Kube API and the machine-config server are all on the masters),
     # so a missing rule stays invisible until someone on the operator tries to
     # reach a worker — and then a dropped packet looks exactly like a slow host.
-    # Play 1 runs on the operator, where neither kubeconfig_file (a play-2 var)
-    # nor install_dir (only present when state carries it) is guaranteed — the
-    # first version of this task defaulted one to the other and both were
-    # undefined, which fails at TEMPLATING time, before failed_when can soften
-    # anything. The chain now ends in a literal built from cluster_name, which
-    # all.yml always defines, and a missing file is a skip rather than an error.
     - name: "08 — instance ids of the nodes this cluster has"
-      vars:
-        _sg_kubeconfig: >-
-          {{ kubeconfig_file
-             | default(kubeconfig_path
-               | default('/root/openshift-install/' ~ cluster_name ~ '/auth/kubeconfig', true), true) }}
+      delegate_to: ownership_target
       ansible.builtin.shell: |
         set -o pipefail
-        test -r '{{ _sg_kubeconfig }}' || exit 0
-        oc --kubeconfig '{{ _sg_kubeconfig }}' \
+        oc --kubeconfig {{ _own_kc | quote }} \
           get nodes -o jsonpath='{range .items[*]}{.spec.providerID}{"\n"}{end}' \
           | sed -n 's|.*[./]\(i-[a-z0-9]*\)$|\1|p' | sort -u
       args:
@@ -118,6 +108,7 @@
 
 - name: Deploy post-install components (executed on the jump host)
   hosts: jumphost
+  any_errors_fatal: true
   gather_facts: false
   vars_files:
     - "{{ playbook_dir }}/../vars/images.yml"
@@ -136,6 +127,9 @@
     capi_repo: "{{ playbook_dir }}/../../../openshift-capi-alicloud"
     csi_repo: "{{ playbook_dir }}/../../../alibaba-cloud-csi-operator"
     deploy_repo: "{{ playbook_dir }}/../.."
+  pre_tasks:
+    - name: Check cluster identity at the point of use
+      ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
     # Deploy what 08b/08c actually built, without anyone retyping the tag.
     #

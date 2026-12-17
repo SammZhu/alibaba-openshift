@@ -1,0 +1,8 @@
+---
+- name: Allocate a fresh temporary OSS key for this upload
+  ansible.builtin.set_fact:
+    _import_key: "transit/{{ cluster_name | hash('sha256') }}/{{ lookup('password', '/dev/null length=24 chars=ascii_lowercase') }}/{{ _import_file }}"
+
+- name: Report the exact temporary object for interrupted-run recovery
+  ansible.builtin.debug:
+    msg: "Temporary object oss://{{ oss_bucket }}/{{ _import_key }}"
