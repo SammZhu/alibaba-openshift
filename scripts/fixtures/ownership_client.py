@@ -60,7 +60,7 @@ if Path(__file__).name != "oc":
     if gone:
         out(TotalCount=0, Instances=dict(Instance=[]))
     tags = {"machine-uid": "worker", "cluster-uid": "infra", "namespace": ns}
-    if case == "foreign":
+    if case in ("foreign", "health-ecs_ownership"):
         tags["cluster-uid"] = "unrelated"
     if case in ("bad-tag", "smoke-conflict", "offline-conflict"):
         tags["machine-uid"] = "other"
@@ -105,11 +105,41 @@ if cmd == "delete":
         event("cleanup")
     out()
 assert cmd == "get", args
-if kind == "deployment":
-    out(metadata=dict(generation=2), spec=dict(replicas=1, env="DO_NOT_EXPORT"),
-        status=dict(readyReplicas=1, updatedReplicas=1, availableReplicas=1, replicas=1, observedGeneration=2))
+if kind in ("deployment", "daemonset", "pods") and "-n" in args:
+    scope = args[args.index("-n")+1]
+    key = {"capa-system":"capa", "alibaba-cloud-csi-operator-system":"csi",
+           "alibaba-cloud-controller-manager":"ccm"}.get(scope, "")
+    ref = ""
+    if key:
+        import yaml
+        lock = yaml.safe_load((here/"vars/images.yml").read_text())
+        ref = lock["csi_operator_image_repo" if key=="csi" else key+"_image_repo"]+"@"+lock[key+"_release_digest"]
+    container = "cloud-controller-manager" if key=="ccm" else "manager"
+    if kind == "pods":
+        if case == "health-capa_digest" and key == "capa":
+            ref = "wrong"
+        out(items=[dict(metadata=dict(labels=dict(app=key)), status=dict(containerStatuses=[
+            dict(name=container, ready=True, imageID=ref)]))])
+    if scope == "kube-system":
+        container = "csi-plugin"
+        ref = "registry.cn-hangzhou.aliyuncs.com/acs/csi-plugin:v1.35.3"
+    out(metadata=dict(generation=2, ownerReferences=[dict(controller=True, uid="driver")]),
+        spec=dict(replicas=1, env="DO_NOT_EXPORT",selector=dict(matchLabels=dict(app=key)),
+                  template=dict(spec=dict(containers=[dict(name=container,image=ref)]))),
+        status=dict(readyReplicas=1, updatedReplicas=1, availableReplicas=1, replicas=1,
+                    observedGeneration=1 if case=="health-ccm" and key=="ccm" else 2, desiredNumberScheduled=1,
+                    numberAvailable=1, currentNumberScheduled=1, updatedNumberScheduled=1,
+                    numberReady=0 if case=="health-disk" and args[2]=="csi-disk-node" else 1))
+if kind=="nodes":
+    out(items=[dict(metadata=dict(name="node",uid="node"),spec=dict(providerID=provider),
+                    status=dict(conditions=[dict(type="Ready",status="True")]))])
+if kind=="volumeattachments.storage.k8s.io":
+    out(items=[dict(metadata=dict(creationTimestamp="2025-01-01T00:00:00Z"), spec=dict(attacher="diskplugin.csi.alibabacloud.com",
+                   source=dict(persistentVolumeName="pv"),nodeName="node"))] if case=="health-workers" else [])
+if kind=="pvc" and case=="health-workers":
+    out(items=[dict(metadata=dict(creationTimestamp="2025-01-01T00:00:00Z"), status=dict(phase="Pending"))])
 if kind == "alibabacloudcsidriver":
-    out(metadata=dict(generation=2, finalizers=["csi.alibabacloud.com/storage-protection"]),
+    out(spec=dict(disk=dict(enabled=True), nas=dict(enabled=case!="health-nas")), metadata=dict(uid="driver",generation=2, finalizers=["csi.alibabacloud.com/storage-protection"]),
         status=dict(observedGeneration=1 if case in ("diagnostics", "degraded") else 2, conditions=[
             dict(type="Available", status="True", reason="Enabled", message="DO_NOT_EXPORT"),
             dict(type="Progressing", status="False"), dict(type="Degraded", status="False")]))
@@ -159,11 +189,11 @@ if gone:
 if kind == "machinedeployments.cluster.x-k8s.io":
     md = meta("other" if case == "replaced" else "pool", ("Cluster", "cluster"), False)
     md["name"] = "caworkers-a"
-    out(items=[dict(metadata=md, spec=dict(clusterName="caworkers", template=dict(spec=dict(infrastructureRef=dict(name="caworkers-worker")))))])
+    out(items=[dict(metadata=md, status=dict(readyReplicas=1), spec=dict(replicas=1,clusterName="caworkers", template=dict(spec=dict(infrastructureRef=dict(name="caworkers-worker")))))])
 if kind == "machinesets.cluster.x-k8s.io":
     out(items=[dict(metadata=meta("set", ("MachineDeployment", "other" if case == "replaced" else "pool")))])
 if kind == "machines.cluster.x-k8s.io":
-    out(items=[dict(metadata=meta("machine", ("MachineSet", "set")),
+    out(items=[dict(metadata=meta("machine", ("MachineSet", "set"), **({"deletionTimestamp":"2025-01-01T00:00:00Z"} if case=="health-workers" else {})), status=dict(nodeRef=dict(name="node")),
                     spec=dict(infrastructureRef=dict(name="worker", kind="AlibabaCloudMachine"), providerID=provider))])
 if kind == "alibabacloudmachines":
     out(items=[dict(metadata=meta("worker", ("Machine", "machine")), status=dict(instanceID=iid),

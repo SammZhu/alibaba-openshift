@@ -14,6 +14,10 @@
     that:
       - cloud_platform | default('public') == 'apsara'
       - mirror_private_ip | length > 0
+      - pipeline_state.mirror_stack_id | length > 0
+      - pipeline_state.mirror_private_ip == mirror_private_ip
+      - region | length > 0
+      - cluster_name | length > 0
       - bi_ref is match('^[0-9a-f]{40}$')
       - bi_ref == _bi_lock[bi_state_prefix ~ '_apsara_sha']
       - bi_base_tag == _bi_base.source_tag
@@ -171,10 +175,9 @@
       vars:
         _manifest: "{{ _bi_inspect.stdout | from_json }}"
 
-    - name: Save the verified build and any CCM alias together
-      ansible.builtin.include_tasks: save_state.yml
-      vars:
-        new_state: >-
+    - name: Prepare the verified build and any CCM alias together
+      ansible.builtin.set_fact:
+        _bi_record: >-
           {{ {
                bi_state_prefix ~ '_image_built_tag': bi_build_tag,
                bi_state_prefix ~ '_image_built_base_tag': bi_base_tag,
@@ -183,6 +186,25 @@
                bi_state_prefix ~ '_image_built_digest': _bi_digest,
                bi_state_prefix ~ '_image_built_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')
              } | combine({'ccm_image_digest': _bi_digest} if bi_state_prefix == 'ccm' else {}) }}
+
+    - name: Journal the verified manifest before committing state
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../ali-push-{{ bi_state_prefix }}.json"
+        mode: '0600'
+        content: >-
+          {{ {'mirror': pipeline_state.mirror_stack_id, 'ip': pipeline_state.mirror_private_ip,
+              'region': region, 'name': cluster_name, 'record': _bi_record,
+              'prior': pipeline_state.get(bi_state_prefix ~ '_image_built_digest', '')} | to_nice_json }}
+
+    - name: Commit the entire verified record
+      ansible.builtin.include_tasks: save_state.yml
+      vars:
+        new_state: "{{ _bi_record }}"
+
+    - name: Retire this completed push journal
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../ali-push-{{ bi_state_prefix }}.json"
+        state: absent
   always:
     - name: Remove this build's private staging area
       ansible.builtin.file:

@@ -4,6 +4,9 @@
 > 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
 > 安装后按[组合实机验收指南](docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
+> [只读巡检](docs/PLATFORM-OPERATIONS.md)核对 Worker 与 ECS 归属、控制器和运行摘要，并统计长期异常。
+> 中断后先核对检查点，按[回归恢复和验收](docs/PLATFORM-REGRESSION.md)、[私有推送恢复](docs/PLATFORM-VERSIONS.md#私有推送恢复)或[删除中断](docs/TEARDOWN.md#删除中断)处理。
+> 从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-acceptance.yml` 复核本机已登记的验收证据。
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 首次安装由 07 登记 Cluster ID。旧集群运行 site-post、维护、巡检或退役前，

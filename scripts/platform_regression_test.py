@@ -1,4 +1,5 @@
 """Run the actual regression playbook against disposable repositories and fake clients."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,30 @@ def run(case):
                    ANSIBLE_LOCAL_TEMP=td+"/local", ANSIBLE_REMOTE_TEMP=td+"/remote",
                    ANSIBLE_CONFIG=str(work / "ansible.cfg"))
         (work / "ansible.cfg").write_text("[defaults]\nretry_files_enabled=False\n")
+        if case.startswith(("recover-", "restore-")):
+            first = subprocess.run(["ansible-playbook","-i","inventory.yml","playbooks/platform-regression.yml",
+                                    "-e",json.dumps(opts)],cwd=ansible,env=dict(env,FIRST="1"),
+                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            assert first.returncode != 0
+            path, = ansible.glob("ali-recovery-*.json")
+            assert path.stat().st_mode & 0o777 == 0o600
+            saved = json.loads(path.read_text())
+            assert saved["stage"] == ("worker" if case.startswith("recover-") else "disk"), first.stdout[-1200:]
+            before = (work/"events").read_text().splitlines()
+            if case=="restore-changed":
+                saved["driver"]="wrong"
+                path.write_text(json.dumps(saved))
+            opts.update(regression_mode="recover",regression_recover_run=saved["run"])
+            result = subprocess.run(["ansible-playbook","-i","inventory.yml","playbooks/platform-regression.yml",
+                                     "-e",json.dumps(opts)],cwd=ansible,env=env,
+                                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            allowed = {"recover-worker":["scale-0","delete-md"],"restore-disk":["restore"]}.get(case,[])
+            assert (result.returncode==0)==bool(allowed), result.stdout[-2000:]
+            assert (work/"events").read_text().splitlines()==before+allowed
+            assert len(list(ansible.glob("ali-reg-*.json")))==2
+            assert (json.loads(path.read_text())["stage"]=="recovered")==bool(allowed)
+            print(case,"OK",flush=True)
+            return
         result = subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/platform-regression.yml",
                                  "-e", json.dumps(opts)], cwd=ansible, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -92,6 +117,30 @@ def run(case):
             assert failure[case] in report["failed_task"], (report, result.stdout[-2000:])
         events = (work / "events").read_text().splitlines()
         assert "unsafe" not in events, events
+        if case in ("inspect", "public", "apsara"):
+            def review(promote=False):
+                params = dict(opts)
+                if promote:
+                    params.update(acceptance_run=report["run"], acceptance_cleanup_verified=True)
+                return subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/platform-acceptance.yml",
+                                       "-e", json.dumps(params)], cwd=ansible, env=env, text=True, capture_output=True, timeout=90)
+
+            candidate = review(True)
+            if case == "inspect":
+                assert candidate.returncode and "Refuse incomplete" in candidate.stdout, candidate.stdout[-1600:]
+            else:
+                assert not candidate.returncode, candidate.stdout[-2000:]
+                summary = ansible / ("acceptance-" + platform + ".json")
+                assert summary.stat().st_mode & 0o777 == 0o600
+                valid = json.loads(summary.read_text())
+                assert valid["report_sha256"] == hashlib.sha256(reports[0].read_bytes()).hexdigest()
+                assert len(valid["checks"]) == 4 and valid["status"] == "passed" and "target" not in summary.read_text()
+                current = review()
+                assert not current.returncode and "disk_snapshot_restore" in current.stdout and valid["report_sha256"] in current.stdout, current.stdout[-1500:]
+                pins["ccm_apsara_sha"] = "f"*40
+                lock.write_text(yaml.safe_dump(pins))
+                stale = review()
+                assert not stale.returncode and valid["report_sha256"] not in stale.stdout and "pending" in stale.stdout, stale.stdout[-1500:]
         if case in ("wrong", "stale", "inspect", "occupied", "old-status", "mirror-drift"):
             assert not events and not report["checks"], report
         elif case == "replace-node":
@@ -122,5 +171,6 @@ def run(case):
 
 
 for scenario in sys.argv[1:] or ["public", "apsara", "inspect", "wrong", "stale", "tag", "corrupt", "shared", "unrelated", "conflict", "occupied", "old-status", "wrong-reason",
-                                  "replace-node", "next-page", "api-timeout", "partial", "mirror-drift", "nas", "new-cr"]:
+                                  "replace-node", "next-page", "api-timeout", "partial", "mirror-drift", "nas", "new-cr",
+                                  "recover-worker", "recover-swapped", "restore-disk", "restore-changed"]:
     run(scenario)

@@ -78,7 +78,10 @@ if cmd == "get":
               status=dict(replicas=1, readyReplicas=1, updatedReplicas=1, availableReplicas=1, observedGeneration=1))
     if kind == md:
         if args[2] == name:
-            reply(metadata=dict(uid="pool"), spec=dict(replicas=data["replicas"]), status=dict(readyReplicas=data["replicas"]))
+            reply(metadata=dict(uid="changed" if case=="recover-swapped" else "pool",labels=dict(pool=name)),
+                  spec=dict(clusterName="caworkers",selector=dict(matchLabels=dict(pool=name)),
+                            template=dict(metadata=dict(labels=dict(pool=name))),replicas=data["replicas"]),
+                  status=dict(readyReplicas=data["replicas"]))
         assert args[2] == "caworkers-a"
         template = dict(spec=dict(infrastructureRef=dict(kind="AlibabaCloudMachineTemplate"), bootstrap=dict(dataSecretName="bootstrap")))
         reply(apiVersion="cluster.x-k8s.io/v1beta2", metadata=dict(uid="original"),
@@ -112,6 +115,8 @@ if cmd == "get":
                              spec=dict(clusterName="caworkers", providerID="alicloud://test.i-old",
                                        infrastructureRef=dict(name="old-acm")),
                              status=dict(nodeRef=dict(name="old-node")))])
+        if case.startswith("recover-") and os.environ.get("FIRST"):
+            sys.exit("interrupt after scale")
         assert data["replicas"] == 1
         obj = dict(metadata=dict(uid="machine", labels=dict(pool=name),
                                  ownerReferences=[dict(kind="MachineSet", name="set", uid="set")]),
@@ -188,7 +193,7 @@ if cmd == "patch":
         assert patch[2]["value"] != patch[-1]["value"] and patch[-1]["path"] == "/spec/disk/enabled"
         if patch[-1]["value"]:
             assert patch[3]["op"] == "test" and patch[3]["value"] == name and patch[4]["op"] == "remove"
-            if case == "conflict":
+            if case == "conflict" or (case.startswith("restore-") and os.environ.get("FIRST")):
                 event("conflict")
                 sys.exit("generation changed")
         else:

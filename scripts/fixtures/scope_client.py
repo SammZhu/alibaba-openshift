@@ -131,6 +131,8 @@ if op.startswith("Delete"):
     assert "--Force" not in args
     if op == "DeleteStack":
         (home / ("deleted-"+value("--StackId"))).touch()
+        if case == "interrupted":
+            sys.exit("lost ROS response")
     elif op == "DeleteSnapshot":
         assert value("--SnapshotId") in ("s-mine", "s-image")
         if case == "error":

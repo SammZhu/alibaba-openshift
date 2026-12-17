@@ -22,7 +22,7 @@
       ansible.builtin.assert:
         that:
           - not ansible_check_mode
-          - regression_mode | default('inspect') in ['inspect', 'live']
+          - regression_mode | default('inspect') in ['inspect', 'live', 'recover']
           - cloud_platform in ['public', 'apsara']
           - region | length > 0
           - _reg_state.mirror_private_ip | length > 0
@@ -56,6 +56,8 @@
     _reg_sc: "alicloud-disk-essd{{ csi_disk_class_suffix | default('') }}"
     _reg_snap: alibaba-cloud-disk-snapclass
     _reg_live: "{{ regression_mode | default('inspect') == 'live' }}"
+    _reg_recover: "{{ regression_mode | default('inspect') == 'recover' }}"
+    _reg_mutate: "{{ _reg_live or _reg_recover }}"
     _reg_attempts: "{{ regression_retries | default(90) | int }}"
     _reg_delay: "{{ regression_delay | default(10) | int }}"
   tasks:
@@ -65,6 +67,10 @@
         _reg_results: {}
         _reg_pass: false
 
+    - name: Keep a separate report ID for every attempt
+      ansible.builtin.set_fact:
+        _reg_report_id: "{{ _reg_id }}"
+
     - name: Show the recovery identifier before any mutation
       ansible.builtin.debug:
         var: _reg_id
@@ -73,6 +79,10 @@
       block:
         - name: Check cluster and controller identities
           ansible.builtin.include_tasks: ../tasks/regression/preflight.yml
+
+        - name: Resume a specified interrupted boundary without starting new probes
+          ansible.builtin.include_tasks: ../tasks/regression/recover.yml
+          when: _reg_recover
 
         - name: Exercise the worker and cloud identity
           ansible.builtin.include_tasks: ../tasks/regression/worker.yml
@@ -92,7 +102,7 @@
       always:
         - name: Save a restricted evidence file on the operator
           ansible.builtin.copy:
-            dest: "{{ playbook_dir }}/../{{ _reg_id }}.json"
+            dest: "{{ playbook_dir }}/../{{ _reg_report_id }}.json"
             mode: "0600"
             content: >-
               {{ {'run': _reg_id, 'platform': cloud_platform, 'installer': hostvars.local._platform_install.stdout,
@@ -101,6 +111,7 @@
                   'worker_machine_uid': _reg_acm.metadata.uid | default(''),
                   'worker_ecs': _reg_acm.status.instanceID | default(''),
                   'cluster': _reg_cluster_id | default(''), 'ocp': _reg_ocp | default(''),
+                  'fingerprint': _reg_lock | acceptance_fingerprint(cloud_platform, _reg_build, platform_mirror_digests | default({})),
                   'images': _reg_images | default({}), 'checks': _reg_results,
                   'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}
           delegate_to: local
@@ -108,5 +119,5 @@
     - name: Distinguish read-only inspection from a live acceptance result
       ansible.builtin.assert:
         that: _reg_pass
-        success_msg: "{{ regression_mode | default('inspect') }} passed. See ansible/{{ _reg_id }}.json"
-        fail_msg: "Regression failed at {{ _reg_failed | default('unknown') }}. See ansible/{{ _reg_id }}.json and the recovery guide."
+        success_msg: "{{ regression_mode | default('inspect') }} passed. See ansible/{{ _reg_report_id }}.json"
+        fail_msg: "Regression failed at {{ _reg_failed | default('unknown') }}. See ansible/{{ _reg_report_id }}.json and the recovery guide."

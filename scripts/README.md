@@ -54,7 +54,7 @@ scripts/
 ├── 02-import-image.sh             # Phase A.2-4: OSS 上传 + ECS 镜像导入
 ├── 03-create-stack.sh             # Phase B: ROS 栈 + 等就绪 + 拿 Outputs
 ├── 04-install-cluster.sh          # Phase C: 等节点 + 分配角色 + 上传 manifest + 装集群 + 拉 kubeconfig
-├── 05-deploy-post-install.sh      # Phase D: 部署 CSI/CAPI（在跳板上跑）
+├── 05-deploy-post-install.sh      # 旧版手动参考，不兼容当前模板
 ├── 99-teardown.sh                 # Phase G: 销毁集群 + 检测孤儿资源
 │
 ├── all.sh                         # 跑 01-04 一条龙
@@ -91,12 +91,9 @@ read -s OFFLINE_TOKEN && echo "$OFFLINE_TOKEN" > ~/.openshift/offline-token && c
 ./scripts/03-create-stack.sh
 ./scripts/04-install-cluster.sh
 
-# 04 跑完会自动 scp kubeconfig 到跳板，最后输出 ssh 命令。
-# Phase 05 必须在跳板上跑：
-ssh root@$(awk -F= '/^JUMP_HOST_IP=/{print $2}' scripts/.state)
-cd /root/openshift-alibaba/alibaba-openshift
-./scripts/05-deploy-post-install.sh
 ```
+
+上述仅供历史单栈排查。旧 05 脚本不适用于当前模板。已登记的 split 安装从操作机按[安装指南](../QUICKSTART.md)执行 Phase 08。
 
 ## 失败重跑
 

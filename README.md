@@ -13,6 +13,9 @@
 > 准备好 oc、PyYAML 和 jsonschema 后，从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml` 核对真实组合。
 > 运行中的已登记集群可用[只读巡检、诊断、资源审计和销毁预览](docs/PLATFORM-OPERATIONS.md)。
 > 安装后按[组合实机验收指南](docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
+> [只读巡检](docs/PLATFORM-OPERATIONS.md)核对 Worker 与 ECS 归属、控制器和运行摘要，并统计长期异常。
+> 中断后先核对检查点，按[回归恢复和验收](docs/PLATFORM-REGRESSION.md)、[私有推送恢复](docs/PLATFORM-VERSIONS.md#私有推送恢复)或[删除中断](docs/TEARDOWN.md#删除中断)处理。
+> 从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-acceptance.yml` 复核本机已登记的验收证据。
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 > Apsara 凭据轮换请重跑 Phase 08。关闭 CSI 管理仍会按 CCM 开关维护凭据。
 > 13–15 每轮新建命名空间，失败现场可能继续计费。请按[安装后指南](docs/POST-INSTALL.md)核对 UID 和清理状态。
@@ -538,8 +541,8 @@ alibaba-openshift/
 │   │   # provider repo's config/ kustomize SSOT — applied via `oc kustomize`.
 │   ├── 03-machineconfig-providerid-master.yaml # kubelet ProviderID (master)     [install-time]
 │   ├── 03-machineconfig-providerid-worker.yaml # kubelet ProviderID (worker)     [install-time]
-│   ├── 04-csi-driver-cr.yaml                   # CSI driver CR (applied by Phase 08)
-│   ├── 04-csi-{catalog,og,sub}.yaml            # OLM-based CSI design (aspirational, NOT wired)
+│   ├── 04-csi-driver-cr.yaml                   # CSI driver CR template rendered by Phase 08
+│   ├── 04-csi-catalogsource.yaml              # Optional OLM example pinned to the reviewed Catalog digest
 │   ├── 05-oadp-*.yaml                          # OADP / backup — manual apply (docs/POST-INSTALL.md §3)
 │   └── butane/                                 # placeholder; MCs are hand-written today
 ├── ansible/

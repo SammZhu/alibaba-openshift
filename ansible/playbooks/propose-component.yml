@@ -65,6 +65,14 @@
       vars:
         _mirror_key: "{{ 'OPENSHIFT_CAPI_IMAGE' if component == 'capa' else 'CSI_OPERATOR_VERSION' }}"
         _prefix: "{{ _previous.capa_image_repo ~ ':' if component == 'capa' else '' }}"
+    - name: Match the optional CatalogSource to the reviewed CSI receipt
+      ansible.builtin.lineinfile:
+        path: "{{ playbook_dir }}/../../custom_manifests/04-csi-catalogsource.yaml"
+        regexp: "^  image: "
+        line: "  image: {{ _previous.csi_operator_image_repo }}-catalog@{{ bundle_catalog }}"
+      vars:
+        bundle_catalog: "{{ _receipts.csi_catalog_release_digest }}"
+      when: component == 'csi'
     - name: Check both defaults
       ansible.builtin.command:
         argv: [python3, "{{ playbook_dir }}/../../scripts/lint-image-tags.py"]

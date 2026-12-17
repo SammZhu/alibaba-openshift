@@ -1,7 +1,6 @@
 ---
 # CatalogSource — tells OLM where to find the alibaba-cloud-csi-operator bundle.
-# This manifest is injected at install-time via the install-config extraManifests mechanism.
-# OLM will pull the catalog image and discover the operator bundle automatically.
+# Optional standalone OLM example. Phase 08 installs the controller directly.
 apiVersion: operators.coreos.com/v1alpha1
 kind: CatalogSource
 metadata:
@@ -9,11 +8,7 @@ metadata:
   namespace: openshift-marketplace
 spec:
   sourceType: grpc
-  # Pin to the operator release version (the catalog image shares the operator's
-  # semver; SSOT is ansible/vars/images.yml csi_operator_image_tag). NOTE: the
-  # primary deploy path is 08 `kustomize build .../config/default` (direct
-  # manifests); this CatalogSource/Subscription pair is the alternate OLM path.
-  image: quay.io/samzhu/alibaba-cloud-csi-operator-catalog:v0.1.0
+  image: quay.io/samzhu/alibaba-cloud-csi-operator-catalog@sha256:4057574a6222b7de55cce154de73a439de2ab8d20cbbd4eb1b9b53e30309e3eb
   displayName: Alibaba Cloud CSI Operator
   publisher: SammZhu
   updateStrategy:

@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
                  "ansible/tasks/platform_versions.yml", "ansible/tasks/platform_images.yml", "ansible/tasks/platform_digests.yml",
                  "ansible/tasks/check_disk_classes.yml", "ansible/vars/images.yml",
                  "scripts/lint-image-tags.py", "scripts/build-mirror-tarball.sh",
-                 "custom_manifests/04-csi-driver-cr.yaml"]:
+                 "custom_manifests/04-csi-driver-cr.yaml", "custom_manifests/04-csi-catalogsource.yaml"]:
         (install / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(root / name, install / name)
     os.environ.update(ANSIBLE_LOCAL_TEMP=str(base / "local"), ANSIBLE_REMOTE_TEMP=str(base / "remote"))

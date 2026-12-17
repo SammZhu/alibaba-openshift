@@ -21,7 +21,7 @@ state = dict(cluster_stack_id="cluster", mirror_stack_id="mirror", mirror_vpc_id
 def run(case):
     with tempfile.TemporaryDirectory() as td:
         work = Path(td)
-        for sub in ("playbooks", "tasks", "templates"):
+        for sub in ("playbooks", "tasks", "templates", "vars"):
             shutil.copytree(root / "ansible" / sub, work / sub)
         shutil.copy(root / "ansible/inventory.yml", work)
         for exe in ("oc", "aliyun", "cloudcli"):
@@ -47,7 +47,11 @@ def run(case):
             data["ownership"]["stack"]["platform"] = "apsara"
         tasks = []
         play = "99-teardown.yml"
-        if case in ("health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign"):
+        if case.startswith("health-"):
+            play = "platform-diagnostics.yml"
+            opts["teardown_plan_only"] = False
+            opts["csi_nas_enabled"] = case != "health-nas"
+        elif case in ("health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign"):
             play = "platform-" + {"degraded":"health", "preview":"teardown-plan", "audit":"resource-audit",
                                   "audit-mismatch":"resource-audit", "foreign":"resource-audit"}.get(case, case) + ".yml"
             opts["teardown_plan_only"] = False
@@ -84,15 +88,23 @@ def run(case):
         result = subprocess.run(["ansible-playbook", "-i", "inventory.yml", "playbooks/"+play, "-e", json.dumps(opts)],
                                 cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=160)
         assert "DO_NOT_EXPORT" not in result.stdout
-        if case == "diagnostics":
+        if case == "diagnostics" or case.startswith("health-"):
             report, = work.glob("platform-health-*.json")
             assert report.stat().st_mode & 0o777 == 0o600
             parsed = json.loads(report.read_text())
-            assert set(parsed) == {"core", "capa", "operator", "healthy", "csi", "utc"}
+            assert set(parsed) == {"core", "capa", "operator", "healthy", "csi", "utc", "ccm", "workers",
+                                   "disk", "nas", "capa_digest", "operator_digest", "ccm_digest", "ecs_ownership",
+                                   "stuck_deletions", "pending_claims", "stale_attachments"}
+            if case.startswith("health-"):
+                assert not parsed[case.split("-")[1]], parsed
+            if case == "health-workers":
+                assert parsed["pending_claims"] == parsed["stale_attachments"] == parsed["stuck_deletions"] == 1, parsed
             assert not parsed["healthy"] and "DO_NOT_EXPORT" not in report.read_text()
         successes = {"health": [], "audit": [], "preview": [], "diagnostics": [], "lifecycle": [], "mirror": [], "plan": [], "enroll": [], "online": ["scale"], "apsara": ["scale"], "offline": ["release"],
                      "smoke-disappeared": ["namespace", "release", "cleanup"],
                      "smoke-terminated": ["namespace", "delete-machine", "cleanup"]}
+        if case.startswith("health-"):
+            successes[case] = []
         log = work / "events"
         events = log.read_text().splitlines() if log.exists() else []
         assert (result.returncode == 0) == (case in successes), (case, result.stdout[-2300:])
@@ -128,7 +140,8 @@ def pagination():
 
 
 pagination()
-for scenario in sys.argv[1:] or ["health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign",
+for scenario in sys.argv[1:] or ["health-ecs_ownership", "health-workers", "health-capa_digest", "health-disk", "health-nas", "health-ccm",
+                                  "health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign",
                                   "lifecycle", "hidden", "plan", "mirror", "wrong", "denied", "outage", "reachable", "unregistered", "vpc",
                                   "bad-tag", "truncated", "replaced", "enroll", "online", "apsara", "offline",
                                   "offline-conflict", "smoke-disappeared", "smoke-terminated", "smoke-conflict"]:

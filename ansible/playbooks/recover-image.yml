@@ -1,0 +1,68 @@
+---
+- name: Reconcile one verified Apsara push after state persistence failed
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  tasks:
+    - name: Require an explicitly confirmed manifest
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - cloud_platform == 'apsara'
+          - recover_component in ['capa', 'csi', 'ccm']
+          - recover_digest is match('^sha256:[0-9a-f]{64}$')
+
+    - name: Read the existing mirror
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+
+    - name: Load the reviewed pins
+      ansible.builtin.include_vars:
+        file: ../vars/images.yml
+        name: _pins
+
+    - name: Read the private push journal
+      ansible.builtin.include_vars:
+        file: "../ali-push-{{ recover_component }}.json"
+        name: _push
+
+    - name: Match push journal against current pins, mirror and previous state
+      ansible.builtin.assert:
+        that:
+          - _push.mirror == pipeline_state.mirror_stack_id and _push.mirror | length > 0
+          - _push.ip == pipeline_state.mirror_private_ip
+          - _push.region == region and _push.name == cluster_name
+          - pipeline_state.get(_prefix ~ 'digest', '') == _push.prior
+          - _push.record.keys() | list | sort == _allowed | sort
+          - recover_component != 'ccm' or _push.record.ccm_image_digest == recover_digest
+          - _pins | deployment_digest(recover_component, _push.ip, platform_mirror_digests | default({}), 'apsara', _push.record) == recover_digest
+      vars:
+        _prefix: "{{ recover_component }}_image_built_"
+        _allowed: >-
+          {{ [_prefix ~ 'digest', _prefix ~ 'source', _prefix ~ 'sha', _prefix ~ 'tag', _prefix ~ 'base_tag', _prefix ~ 'at']
+             + (['ccm_image_digest'] if recover_component == 'ccm' else []) }}
+
+    - name: Inspect the current tag using the operator's registry login
+      ansible.builtin.command:
+        argv: [skopeo, inspect, --tls-verify=false, "docker://{{ _push.record[_prefix ~ 'source'].target_repo }}:{{ _push.record[_prefix ~ 'tag'] }}"]
+      vars:
+        _prefix: "{{ recover_component }}_image_built_"
+      changed_when: false
+      register: _current
+
+    - name: Require unchanged tag and target architecture
+      ansible.builtin.assert:
+        that:
+          - _manifest.Digest == recover_digest
+          - _manifest.Os == 'linux' and _manifest.Architecture == 'amd64'
+      vars:
+        _manifest: "{{ _current.stdout | from_json }}"
+
+    - name: Save only the revalidated component
+      ansible.builtin.include_tasks: ../tasks/save_state.yml
+      vars:
+        new_state: "{{ _push.record }}"
+
+    - name: Retire the recovered journal
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../ali-push-{{ recover_component }}.json"
+        state: absent

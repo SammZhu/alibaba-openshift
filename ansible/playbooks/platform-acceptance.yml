@@ -1,0 +1,78 @@
+---
+- name: Review local acceptance for the configured installation
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  tasks:
+    - name: Check source pins and identify the installer
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml
+
+    - name: Read installed identity and build receipts
+      ansible.builtin.include_vars:
+        file: ../state.yml
+        name: _installed
+      no_log: true
+
+    - name: Require a specific platform and explicit cleanup confirmation for promotion
+      ansible.builtin.assert:
+        that:
+          - cloud_platform in ['public', 'apsara']
+          - acceptance_run is not defined or (acceptance_cleanup_verified | default(false) | bool and not ansible_check_mode)
+
+    - name: Select the last reviewed report or a new candidate
+      ansible.builtin.set_fact:
+        _selected: "{{ acceptance_run | default(lookup('file', _pointer, errors='ignore') | default('', true)) }}"
+      vars:
+        _pointer: "{{ playbook_dir }}/../acceptance-{{ cloud_platform }}.run"
+
+    - name: Restrict the report to an operator-local run ID
+      ansible.builtin.assert:
+        that: _selected is match('^ali-reg-[a-z]{12}$') or (_selected == '' and acceptance_run is not defined)
+
+    - name: Read the original bytes and the approved summary if present
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../{{ item }}"
+      loop:
+        - "{{ _selected }}.json"
+        - "acceptance-{{ cloud_platform }}.json"
+      register: _reports
+      failed_when: false
+      when: _selected | length > 0
+      no_log: true
+
+    - name: Recompute the redacted summary from the original evidence
+      ansible.builtin.set_fact:
+        _summary: >-
+          {{ _raw | acceptance_summary(_selected, _platform_lock, cloud_platform, _installed,
+                                       platform_mirror_digests | default({}), _platform_install.stdout) }}
+      vars:
+        _raw: "{{ _reports.results[0].content | default('') }}"
+      no_log: true
+
+    - name: Refuse incomplete, stale or simulated inspection evidence
+      ansible.builtin.assert:
+        that: _summary.status == 'passed'
+      when: acceptance_run is defined
+
+    - name: Save the redacted summary after manual cleanup review
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../acceptance-{{ cloud_platform }}.json"
+        mode: '0600'
+        content: "{{ _summary | to_nice_json }}"
+      when: acceptance_run is defined
+
+    - name: Remember the private evidence locator separately
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../acceptance-{{ cloud_platform }}.run"
+        mode: '0600'
+        content: "{{ _selected }}"
+      when: acceptance_run is defined
+
+    - name: Display only current reviewed evidence or pending
+      ansible.builtin.debug:
+        msg: >-
+          {{ _summary if acceptance_run is defined or
+             (_summary.status == 'passed' and _saved == (_summary | to_nice_json | b64encode))
+             else ('' | acceptance_summary('', {}, cloud_platform, {}, {}, '')) }}
+      vars:
+        _saved: "{{ _reports.results[1].content | default('') }}"

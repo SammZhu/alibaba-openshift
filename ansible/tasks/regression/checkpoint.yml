@@ -1,0 +1,14 @@
+---
+- name: Persist the next mutation boundary on the operator
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../ali-recovery-{{ _reg_id }}.json"
+    mode: "0600"
+    content: >-
+      {{ {'run': _reg_id, 'stage': _boundary, 'cluster': _reg_cluster_id, 'stack': _reg_build.ownership.stack,
+          'installer': hostvars.local._platform_install.stdout, 'images': _reg_images,
+          'namespace': _reg_ns, 'pool': _reg_pool_uid, 'source': _reg_source,
+          'source_uid': _reg_pool.metadata.uid, 'inventory': _source_before,
+          'infra': (_reg_infra_cluster.stdout | from_json).metadata.uid,
+          'driver': _reg_owner, 'generation': _reg_generation | default(0)} | to_nice_json }}
+  delegate_to: local
+  no_log: true

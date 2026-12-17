@@ -19,22 +19,77 @@
   vars:
     _own_mode: verify
 
-- name: Read only controller deployments and the CSI singleton
+- name: Load reviewed image identities
+  ansible.builtin.include_vars:
+    file: ../vars/images.yml
+    name: _health_lock
+
+- name: Resolve manager and enabled CCM digests
+  ansible.builtin.set_fact:
+    _health_refs: >-
+      {{ _health_refs | default({}) | combine({item.key: item.repo ~ '@' ~
+         (_health_lock | deployment_digest(item.component, pipeline_state.mirror_private_ip | default(''),
+         platform_mirror_digests | default({}), cloud_platform, pipeline_state))}) }}
+  loop:
+    - {key: capa, component: capa, repo: "{{ _health_lock.capa_image_repo }}"}
+    - {key: operator, component: csi, repo: "{{ _health_lock.csi_operator_image_repo }}"}
+    - {key: ccm, component: ccm, repo: "{{ _health_lock.ccm_image_repo }}"}
+  when: item.key != 'ccm' or ccm_enabled | default(true) | bool
+
+- name: Read workload, node and storage inventory without exporting objects
   ansible.builtin.command:
-    argv: "{{ ['oc', '--kubeconfig', _own_kc, 'get'] + item + ['-o', 'json'] }}"
+    argv: "{{ ['oc', '--kubeconfig', _own_kc, 'get'] + item.args + ['--ignore-not-found', '-o', 'json'] }}"
   delegate_to: ownership_target
   loop:
-    - [deployment, capi-controller-manager, -n, capi-system]
-    - [deployment, capa-controller-manager, -n, capa-system]
-    - [deployment, alibaba-cloud-csi-operator-controller-manager, -n, alibaba-cloud-csi-operator-system]
-    - [alibabacloudcsidriver, cluster]
+    - {key: core, args: [deployment, capi-controller-manager, -n, capi-system]}
+    - {key: capa, args: [deployment, capa-controller-manager, -n, capa-system]}
+    - {key: capa_pods, args: [pods, -n, capa-system]}
+    - {key: operator, args: [deployment, alibaba-cloud-csi-operator-controller-manager, -n, alibaba-cloud-csi-operator-system]}
+    - {key: operator_pods, args: [pods, -n, alibaba-cloud-csi-operator-system]}
+    - {key: driver, args: [alibabacloudcsidriver, cluster]}
+    - {key: disk, args: [deployment, csi-disk-controller, -n, kube-system]}
+    - {key: disk_node, args: [daemonset, csi-disk-node, -n, kube-system]}
+    - {key: nas, args: [deployment, csi-nas-controller, -n, kube-system]}
+    - {key: nas_node, args: [daemonset, csi-nas-node, -n, kube-system]}
+    - {key: ccm, args: [deployment, alibaba-cloud-controller-manager, -n, alibaba-cloud-controller-manager]}
+    - {key: ccm_pods, args: [pods, -n, alibaba-cloud-controller-manager]}
+    - {key: nodes, args: [nodes]}
+    - {key: volumes, args: [pv]}
+    - {key: claims, args: [pvc, -A]}
+    - {key: attachments, args: [volumeattachments.storage.k8s.io]}
   register: _observed
   changed_when: false
   no_log: true
 
+- name: Verify registered pool, machine and cloud identities
+  no_log: true
+  block:
+    - ansible.builtin.include_tasks: ownership/live.yml
+      vars:
+        _own_ns: "{{ pipeline_state.ownership.capa.namespace | default('default') }}"
+    - ansible.builtin.assert:
+        that: _own_live | length > 0 and _own_live == pipeline_state.ownership.capa
+    - ansible.builtin.include_tasks: ownership/check.yml
+      vars:
+        _own_capa: "{{ _own_live }}"
+        _own_allow_gone: false
+    - ansible.builtin.set_fact:
+        _verified_workers: true
+  rescue:
+    - ansible.builtin.set_fact:
+        _verified_workers: false
+
 - name: Reduce observations to counts and health flags
   ansible.builtin.set_fact:
-    _summary: "{{ _observed.results | map(attribute='stdout') | map('from_json') | list | controller_health }}"
+    _summary: "{{ _observed.results | platform_health(_health_refs, _settings, _inventory, _verified_workers) }}"
+  vars:
+    _inventory: "{{ _own_objects.results | default([]) | map(attribute='stdout') | select | map('from_json') | list }}"
+    _settings:
+      seconds: "{{ platform_stale_seconds | default(1800) | int }}"
+      disk: "{{ csi_disk_enabled | default(true) | bool }}"
+      nas: "{{ nas_available | default(true) | bool and csi_nas_enabled | default(true) | bool }}"
+      ccm: "{{ ccm_enabled | default(true) | bool }}"
+      tag: "{{ _health_lock.csi_driver_tag }}"
   no_log: true
 
 - name: Show only the health summary

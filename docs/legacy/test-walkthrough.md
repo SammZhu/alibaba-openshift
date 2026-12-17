@@ -710,27 +710,10 @@ oc get nodes
 # 期望：3 个 master 节点，状态 Ready
 ```
 
-### D.2 在跳板上跑部署脚本
+### D.2 历史流程边界
 
-```sh
-# 跳板上（仓库已自动 clone）
-cd /root/openshift-alibaba/alibaba-openshift
-
-# ── 推荐：Ansible 版本 ──
-ansible-playbook ansible/playbooks/08-deploy-post-install.yml
-
-# ── 或：shell 版本（等价，已弃用但保留）──
-./scripts/05-deploy-post-install.sh
-
-# 输出应包含：
-# [✓] Connected to OpenShift X.Y.Z
-# [✓] CAPI provider deployed
-# [✓] CSI operator deployed
-# [✓] CSI driver CR applied
-```
-
-> **如果报"AlibabaCloudCSIDriver CRD never became Established"**：
-> 等 30 秒再跑一次，OLM 异步建 CRD 有延迟。
+旧跳板机部署脚本已停用。当前 split 安装从操作机按[安装指南](../../QUICKSTART.md)执行 Phase 08，需先登记安装身份。
+本页后续输出仅为旧版手动排查参考。
 
 ---
 

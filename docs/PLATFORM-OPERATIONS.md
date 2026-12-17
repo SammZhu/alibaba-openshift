@@ -15,7 +15,10 @@ ansible-playbook -i inventory.yml playbooks/platform-compatibility.yml -e cloud_
 两套平台锁定的提交相同时可以共用检出。若将来不同，分别在对应的工作目录同步。
 仅有 kubectl 时加 `-e compatibility_cli=kubectl`。CI 通过 Ansible 检出固定源码，
 从两个 config/default 渲染控制器并检查镜像、ServiceAccount 与绑定的核心权限。
-以测试参数渲染单区 Worker、CSI 和 CCM，检查托管 API 的 spec、Secret 引用和选定镜像。
+每个平台跑五组配置，覆盖单区和三区 Worker、Disk 与 NAS 同开、NAS 不可用、显式关闭 NAS 和双停用。
+与 Phase 08 共用管理器最终镜像替换任务，核对公开固定摘要和模拟 Apsara 私有摘要。
+同时验证 Worker 区域映射、CSI 与 CCM、凭据引用与 Apsara 修订号切换及回滚、手动 CatalogSource 的锁定摘要。
+三区仅验证渲染，不代表专有云支持三区实装。
 报告输出版本、提交、公开摘要及验收状态。不会运行 webhook 或查询镜像站。
 两平台的 `pending` 需要[实机记录](PLATFORM-REGRESSION.md)才能调整。
 
@@ -50,7 +53,12 @@ ansible-playbook -i inventory.yml playbooks/platform-teardown-plan.yml -e teardo
 - 健康检查面向启用了 CSI 的完整安装。检查 CAPI Core、CAPA、CSI Operator 的最新副本
   与 CSI 当前代的 Enabled、保护 finalizer 及 conditions。停用或未安装时该门禁不通过。
 - 诊断在能读取对象时即使状态异常也会生成本地 `platform-health-*.json`，权限 0600。
-  只写 UTC 时间和布尔值。读取失败时无完整报告。不要上传原始日志、状态文件或 kubeconfig。
+  仅保存 UTC 时间、布尔值与计数。登记池逐一核对目标副本、Machine、Ready Node、ProviderID 与 ECS 归属。
+  检查 Disk 和 NAS 控制器、节点插件及配置，按 CCM 开关核对部署，比较 CAPA、CSI Operator、启用的 CCM
+  的镜像引用与 Pod imageID。CAPI Core 核对副本，CSI 插件核对标签。需允许读取相关工作负载、节点、全群 PVC、
+  PV、VolumeAttachment 和云实例。默认统计超过 1800 秒的 Machine 或基础设施删除、全群 Pending PVC，
+  以及阿里云超时删除、未挂接或缺失 PV、节点的卷附件。可通过 `-e platform_stale_seconds=3600` 调整阈值。
+  巡检不清理资源。归属未证实或有异常计数时健康门禁失败。读取失败时可能无完整报告。不要上传原始日志、状态文件或 kubeconfig。
 - 资源审计核对已登记 Worker、属主链、地域、VPC 和 ECS 身份标签。按阿里云盘 PV 与
   VolumeSnapshotContent 的句柄，在配置的账号和地域逐个查询磁盘与快照。
   需要快照 API 及 DescribeInstances、DescribeDisks 和 DescribeSnapshots 权限。
@@ -68,6 +76,9 @@ ansible-playbook -i inventory.yml playbooks/platform-teardown-plan.yml -e teardo
 python3 scripts/image_provenance_test.py
 python3 scripts/platform_versions_test.py
 python3 scripts/ownership_test.py health degraded diagnostics preview audit audit-mismatch foreign
+python3 scripts/ownership_test.py health-ecs_ownership health-workers health-capa_digest health-disk health-nas health-ccm
+python3 scripts/scope_test.py interrupted error
+python3 scripts/platform_regression_test.py recover-worker recover-swapped restore-disk restore-changed
 python3 scripts/platform_regression_test.py replace-node partial next-page api-timeout mirror-drift new-cr nas
 python3 scripts/platform_versions_test.py
 ```
