@@ -1,0 +1,73 @@
+---
+- name: Load current mirror registration without trusting stale promoted variables
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../state.yml"
+    name: _peer_saved
+  no_log: true
+
+- name: Reject mismatched registration and legacy peering IDs
+  ansible.builtin.assert:
+    that:
+      - mirror_vpc_id == _peer_saved.mirror_vpc_id
+      - mirror_vpc_cidr == _peer_saved.mirror_vpc_cidr
+      - >-
+        _peer_saved.mirror_peer_receipt | default({}) | length > 0 or
+        not (_peer_saved.mirror_peer_ri_init | default('') or _peer_saved.mirror_peer_ri_accept | default(''))
+      - not _peer_deleting or mirror_stack_id == _peer_saved.mirror_stack_id
+      - _peer_deleting or _cs_stack_id == _peer_saved.mirror_stack_id
+
+- name: Resolve both VPCs and their system route tables
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, "{{ item[0] }}", --RegionId, "{{ region }}", --VpcId, "{{ item[1] }}", --profile, "{{ aliyun_profile }}"]
+  loop:
+    - [DescribeVpcs, "{{ apsara_peer_operator_vpc_id }}"]
+    - [DescribeRouteTableList, "{{ apsara_peer_operator_vpc_id }}"]
+    - [DescribeVpcs, "{{ mirror_vpc_id }}"]
+    - [DescribeRouteTableList, "{{ mirror_vpc_id }}"]
+  register: _peer_vpcs
+  changed_when: false
+
+- name: Bind topology to the selected installation
+  ansible.builtin.set_fact:
+    _peer_net: "{{ _peer_vpcs.results | peer_topology(context) }}"
+    _peer_prior: "{{ _peer_saved.mirror_peer_receipt | default({}) }}"
+    _peer_list: ["{{ cloud_cli }}", vpc, DescribeRouterInterfaces, --RegionId, "{{ region }}", --PageSize, "100", --PageNumber, "1", --profile, "{{ aliyun_profile }}"]
+  vars:
+    context:
+      stack: "{{ _peer_saved.mirror_stack_id }}"
+      platform: "{{ cloud_platform }}"
+      name: "{{ cluster_name }}"
+      region: "{{ region }}"
+      profile: "{{ aliyun_profile }}"
+      mirror_cidr: "{{ mirror_vpc_cidr }}"
+      source: "{{ apsara_peer_operator_cidr | default((_peer_vpcs.results[0].stdout | from_json).Vpcs.Vpc[0].CidrBlock, true) }}"
+
+- name: Read complete interface inventory
+  ansible.builtin.command:
+    argv: "{{ _peer_list }}"
+  register: _peer_ri_q
+  changed_when: false
+
+- name: Select only a reciprocal matching pair
+  ansible.builtin.set_fact:
+    _peer_ids: "{{ (_peer_ri_q.stdout | from_json) | peer_pair(_peer_net, _peer_prior.interfaces | default([])) }}"
+    _peer_paths:
+      - {table: "{{ _peer_net.operator.table }}", dest: "{{ _peer_net.mirror_cidr }}"}
+      - {table: "{{ _peer_net.mirror.table }}", dest: "{{ _peer_net.source }}"}
+
+- name: Reject adoption, stale receipts and unverified deletion
+  ansible.builtin.assert:
+    that:
+      - >-
+        (not _peer_deleting and not _peer_prior and not _peer_ids) or
+        (_peer_ids | length == 2 and _peer_prior.created_by_install is sameas true and
+         _peer_prior.network == _peer_net and _peer_prior.interfaces == _peer_ids and
+         _peer_saved.mirror_peer_ri_init == _peer_ids[0] and _peer_saved.mirror_peer_ri_accept == _peer_ids[1])
+    fail_msg: Unregistered or changed Apsara peering. Reconcile manually before retrying.
+
+- name: Check both exact routes before any mutation
+  ansible.builtin.include_tasks: peer_routes.yml
+
+- name: Compare immutable route IDs with the original receipt
+  ansible.builtin.assert:
+    that: _peer_route_ids == _peer_prior.routes | default([])

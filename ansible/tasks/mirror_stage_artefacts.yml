@@ -96,7 +96,7 @@
 # ── Also stage the OpenShift patch version marker ─────────────────────────────
 # Cloud-init constructs the versioned URL for oc + oc-mirror download.  The
 # previous /latest/ symlinks on mirror.openshift.com are 404 now; URLs must
-# pin to a specific patch (e.g. .../ocp/4.20.22/oc-mirror.tar.gz).
+# pin to a specific patch (e.g. .../ocp/4.20.50/oc-mirror.tar.gz).
 #
 # Three sources, in priority order:
 #   1. -e openshift_patch_version=X.Y.Z (explicit override)
@@ -135,7 +135,7 @@
         2. openshift_version (group_vars/all.yml) — '{{ openshift_version }}'
            (must be X.Y.Z to use directly)
         3. Cincinnati graph for stable-{{ openshift_version }} — empty/404
-      Set openshift_version to a specific patch in all.yml (e.g. "4.20.22"),
+      Set openshift_version to a specific patch in all.yml (e.g. "4.20.50"),
       OR run with `-e openshift_patch_version=X.Y.Z` to override.
 
 - name: Mirror — write local OpenShift patch version marker

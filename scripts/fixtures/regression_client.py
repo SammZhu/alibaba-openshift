@@ -70,7 +70,7 @@ if cmd == "get":
         assert not data["replicas"]
         sys.exit()
     if kind == "clusterversion":
-        reply(spec=dict(clusterID="target"), status=dict(desired=dict(version="4.20.22")))
+        reply(spec=dict(clusterID="target"), status=dict(desired=dict(version="4.20.50"), history=[dict(version="4.20.50", state="Completed")]))
     if kind == "deployment":
         repo = "openshift-capi-alicloud" if ns == "capa-system" else "alibaba-cloud-csi-operator"
         manager = dict(name="manager", image="quay.io/samzhu/"+repo+"@"+digest)

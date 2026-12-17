@@ -1,5 +1,11 @@
 # CAPA 与 CSI 组合实机验收
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 本轮目标为 CAPA v0.1.26 和 CSI Operator v0.1.16。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
 安装或升级完成后，分别在两个隔离集群上使用同一份 [Ansible Playbook](../ansible/playbooks/platform-regression.yml)。
 
@@ -21,7 +27,7 @@ CCM 的 08d 构建与 08e 上线需单独验收。
   保留 Phase 08 部署机的 `/root/kubeconfig` 和 `/root/.dockerconfigjson`，确保镜像站可达。
   专有云还需 08b、08c 的完整源码提交、基础标签和本地摘要。不要把公有云配置复制到专有云。
 - 运行环境需要已完成 08a、08、10、12，至少一个健康的 Phase 12 池、可用的快照 API 和磁盘后端。
-  缺省使用 `default/caworkers-a`，可在 all.yml 设置 `regression_worker_namespace` 和
+  优先使用登记的命名空间，新部署缺省为 `capa-workers/caworkers-a`，可在 all.yml 设置 `regression_worker_namespace` 和
   `regression_worker_source`。源池必须属于 `caworkers`，测试只复用其 Machine 模板配置。
 - 云端账号需要同一地域和 VPC 的 DescribeInstances 权限。部署机账号需要读取集群资源、
   操作临时 MachineDeployment、命名空间、卷、快照、Pod 和 exec，执行服务端 dry-run 及修补 CSI CR。

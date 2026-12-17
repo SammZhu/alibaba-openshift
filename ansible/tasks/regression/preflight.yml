@@ -11,6 +11,13 @@
     _reg_ocp: "{{ (_reg_version.stdout | from_json).status.desired.version }}"
     _reg_images: {}
 
+- name: Require a completed, reviewed release matching the configured pin for live acceptance
+  ansible.builtin.assert:
+    that:
+      - (_reg_version.stdout | from_json) | olm_completed
+      - _reg_ocp == openshift_version
+  when: regression_mode | default('inspect') == 'live'
+
 - name: Identify this installation before creating billable resources
   ansible.builtin.debug:
     msg: "{{ cloud_platform }} {{ _reg_cluster_id }} OCP {{ _reg_ocp }}"

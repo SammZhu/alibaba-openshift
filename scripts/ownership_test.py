@@ -63,7 +63,7 @@ def run(case):
                 opts.update(_own_ns="default")
         if case == "enroll":
             del data["ownership"]
-            opts.update(ownership_confirm_cluster="target")
+            opts.update(ownership_confirm_cluster="target", ownership_namespace="default")
             play = "platform-ownership.yml"
         if case.startswith("smoke"):
             tasks = ["ownership/smoke"]

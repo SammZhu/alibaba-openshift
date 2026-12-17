@@ -75,7 +75,6 @@ def main():
         ("ansible/playbooks/08-deploy-post-install.yml", "Create/update alibaba-creds secret for the CAPA controller (envFrom)", "_capa_secret", "alibaba-creds", "capa-system"),
         ("ansible/tasks/csi_credentials.yml", "08 — credentials Secret for the CSI driver (apsara)", "_csi_creds", "alibaba-csi-creds", "kube-system"),
         ("ansible/tasks/ccm_credentials_secret.yml", "{{ ccm_secret_caller | default('ccm') }} — credentials Secret", "_ccm_secret", "custom-ccm-creds", "alibaba-cloud-controller-manager"),
-        ("ansible/playbooks/11-capa-routeb-join.yml", "Ensure alibaba-creds secret exists", "_routeb_secret", "alibaba-creds", "capa-system"),
     ]
     with tempfile.TemporaryDirectory(prefix="credential-secrets-") as tmp:
         folder = Path(tmp)
@@ -105,7 +104,7 @@ def main():
             for extras in variants:
                 for mode in ("success", "missing", "forbidden") if index == 2 else ("success",):
                     for optional in (True, False) if mode == "missing" else (False,):
-                        values = ({"ALIBABA_CLOUD_ACCESS_KEY_ID": AK, "ALIBABA_CLOUD_ACCESS_KEY_SECRET": SK} | extras) if index in (0, 3) else {"access_key_id": AK, "access_key_secret": SK}
+                        values = ({"ALIBABA_CLOUD_ACCESS_KEY_ID": AK, "ALIBABA_CLOUD_ACCESS_KEY_SECRET": SK} | extras) if index == 0 else {"access_key_id": AK, "access_key_secret": SK}
                         # Expected fixture contains only synthetic test credentials.
                         tasks.append({"name": "Set fake oc expectation", "ansible.builtin.copy": {"dest": str(folder / "expected.json"), "content": json.dumps({secret: values}), "mode": "0600"}, "no_log": True})
                         for repetition in range(2 if mode == "success" else 1):
@@ -120,13 +119,11 @@ def main():
                             conditions = [f"{register} is {'failed' if failed else 'not failed'}"]
                             if mode == "success":
                                 conditions.append(f"'unchanged' in {register}.stdout" if repetition else f"'unchanged' not in {register}.stdout")
-                                conditions.append(f"{register}.changed == {'true' if index == 3 or repetition == 0 else 'false'}")
+                                conditions.append(f"{register}.changed == {'true' if repetition == 0 else 'false'}")
                             tasks.append({"name": "Check actual command result", "ansible.builtin.assert": {"that": conditions}, "no_log": True})
                 # State isolation between the public/apsara variants and Route B.
                 tasks.append({"name": "Clear fake Secret state", "ansible.builtin.file": {"path": str(folder / (secret + ".json")), "state": "absent"}})
             play = {"name": f"Secret path {index}", "hosts": "localhost", "connection": "local", "gather_facts": False, "vars": base_vars, "tasks": tasks}
-            if index == 3:
-                play["environment"] = "{{ cloud_env }}"
             plays.append(play)
         book = folder / "test.yml"
         book.write_text(yaml.safe_dump(plays, sort_keys=False, allow_unicode=True))
@@ -141,7 +138,7 @@ def main():
         if result.returncode:
             print(result.stdout)
             raise SystemExit(result.returncode)
-        print("PASS: four real Secret tasks; public/apsara payloads; repeat-apply change detection; optional namespace and hard failures; no argv/environment/log credential exposure")
+        print("PASS: three real Secret tasks; public/apsara payloads; repeat-apply change detection; optional namespace and hard failures; no argv/environment/log credential exposure")
 
 
 if __name__ == "__main__":

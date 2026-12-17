@@ -1,12 +1,6 @@
 # CAPA worker join — Route B (aliyun-platform RHCOS + user-data Ignition)
 
-> ⚠️ **Route B (`11-capa-routeb-join.yml`) is legacy** — superseded by the
-> declarative multi-AZ MachineDeployment pools in
-> [`12-capa-machinedeployment.yml`](../ansible/playbooks/12-capa-machinedeployment.yml)
-> ([CAPA-MULTI-AZ](CAPA-MULTI-AZ.md), [COMPONENTS-AND-ORDER](COMPONENTS-AND-ORDER.md)).
-> **Do not run `11` alongside `12`** (it adds a stray standalone worker). This page
-> is kept for the underlying join *mechanism* (boot image → Ignition → CSR →
-> providerID), which still applies to Phase 12 — not as the recommended path.
+> Historical join mechanism only. Phase 11 is disabled. Use [protected Phase 12](PLATFORM-SECURITY.md).
 
 How a CAPA-provisioned ECS becomes a **real OpenShift worker node** on Alibaba
 Cloud, the upstream-standard way — no Assisted Installer day-2.
@@ -16,9 +10,6 @@ RHCOS 9.6, CAPA `v0.1.8`).
 
 > Reusable playbooks:
 > - [`ansible/playbooks/10-prepare-worker-bootimage.yml`](../ansible/playbooks/10-prepare-worker-bootimage.yml) — build the boot image (one-time)
-> - [`ansible/playbooks/11-capa-routeb-join.yml`](../ansible/playbooks/11-capa-routeb-join.yml) — deploy CAPA + join a worker + verify
-
----
 
 ## 1. The problem
 
@@ -69,7 +60,7 @@ does **not** read cloud user-data. So Route B's one piece of real work is
                                                        ▼
                                    worker_boot_image_id = m-xxxx   → state.yml
 
-11-capa-routeb-join.yml
+12-capa-machinedeployment.yml
   AlibabaCloudCluster.spec.bootImageID = m-xxxx
   AlibabaCloudMachine (NO imageID → falls back to bootImageID)
   bootstrap secret value = worker pointer Ignition (from openshift-machine-api/worker-user-data)
@@ -118,28 +109,9 @@ is `guestfs-tools` on RHEL9). On a nested-virt-less operator run guestfish with
 
 ---
 
-## 4. Joining a worker (Phase 11)
+## 4. Joining a worker
 
-1. Deploy the CAPA build under test: CRDs → **controller** (creates the
-   `capa-system` namespace) → **webhooks** (Service + configs; service-ca mints
-   the serving cert) → `alibaba-creds` → set the controller image to the mirror
-   **digest** (air-gapped IDMS is digest-only) → rollout.
-2. **Wait for the webhook Service to have endpoints** before applying any
-   `AlibabaCloud*` object — the webhooks are `failurePolicy: Fail`, and the pod
-   crash-restarts a couple of times while service-ca mints the cert, so
-   rollout-complete alone isn't enough.
-3. Install the CAPI core CRDs if missing.
-4. Worker Ignition: `oc -n openshift-machine-api get secret worker-user-data
-   -o jsonpath='{.data.userData}' | base64 -d` → a spec-3.2 pointer config
-   (merges `https://api-int.<cluster>:22623/config/worker` + the MCS CA). Put it
-   in a Secret's `value` key and reference it as the Machine bootstrap.
-5. Apply the chain: `AlibabaCloudCluster` (with `bootImageID`,
-   `controlPlaneEndpoint`) + `AlibabaCloudMachine` (**no `imageID`** → bootImage
-   fallback) + CAPI `Cluster` + `Machine`; patch OwnerRefs.
-6. Wait for `status.instanceID`, then auto-approve node CSRs in a loop until the
-   new node is `Ready`.
-
----
+Use [Phase 12](CAPA-MULTI-AZ.md) with a dedicated client.
 
 ## 5. Live validation (2026-06-07)
 
@@ -171,16 +143,6 @@ and the webhook, P3-CAPA.7, were validated live in the same run.)
 
 ---
 
-## 7. Cost
-
-The boot image (`m-xxxx`, ~16 G image + 16 G backing snapshot) is a deliberate
-keep — reusable across reinstalls of the same OCP version. The validation worker
-ECS + node are ephemeral and swept by Phase 11's `always` cleanup. Delete the
-image + its OSS object (`rhcos-worker-aliyun.qcow2`) if you no longer need worker
-provisioning for that version.
-
----
-
 ## 8. Self-service worker join — controller-side CSR approval (B1)
 
 Route B nodes have no machine-api Machine, so OpenShift's cluster-machine-approver
@@ -201,9 +163,7 @@ never approves their kubelet CSRs — they would hang NotReady until someone ran
   logs.  The provenance is still recorded, in the approval reason.
 
 Validated live 2026-06-07: a worker joined Ready with **no manual approval** —
-both CSRs auto-approved (`reason=CAPAApprove`). 11-capa-routeb-join.yml therefore
-just waits for Ready by default (`-e routeb_manual_csr=true` restores playbook-side
-approval for older controller images).
+both CSRs auto-approved (`reason=CAPAApprove`).
 
 Two bugs this surfaced (both fixed):
 

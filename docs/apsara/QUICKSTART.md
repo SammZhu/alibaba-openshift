@@ -1,5 +1,11 @@
 # 专有云快速上手 —— 在 Apsara Stack 上从零装出一套 OpenShift
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](../PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](../PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
@@ -7,7 +13,7 @@
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
 这份文档面向**刚拿到一套专有云环境、并不熟悉 OpenShift** 的人。目标是:把仓库
-拉下来,填一个配置文件,跑一条命令,得到一套可用的集群。
+拉下来，填写配置，按阶段完成安装及凭据隔离。
 
 跑完你会得到:
 
@@ -234,11 +240,14 @@ StorageClass、13 的 `nas-rwx` 检查报 SKIP 而不是 FAIL。整条链正常�
 
 ---
 
-## 3. 跑(一条命令)
+## 3. 安装至 10，核对凭据后继续
 
 ```bash
 cd /root/alibaba-openshift/ansible
-ansible-playbook -i inventory.yml playbooks/site-apsara.yml
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=10
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+# 完成安全指南第 2 节的专用客户端创建并确认成功后，再执行下一条
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=12
 ```
 
 开跑前它会先打印这次要执行的阶段,并在几秒钟内检查配置是否完整——**配置缺项在
@@ -271,7 +280,7 @@ ansible-playbook -i inventory.yml playbooks/site-apsara.yml
 每个阶段都是幂等的,**从断掉的那个阶段接着跑**:
 
 ```bash
-ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=06
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=06 -e apsara_to=10
 ```
 
 其它两个开关:
@@ -284,7 +293,7 @@ ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=05
 ```bash
 # 只在已经独立核实 OCP、oc-mirror 和四个组件镜像均匹配时才手工跳过。
 # 常规运行让 mirror-build 自动检查 .buildinfo。
-ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e '{"apsara_skip":["mirror-build"]}'
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=10 -e '{"apsara_skip":["mirror-build"]}'
 ```
 
 阶段名就是上表第一列。想全程看进展:

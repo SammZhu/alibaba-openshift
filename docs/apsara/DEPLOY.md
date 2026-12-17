@@ -1,5 +1,11 @@
 # Deploying on Apsara Stack — operator host setup + run
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](../PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > Phase 07 records the installed OpenShift Cluster ID. Follow [registration
 > and teardown](../TEARDOWN.md) for upgrades and recovery. Use the original
 > Apsara operator and cloudcli configuration. Preview before confirming any
@@ -285,7 +291,10 @@ For a fresh installation follow [QUICKSTART.md](QUICKSTART.md). From the configu
 `ansible/` directory run
 
 ```sh
-ansible-playbook -i inventory.yml playbooks/site-apsara.yml
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=10
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+# 完成安全指南第 2 节的专用客户端创建并确认成功后，再执行下一条
+ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=12
 ```
 
 This prepares the mirror before 08b/08c. When CCM is enabled, 08d must run

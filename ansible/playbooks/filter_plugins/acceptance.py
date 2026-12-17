@@ -47,7 +47,7 @@ def summarize(raw, run, lock, platform, state, conversions, revision):
             report["mode"] == "live", report["passed"] is True, report["failed_task"] == "",
             report["run"] == run, report["platform"] == platform, report["fingerprint"] == binding,
             report["cluster"] == state["ownership"]["cluster_id"], state["ownership"]["stack"]["platform"] == platform,
-            report["ocp"] == lock["platform_ocp_baseline"], report["installer"] == revision,
+            re.fullmatch(r"4\.20\.([5-9][0-9]|[1-9][0-9]{2,})", report["ocp"]), report["installer"] == revision,
             report["images"] == images, worker["scale"] == "0-1-0", worker["source_unchanged"] is True,
             report["worker_pool_uid"], worker["node"], worker["ecs"], worker["infra_uid"],
             worker["ecs"] == report["worker_ecs"], worker["infra_uid"] == report["worker_machine_uid"],

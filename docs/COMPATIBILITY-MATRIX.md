@@ -19,7 +19,7 @@ each party's version constraint and its provenance, the misfit risks, and the
 
 The [offline combination check](PLATFORM-OPERATIONS.md) uses the two pinned
 commits, deployed CRD schemas and installer templates for public and Apsara.
-The lock records 4.20.22 as a baseline. Both acceptance records are pending.
+The unchanged image lock records 4.20.22 as historical evidence only. New installations require 4.20.50 or later in 4.20. See [security checks](PLATFORM-SECURITY.md). Both acceptance records are pending.
 
 
 [images.yml](../ansible/vars/images.yml) selects **CAPA v0.1.26** and **CSI Operator
@@ -41,7 +41,7 @@ cluster (Route B worker join, v2.8 — `node/iz0jlbqw… Ready worker v1.33.11`)
 
 | Party | Pinned version | Pinned where |
 |---|---|---|
-| **OpenShift** | **4.20.22** | `ansible/group_vars/all.yml(.example)` → `openshift_version` |
+| **OpenShift** | **4.20.50+ (4.20)** | `ansible/group_vars/all.yml(.example)` → `openshift_version` |
 | **Kubernetes** (derived) | **1.33** (`OCP 4.N → k8s 1.(N+13)`); workers seen as `v1.33.11` | follows OCP |
 | **RHCOS** | **9.6** (aliyun boot image, self-baked — Phase 10) | `10-prepare-worker-bootimage.yml` |
 | **CAPI core** | **v1.12.7** (self-bundled, offline) | `08a-capi-core.yml` → `capi_core_version` |

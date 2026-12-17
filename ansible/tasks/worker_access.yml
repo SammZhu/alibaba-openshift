@@ -1,0 +1,51 @@
+---
+- name: Select the trusted namespace for every phase of Worker management
+  ansible.builtin.set_fact:
+    _worker_ns: "{{ worker_namespace | default('capa-workers') }}"
+
+- name: Require a dedicated namespace and a protected token file on the operator
+  ansible.builtin.assert:
+    that:
+      - _worker_ns is match('^capa-workers(-[a-z0-9]([-a-z0-9]*[a-z0-9])?)?$')
+      - _worker_ns | length <= 63
+      - _worker_ns == _worker_ns | trim
+      - ns | default(_worker_ns) == _worker_ns
+      - worker_token_file | default('') is match('^/')
+      - pipeline_state.ownership.capa.namespace | default(_worker_ns) == _worker_ns
+    fail_msg: Check the registered namespace and worker_token_file. Do not migrate live pools. See docs/PLATFORM-SECURITY.md.
+
+- name: Confirm ownership and all live ECS associations
+  ansible.builtin.include_tasks: ownership/phase12.yml
+  vars:
+    ns: "{{ _worker_ns }}"
+
+- name: Inspect the private token file without following links
+  ansible.builtin.stat:
+    path: "{{ worker_token_file }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: _worker_file
+
+- name: Reject shared credentials
+  ansible.builtin.assert:
+    that:
+      - _worker_file.stat.isreg | default(false)
+      - _worker_file.stat.mode in ['0600', '0400']
+      - _worker_file.stat.uid == lookup('pipe', 'id -u') | int
+      - _worker_file.stat.nlink == 1
+      - _worker_file.stat.size > 0 and _worker_file.stat.size < 16384
+
+- name: Audit before exposing bootstrap data
+  ansible.builtin.include_tasks: security_audit.yml
+
+- name: Match the completed OpenShift release to the installation pin
+  ansible.builtin.assert:
+    that: _security_summary.passed and (_own_cv.stdout | from_json).status.desired.version == openshift_version
+
+- name: Stage scoped Worker credentials only through the verified API route
+  ansible.builtin.include_tasks: worker_credentials.yml
+  vars:
+    _w_oc: [oc, --kubeconfig, "{{ _own_kc }}"]
+    _w_id: "{{ pipeline_state.ownership.cluster_id }}"
+    _w_owner: {alibaba-openshift.io/cluster-id: "{{ _w_id }}"}

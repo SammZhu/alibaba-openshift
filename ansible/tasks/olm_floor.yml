@@ -1,0 +1,5 @@
+---
+- name: Require a reviewed OCP patch for RHSB-2026-022
+  ansible.builtin.assert:
+    that: openshift_version | default('') | olm_fixed
+    fail_msg: Pin OCP 4.20.50 or later in 4.20 and refresh the release mirror and boot image mapping. Other streams require review.

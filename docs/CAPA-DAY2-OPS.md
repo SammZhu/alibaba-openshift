@@ -15,7 +15,7 @@ Companions:
 - [COST.md](COST.md) / [TEARDOWN.md](TEARDOWN.md).
 
 Conventions used below: `oc` runs on the jump host (`KUBECONFIG=/root/kubeconfig`,
-namespace `default`); cloud checks use the `aliyun` CLI. The worker cluster name
+namespace `capa-workers`); cloud checks use the `aliyun` CLI. The worker cluster name
 is `caworkers`; pools are `caworkers-<az-key>` (one MachineDeployment per AZ).
 
 ---
@@ -96,9 +96,9 @@ the pre-existing OCP control plane as initialized.
 
 Verify:
 ```
-oc -n default get alibabacloudcontrolplane caworkers \
+oc -n capa-workers get alibabacloudcontrolplane caworkers \
   -o jsonpath='{.status.initialization.controlPlaneInitialized} {.status.externalManagedControlPlane} {.status.ready}{"\n"}'
-oc -n default get cluster caworkers \
+oc -n capa-workers get cluster caworkers \
   -o jsonpath='{.status.conditions[?(@.type=="ControlPlaneInitialized")].status}{"\n"}'
 ```
 Pass: ACP `initialized=true externalManaged=true ready=true`; Cluster
@@ -111,14 +111,14 @@ Pass: ACP `initialized=true externalManaged=true ready=true`; Cluster
 
 Each pool scales independently; replicas land in the pool's pinned AZ.
 ```
-oc -n default scale machinedeployment caworkers-b --replicas=2   # up
-oc -n default scale machinedeployment caworkers-b --replicas=1   # down
+oc -n capa-workers scale machinedeployment caworkers-b --replicas=2   # up
+oc -n capa-workers scale machinedeployment caworkers-b --replicas=1   # down
 ```
 Watch:
 ```
-oc -n default get machinedeployment -l cluster.x-k8s.io/cluster-name=caworkers \
+oc -n capa-workers get machinedeployment -l cluster.x-k8s.io/cluster-name=caworkers \
   -o custom-columns=NAME:.metadata.name,REPL:.spec.replicas,READY:.status.readyReplicas,FD:.spec.template.spec.failureDomain
-oc -n default get alibabacloudmachine \
+oc -n capa-workers get alibabacloudmachine \
   -o jsonpath='{range .items[*]}{.metadata.name} zone={.spec.zoneID} id={.status.instanceID}{"\n"}{end}'
 ```
 Pass: scale-up — new Machine `failureDomain` == the pool's AZ, ECS created there,
@@ -144,7 +144,7 @@ aliyun ecs DescribeAvailableResource --RegionId <region> \
   --DestinationResource InstanceType --ZoneId <pool-az> --InstanceChargeType PostPaid
 
 # 2) create caworkers-worker-v2 = current template with the new instanceType, then:
-oc -n default patch machinedeployment caworkers-a --type=merge \
+oc -n capa-workers patch machinedeployment caworkers-a --type=merge \
   -p '{"spec":{"template":{"spec":{"infrastructureRef":{"name":"caworkers-worker-v2"}}}}}'
 ```
 A label-only bump (`spec.template.metadata.labels`) also forces a rollout without
@@ -178,7 +178,7 @@ is rebuilt (in another AZ if the original AZ is out of capacity).
 >   remediation:
 >     triggerIf: {unhealthyLessThanOrEqualTo: 40%}
 > ```
-> Verify it stuck (not pruned): `oc -n default get machinehealthcheck caworkers-mhc -o yaml`
+> Verify it stuck (not pruned): `oc -n capa-workers get machinehealthcheck caworkers-mhc -o yaml`
 > should show `checks.unhealthyNodeConditions`; `status.remediationsAllowed`
 > reflects the cap (e.g. 40% of 4 → 1).
 
@@ -225,7 +225,7 @@ Ignition's tokenless fetch is done — so the flip can't lock out an in-flight b
 
 Verify (after a worker joins):
 ```
-oc -n default get alibabacloudmachine <name> -o jsonpath='{.status.metadataHardened}{"\n"}'
+oc -n capa-workers get alibabacloudmachine <name> -o jsonpath='{.status.metadataHardened}{"\n"}'
 aliyun ecs DescribeInstances --RegionId <region> --InstanceIds '["<i-...>"]' \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["Instances"]["Instance"][0]["MetadataOptions"])'
 ```

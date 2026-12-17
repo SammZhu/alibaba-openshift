@@ -40,7 +40,7 @@
               'platform': cloud_platform | default('public'), 'installer': _platform_install.stdout} | to_json }}
       vars:
         region: cn-test
-        ns: default
+        ns: capa-workers
         worker_vpc: vpc-test
         boot_image: m-test
         cp_host: api.example.invalid

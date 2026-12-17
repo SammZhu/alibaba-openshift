@@ -71,6 +71,7 @@ def check(data):
                 key = (spec['group']+'/'+v['name'], spec['names']['kind'])
                 schemas[key] = spec['scope'], v['schema']['openAPIV3Schema']['properties']['spec']
     workers = docs(data['workers'])
+    require(all(o['metadata']['namespace'] == 'capa-workers' for o in workers), 'Worker namespace')
     storage, = docs(data['storage'])
     require({'Cluster', 'AlibabaCloudCluster', 'AlibabaCloudMachineTemplate', 'AlibabaCloudControlPlane',
              'MachineDeployment', 'MachineHealthCheck'} == {obj['kind'] for obj in workers}, 'Worker template kinds')

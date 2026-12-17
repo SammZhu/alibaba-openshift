@@ -1,0 +1,12 @@
+---
+- name: Inspect exact destination in each system table
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DescribeRouteEntryList, --RegionId, "{{ region }}",
+           --RouteTableId, "{{ item.table }}", --DestinationCidrBlock, "{{ item.dest }}", --profile, "{{ aliyun_profile }}"]
+  loop: "{{ _peer_paths }}"
+  changed_when: false
+  register: _peer_route_q
+
+- name: Validate next hops and route identity
+  ansible.builtin.set_fact:
+    _peer_route_ids: "{{ _peer_route_q.results | peer_routes(_peer_ids) }}"

@@ -1,5 +1,11 @@
 # OpenShift on Alibaba Cloud
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
 > split 安装的 site-post、单独部署、CSI 维护和烟测都要求登记目标。直连环境必须保留安装目录的 `auth/kubeconfig`。
@@ -26,8 +32,8 @@ Supports two installation methods via the same ROS template — choose `Installa
 
 > **👉 想直接动手？**
 > - **📚 全部文档索引**：[`docs/README.md`](docs/README.md) —— 按主题分组的所有参考文档导航
-> - **全自动（推荐）**：[`ansible/README.md`](ansible/README.md) —— 一条命令端到端，~90 分钟
-> - **专有云 Apsara Stack（私有云）**：[`docs/apsara/QUICKSTART.md`](docs/apsara/QUICKSTART.md) —— 从零装出一套集群：一个配置文件 + 一条命令（`playbooks/site-apsara.yml`）
+> - **全自动（推荐）**：[`ansible/README.md`](ansible/README.md) —— 分阶段安装与只读审计
+> - **专有云 Apsara Stack（私有云）**：[`docs/apsara/QUICKSTART.md`](docs/apsara/QUICKSTART.md) —— 从零装出一套集群：分段执行，首次在 10 后配置凭据（`playbooks/site-apsara.yml`）
 > - **简要 split-flow 入口**：[`QUICKSTART.md`](QUICKSTART.md) —— 一页内跑通 + 故障排查链接
 > - **LEGACY 单栈 / 手动控制台流程**：[`QUICKSTART-LEGACY.md`](QUICKSTART-LEGACY.md) —— 手工参考，CCM 渲染使用 Ansible
 > - **手动控制台流程深度解析（LEGACY 单栈）**：[`docs/legacy/test-walkthrough.md`](docs/legacy/test-walkthrough.md) —— 每步含预期输出 + 控制台操作，仅当排查 Ansible 自动化失败时参考
@@ -204,6 +210,8 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-agent.yml
 # Prepare pinned siblings on a connected operator, or stage offline as documented.
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-sync.yml
 # Worker plane (CAPA + CSI), order 08a → 08 → 10 → 12:
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-security-audit.yml
+# 仅限已配置有效专用令牌的重跑。初装按安全指南分步执行至 10，创建客户端后再执行 12。
 ansible-playbook -i ansible/inventory.yml ansible/playbooks/site-post.yml
 
 ```

@@ -9,7 +9,7 @@
 # creates idempotently (no orphans). A MachineHealthCheck remediates failures.
 #
 # Offline-developed; VALIDATED on-cluster in the unified session. Prereqs:
-#   - CAPA controller (>= v0.1.12) already deployed (Phase 08 or 11) and Ready.
+#   - CAPA controller (>= v0.1.12) already deployed (Phase 08) and Ready.
 #   - Phase 10 produced worker_boot_image_id; cluster installed.
 #
 #   ansible-playbook -i ansible/inventory.yml ansible/playbooks/12-capa-machinedeployment.yml \
@@ -23,6 +23,7 @@
   any_errors_fatal: true
   environment: "{{ cloud_env | default({}) }}"
   gather_facts: false
+  vars_files: [../vars/images.yml]
   vars:
     # Resolved, not hardcoded: a play var beats group_vars, so pinning a
     # public-cloud type here made worker_instance_type in all.yml silently
@@ -38,6 +39,12 @@
     desired_zone_count: "{{ worker_zone_count | default(2) | int }}"
     worker_vsw_prefix: 24          # /24 per worker vSwitch
   tasks:
+    - name: Check the OLM security floor before proceeding
+      ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
+    - name: Verify the component repositories before consuming CRDs
+      ansible.builtin.include_tasks: ../tasks/platform_versions.yml
+
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
 
     - name: Resolve the deploy host (jump host, or the operator over peering)
@@ -53,8 +60,8 @@
           - api_lb_endpoint | default('') | length > 0
         fail_msg: "Need worker_boot_image_id (Phase 10), mirror_vpc_id, mirror_private_vsw_1, mirror_zone_id, api_lb_endpoint."
 
-    - name: Check ownership before changing networking or workloads
-      ansible.builtin.include_tasks: ../tasks/ownership/phase12.yml
+    - name: Verify the worker boundary and stage isolated credentials before networking
+      ansible.builtin.include_tasks: ../tasks/worker_access.yml
 
     - name: Discover a security group in the cluster VPC
       ansible.builtin.command:
@@ -62,18 +69,6 @@
                --VpcId, "{{ mirror_vpc_id }}", --PageSize, "50", --profile, "{{ aliyun_profile }}"]
       register: _sg_q
       changed_when: false
-
-    - name: Read AK/SK for alibaba-creds (env-first — cloud_env on apsara, aliyun config on public)
-      ansible.builtin.shell: |
-        set -o pipefail
-        if [ -n "${AK:-}" ] && [ -n "${SK:-}" ]; then
-          echo "$AK $SK"
-        else
-          jq -r '.profiles[] | select(.name=="{{ aliyun_profile }}") | .access_key_id + " " + .access_key_secret' ~/.aliyun/config.json
-        fi
-      register: _aksk
-      changed_when: false
-      no_log: true
 
     # ── Determine the target zones (mirror's zone first, then siblings) ─────────
     - name: Describe zones in the region
@@ -367,7 +362,7 @@
         ansible_connection: "{{ _dh_connection }}"
         ansible_user: root
         ansible_ssh_private_key_file: "{{ ssh_priv_key_file }}"
-        ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
+        ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
         groups: deploy
         md_cluster_id: "{{ pipeline_state.ownership.cluster_id }}"
         md_region: "{{ region }}"
@@ -390,16 +385,20 @@
   environment: "{{ cloud_env | default({}) }}"
   gather_facts: false
   vars:
-    ns: default
+    ns: "{{ hostvars.local._worker_ns }}"
     # Provider repo on the operator host (RHEL8); CRDs are rendered there via
     # delegate_to: local. No checkout / git pull on the jump host.
-    capi_repo: "{{ playbook_dir }}/../../../openshift-capi-alicloud"
+    capi_repo: "{{ hostvars.local._platform_sources[0].path }}"
     deploy_repo: "{{ playbook_dir }}/../.."
     kc: "--kubeconfig /root/kubeconfig"
   pre_tasks:
     - name: Check cluster identity at the point of use
       ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
   tasks:
+    - name: Reject namespace overrides at the writer
+      ansible.builtin.assert:
+        that: ns == hostvars.local._worker_ns
+
     - name: Verify the actual deployment kubeconfig before writes
       ansible.builtin.command:
         argv: [oc, --kubeconfig, /root/kubeconfig, get, clusterversion, version, -o, json]
@@ -443,17 +442,6 @@
           exit 1
         fi
       changed_when: false
-
-    # ── Worker pointer Ignition -> shared bootstrap secret ──────────────────────
-    - name: Build the worker pointer Ignition bootstrap secret
-      ansible.builtin.shell: |
-        set -euo pipefail
-        export KUBECONFIG=/root/kubeconfig
-        oc -n openshift-machine-api get secret worker-user-data -o jsonpath='{.data.userData}' \
-          | base64 -d > /tmp/worker.ign
-        oc create secret generic caworkers-bootstrap -n {{ ns }} \
-          --from-file=value=/tmp/worker.ign --dry-run=client -o yaml | oc apply -f -
-      changed_when: true
 
     # The AlibabaCloudControlPlane (external mode) needs the cluster's real k8s
     # version for the control-plane contract (spec.version). Read it from the
@@ -521,28 +509,6 @@
             CU=$(oc -n {{ ns }} get cluster caworkers -o jsonpath='{.metadata.uid}')
             oc -n {{ ns }} patch alibabacloudcluster caworkers --type=merge \
               -p "{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"cluster.x-k8s.io/v1beta2\",\"kind\":\"Cluster\",\"name\":\"caworkers\",\"uid\":\"$CU\",\"controller\":true,\"blockOwnerDeletion\":true}]}}"
-          changed_when: true
-
-        # CAPI core binds Machine.status.nodeRef by listing Nodes in the WORKLOAD
-        # cluster, which it reaches via the <cluster>-kubeconfig secret. This is a
-        # self-managed setup — the workers join THIS OCP cluster, the same one core
-        # runs in — so point the secret at our own kubeconfig. Without it core logs
-        # "connection to the workload cluster is down" / "Secret caworkers-kubeconfig
-        # not found" forever and nodeRef never binds (Machines stay Provisioned,
-        # MachineDeployments never reach readyReplicas even though the Nodes are Ready).
-        # The label is REQUIRED, not cosmetic: CAPI core's manager caches Secrets
-        # filtered by `cluster.x-k8s.io/cluster-name`, so an unlabelled kubeconfig
-        # secret is invisible to the cached client — core logs "Secret
-        # caworkers-kubeconfig not found" even though it exists, and never connects.
-        - name: Create + label caworkers-kubeconfig so CAPI core can reach the cluster (nodeRef)
-          ansible.builtin.shell: |
-            set -euo pipefail
-            export KUBECONFIG=/root/kubeconfig
-            oc -n {{ ns }} create secret generic caworkers-kubeconfig \
-              --from-file=value=/root/kubeconfig \
-              --dry-run=client -o yaml | oc apply -f -
-            oc -n {{ ns }} label secret caworkers-kubeconfig \
-              cluster.x-k8s.io/cluster-name=caworkers --overwrite
           changed_when: true
 
         - name: Wait for CAPI Cluster.status.failureDomains to be populated (spread prerequisite)
@@ -689,6 +655,7 @@
             stdin: "{{ lookup('file', deploy_repo + '/scripts/verify-capi-pools.sh') }}"
           environment:
             KUBECONFIG: /root/kubeconfig
+            NS: "{{ ns }}"
           register: _pool_verify
           changed_when: false
           failed_when: false
@@ -706,4 +673,4 @@
       ansible.builtin.include_tasks: ../tasks/ownership/record.yml
       vars:
         _own_mode: phase12
-        _own_ns: "{{ ns | default('default') }}"
+        _own_ns: "{{ _worker_ns }}"

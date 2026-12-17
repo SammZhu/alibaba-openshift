@@ -1,0 +1,51 @@
+---
+- name: Read the registered installation and verify the live cluster
+  ansible.builtin.include_tasks: security_target.yml
+
+- name: Inspect OLM and RBAC without fetching Secret objects
+  delegate_to: ownership_target
+  no_log: true
+  block:
+    - name: Read the exact cluster configuration
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", get, olmconfigs.operators.coreos.com, cluster, --ignore-not-found, -o, json]
+      changed_when: false
+      register: _olm_config
+
+    - name: Require complete cluster inventories
+      ansible.builtin.command:
+        argv: "{{ ['oc', '--kubeconfig', _own_kc, 'get', item.api, '-o', 'json'] + (['-A'] if item.namespaced else []) }}"
+      loop:
+        - {key: csv, api: clusterserviceversions.operators.coreos.com, namespaced: true}
+        - {key: sub, api: subscriptions.operators.coreos.com, namespaced: true}
+        - {key: og, api: operatorgroups.operators.coreos.com, namespaced: true}
+        - {key: crd, api: customresourcedefinitions.apiextensions.k8s.io, namespaced: false}
+        - {key: cr, api: clusterroles.rbac.authorization.k8s.io, namespaced: false}
+        - {key: role, api: roles.rbac.authorization.k8s.io, namespaced: true}
+        - {key: crb, api: clusterrolebindings.rbac.authorization.k8s.io, namespaced: false}
+        - {key: rb, api: rolebindings.rbac.authorization.k8s.io, namespaced: true}
+      changed_when: false
+      register: _olm_lists
+
+- name: Derive only counts and finding codes
+  ansible.builtin.set_fact:
+    _security_summary: >-
+      {{ (_own_cv.stdout | from_json) | platform_security(
+        _olm_config.stdout | default('{}', true) | from_json, _olm_lists.results,
+        pipeline_state.ownership.capa.namespace | default(worker_namespace | default('capa-workers'))) }}
+  no_log: true
+
+- name: Save local evidence for this check
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../security-audit.json"
+    mode: "0600"
+    content: "{{ _security_summary | combine({'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}) | to_nice_json }}"
+
+- name: Show redacted findings
+  ansible.builtin.debug:
+    var: _security_summary
+
+- name: Stop on unresolved security findings
+  ansible.builtin.assert:
+    that: _security_summary.passed or _report_only | default(false) | bool
+    fail_msg: Review docs/PLATFORM-SECURITY.md and rerun the audit after remediation.

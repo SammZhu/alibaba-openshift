@@ -17,7 +17,9 @@ base_domain:         example.local
 # preparing-for-installation back to ready without retrying.
 #
 # 04 has a hard assert that fails fast if this is channel form.
-openshift_version:   "4.20.22"
+openshift_version:   "4.20.50"
+# Reserve for platform administrators. See docs/PLATFORM-SECURITY.md before Phase 12.
+worker_namespace: "capa-workers"
 
 # ── Alibaba Cloud ────────────────────────────────────────────────────────────
 region:              cn-wulanchabu

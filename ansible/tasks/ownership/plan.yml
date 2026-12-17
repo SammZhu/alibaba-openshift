@@ -58,6 +58,12 @@
       vars:
         _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
 
+    - name: Block unregistered pools in any namespace before reclaim
+      ansible.builtin.include_tasks: discover_workers.yml
+      vars:
+        _expected_worker_ns: "{{ _own_capa.namespace | default('') }}"
+      when: not _own_offline
+
     - name: Inspect the live Phase 12 chain
       ansible.builtin.include_tasks: live.yml
       vars:
@@ -104,5 +110,6 @@
       networks: "{{ _td_networks }}"
       image_snapshots: "{{ _td_mappings }}"
       mirror_snapshot_to_delete: "{{ _td_snapshot }}"
+      peering: "{{ _td_peer }}"
       storage: "{{ _td_plan }}"
       manual_review: "Unrecorded resources, NAS access groups, orphan snapshots, disks, NAS and OSS leftovers are never swept."

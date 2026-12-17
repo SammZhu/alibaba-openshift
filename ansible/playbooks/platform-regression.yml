@@ -48,7 +48,7 @@
     _reg_oc: [oc, --kubeconfig, "{{ regression_kubeconfig | default('/root/kubeconfig') }}"]
     _reg_lock: "{{ hostvars.local._reg_versions }}"
     _reg_build: "{{ hostvars.local._reg_state }}"
-    _reg_ns: "{{ regression_worker_namespace | default('default') }}"
+    _reg_ns: "{{ regression_worker_namespace | default(_reg_build.ownership.capa.namespace | default(worker_namespace | default('capa-workers'))) }}"
     _reg_source: "{{ regression_worker_source | default('caworkers-a') }}"
     _reg_md: machinedeployments.cluster.x-k8s.io
     _reg_cr: [alibabacloudcsidriver, cluster]

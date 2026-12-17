@@ -5,6 +5,12 @@
 - name: Verify the live installation
   ansible.builtin.include_tasks: target.yml
 
+- name: Reject a silent namespace change during enrollment
+  ansible.builtin.include_tasks: discover_workers.yml
+  vars:
+    _expected_worker_ns: "{{ _own_ns }}"
+  when: _own_mode == 'enroll'
+
 - name: Inventory the selected worker namespace
   ansible.builtin.include_tasks: live.yml
 

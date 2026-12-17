@@ -88,8 +88,7 @@ order** (counterpart to `site.yml` / `site-agent.yml`, which bring up the cluste
 > needs `worker_boot_image_id` from `10`.
 >
 > Optional validation hooks (not in the deploy path): `09-capa-smoke.yml`,
-> `13-csi-smoke.yml`. `11-capa-routeb-join.yml` is the legacy single-Machine Route B
-> — **superseded by `12`; do not run both** (it adds a stray standalone worker).
+> `13-csi-smoke.yml`. Phase 11 is disabled. See [Worker credentials](PLATFORM-SECURITY.md).
 
 **If the order is wrong / a piece is missing:**
 

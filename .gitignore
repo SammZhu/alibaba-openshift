@@ -21,3 +21,5 @@ ansible/ali-reg-*.json
 /ansible/acceptance-*.json
 /ansible/ali-push-*.json
 /ansible/acceptance-*.run
+
+/ansible/security-audit.json
