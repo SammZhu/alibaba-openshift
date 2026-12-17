@@ -45,6 +45,13 @@ def run(case):
             state[key+"_image_built_sha"] = pins[key+"_apsara_sha"]
             state[key+"_image_built_digest"] = "sha256:" + "a"*64
             state[key+"_image_built_base_tag"] = pins["capa_image_tag" if key == "capa" else "csi_operator_image_tag"]
+            repo = pins["capa_image_repo" if key == "capa" else "csi_operator_image_repo"]
+            tag = state[key+"_image_built_base_tag"]
+            state[key+"_image_built_tag"] = tag+"-apsara"
+            state[key+"_image_built_source"] = dict(
+                source_repo=repo, source_tag=tag, source_digest=pins[key+"_release_digest"],
+                target_repo="192.0.2.1:8443/"+repo.split("/", 1)[1], platform="linux/amd64",
+                target_digest=pins[key+"_release_digest"])
         if case == "stale":
             state["csi_image_built_sha"] = "stale"
         (ansible / "state.yml").write_text(yaml.safe_dump(state))

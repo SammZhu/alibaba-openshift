@@ -1,0 +1,20 @@
+---
+- name: Render a connected public CCM manifest for manual installation
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/images.yml]
+  tasks:
+    - name: Require an explicit destination and a connected public cluster
+      ansible.builtin.assert:
+        that:
+          - cloud_platform | default('public') == 'public'
+          - mirror_private_ip | default('') == ''
+          - cluster_name | length > 0
+          - base_domain | length > 0
+          - ccm_output is abs
+    - ansible.builtin.include_tasks: ../tasks/ccm_provenance.yml
+    - name: Render the reviewed CCM manifest
+      ansible.builtin.template:
+        src: ../../custom_manifests/01-alibaba-ccm.yaml.j2
+        dest: "{{ ccm_output }}"
+        mode: '0600'

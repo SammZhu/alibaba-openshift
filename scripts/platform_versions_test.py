@@ -22,7 +22,7 @@ def run(*args, cwd, success=True):
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     install = base / "alibaba-openshift"
-    for name in ["ansible/playbooks/platform-versions.yml", "ansible/playbooks/propose-component.yml",
+    for name in ["ansible/playbooks/filter_plugins/image_provenance.py", "ansible/playbooks/platform-versions.yml", "ansible/playbooks/propose-component.yml",
                  "ansible/tasks/platform_versions.yml", "ansible/tasks/platform_images.yml", "ansible/tasks/platform_digests.yml",
                  "ansible/tasks/check_disk_classes.yml", "ansible/vars/images.yml",
                  "scripts/lint-image-tags.py", "scripts/build-mirror-tarball.sh",
@@ -131,8 +131,20 @@ unset ALIBABA_CSI_OPERATOR_IMAGE ALIBABA_CSI_BUNDLE_IMAGE ALIBABA_CSI_CATALOG_IM
     other = "sha256:"+"1"*64
     refs.update(mirror_private_ip="192.0.2.1", capi_provider_img=pins["capa_image_repo"]+"@"+other)
     play("digests", False, **refs)
-    play("digests", **refs, platform_mirror_digests={"capa":other})
-    play("digests", cloud_platform="apsara", **refs,
+    receipt = dict(source_repo=pins["capa_image_repo"], source_tag=pins["capa_image_tag"],
+                   source_digest=pins["capa_release_digest"], target_digest=other,
+                   target_repo="192.0.2.1:8443/samzhu/openshift-capi-alicloud", platform="linux/amd64")
+    play("digests", **refs, platform_mirror_digests={"capa":receipt})
+    original = lock.read_text()
+    for field, changed in [("capa_image_tag", "v9.9.9"), ("capa_release_digest", "sha256:"+"2"*64)]:
+        lock.write_text(yaml.safe_dump(dict(yaml.safe_load(original), **{field:changed})))
+        assert "stale mirror conversion record" in play("digests", False, **refs, platform_mirror_digests={"capa":receipt})
+    lock.write_text(original)
+    play("digests", False, **refs, platform_mirror_digests={"unknown":receipt})
+    for wrong in [other, {}, dict(receipt, platform="linux/arm64"), dict(receipt, target_repo="elsewhere"),
+                  dict(receipt, source_tag="v0.0.0"), dict(receipt, source_digest=other)]:
+        play("digests", False, **refs, platform_mirror_digests={"capa":wrong})
+    play("digests", False, cloud_platform="apsara", **refs,
          _built=dict(capa_image_built_digest=other, csi_image_built_digest=pins["csi_release_digest"]))
     play("check", **args)
     assert "Unexpected image combination" in play("check", False, capa_image_tag="v9.9.9", **args)

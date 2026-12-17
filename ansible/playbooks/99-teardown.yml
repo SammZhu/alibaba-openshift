@@ -347,21 +347,21 @@
               capa_image_built_base_tag: ''
               capa_image_built_sha: ''
               capa_image_built_digest: ''
+              capa_image_built_source: {}
               capa_image_built_at: ''
               csi_image_built_tag: ''
               csi_image_built_base_tag: ''
               csi_image_built_sha: ''
               csi_image_built_digest: ''
+              csi_image_built_source: {}
               csi_image_built_at: ''
               ccm_image_built_tag: ''
               ccm_image_built_base_tag: ''
               ccm_image_built_sha: ''
               ccm_image_built_digest: ''
+              ccm_image_built_source: {}
               ccm_image_built_at: ''
-              # The unprefixed twin of ccm_image_built_digest, read by name from
-              # custom_manifests/01-alibaba-ccm.yaml.j2 and by 07.  It has never
-              # been cleared here — predates the prefixed set, and the same
-              # stale-digest failure applies to it.
+              # Retire the compatibility alias together with its source record.
               ccm_image_digest: ''
               worker_networks: []
               mirror_snapshot_receipt: "{{ {} if delete_mirror_snapshots | bool else pipeline_state.mirror_snapshot_receipt | default({}) }}"

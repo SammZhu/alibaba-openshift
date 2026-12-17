@@ -50,11 +50,6 @@
     - name: "08b — next steps"
       ansible.builtin.debug:
         msg: |
-          {{ capa_build_tag }} is recorded in state.yml — complete 08c before 08, no tag to pass:
-            ansible-playbook playbooks/08c-build-csi-operator-image.yml
-            ansible-playbook playbooks/08-deploy-post-install.yml
-            ansible-playbook playbooks/12-capa-machinedeployment.yml
-
-          Passing it by hand is what used to go wrong: 08 needs the CSI operator
-          tag too, and a run that overrode only this one reverted the CSI
-          operator to its base image.  08 now reads both from state.
+          Recorded {{ capa_build_tag }} in state.yml. For new installs continue site-apsara.yml.
+          For upgrades complete both 08b and 08c before Phase 08 on the registered cluster.
+          See docs/apsara/DEPLOY.md for CCM rollout and acceptance.

@@ -174,6 +174,9 @@ private_subnet_cidr:  10.0.16.0/20
 private_subnet_cidr2: 10.0.32.0/20
 private_subnet_cidr3: 10.0.48.0/20
 public_subnet_cidr:   10.0.0.0/20
+# 基础镜像发生转存转换时按 docs/PLATFORM-VERSIONS.md 核对并填写六项记录。
+# platform_mirror_digests: {}
+# platform_build_offline: false  # 仅跳过 Git fetch，须预置完整提交和依赖
 mirror_private_ip:    "10.0.16.4"
 # mirror ECS 的数据盘和 Quay 初始账号。下面三项都被直接引用(没有 default)。
 mirror_data_disk_size: 200

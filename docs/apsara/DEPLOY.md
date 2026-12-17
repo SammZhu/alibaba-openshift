@@ -303,7 +303,14 @@ Phases 08b and 08c produce `v0.1.26-apsara` and `v0.1.16-apsara` respectively. V
 the private mirror and the running deployment before scaling.
 Prepare Go 1.26.12 or later and module access on the operator. Both source pins
 now match their respective releases. Rebuild both local images to record their
-base versions, full commits and mirror digests in state.yml.
+base versions, full commits and mirror digests in state.yml. Old receipts without
+the [base source record](../PLATFORM-VERSIONS.md#镜像来源与升级失效) must be rebuilt.
+With CCM enabled also rebuild 08d before reusing its digest. For a running cluster
+schedule a maintenance window for the two 08e steps below. The first scales CCM to zero.
+The builds require Git, tar, file, make, Podman with --iidfile and --digestfile,
+Skopeo, module access or a populated Go cache, and clean sibling repositories.
+Use `-e platform_build_offline=true` to skip Git fetch only. The exact commit
+must exist locally. The build detaches HEAD at that commit.
 
 ```sh
 ansible-playbook -i inventory.yml playbooks/08b-build-capa-image.yml

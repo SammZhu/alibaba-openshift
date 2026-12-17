@@ -147,6 +147,7 @@
         version: >-
           {{ (capa_apsara_sha if _op_apsara else capa_release_sha) if 'openshift-capi-alicloud' in item
              else (csi_apsara_sha if _op_apsara else csi_release_sha) if 'alibaba-cloud-csi-operator' in item
+             else ccm_apsara_sha if 'cloud-provider-alibaba-cloud' in item
              else operator_companion_repos_version | default('HEAD') }}
         update: "{{ operator_companion_repos_update | default(false) | bool }}"
       loop: "{{ operator_companion_repos | default(_op_companion_default) }}"

@@ -181,14 +181,15 @@ git clone <url-to>/openshift-capi-alicloud.git
 2. 把 `InstallConfig` 输出粘贴到 **Use saved install config**
 3. 进入 **Host discovery** 等节点上线（5–10 分钟，节点会自动跑发现 agent 上报）
 4. 给节点指派角色：3 master + N worker
-5. 上传 **Custom Manifests**（4 个文件）：
+5. 上传 **Custom Manifests**（5 个文件）：
 
    | 文件 | 来源 |
    |---|---|
    | `alibaba-ccm-config.yaml` | ROS Stack `DynamicCustomManifest` 输出 |
    | `00-ovn-mtu.yaml` | 仓库 `custom_manifests/00-ovn-mtu.yaml` |
-   | `01-alibaba-ccm.yaml` | 仓库 `custom_manifests/01-alibaba-ccm.yaml` |
-   | `03-machineconfig-providerid.yaml` | 仓库 `custom_manifests/03-machineconfig-providerid.yaml` |
+   | `01-alibaba-ccm.yaml` | 按 [README](README.md#step-2--complete-installation-in-red-hat-console) 在无镜像站配置的联网公有云环境渲染 |
+   | `03-machineconfig-providerid-master.yaml` | 仓库 `custom_manifests/03-machineconfig-providerid-master.yaml` |
+   | `03-machineconfig-providerid-worker.yaml` | 仓库 `custom_manifests/03-machineconfig-providerid-worker.yaml` |
 
 6. 点 **Start installation**，等约 45 分钟
 
@@ -209,8 +210,11 @@ EOF
 
 # 把所有 install-time manifest 拷进 openshift/
 cp custom_manifests/00-ovn-mtu.yaml install-dir/openshift/
-cp custom_manifests/01-alibaba-ccm.yaml install-dir/openshift/
-cp custom_manifests/03-machineconfig-providerid.yaml install-dir/openshift/
+# 仅限联网公有云，使用无镜像站配置的干净 inventory，替换为实际集群名和域名
+ansible-playbook -i ansible/inventory.yml ansible/playbooks/render-ccm.yml \
+  -e cluster_name=cluster1 -e base_domain=example.com -e "ccm_output=$PWD/install-dir/openshift/01-alibaba-ccm.yaml"
+cp custom_manifests/03-machineconfig-providerid-master.yaml install-dir/openshift/
+cp custom_manifests/03-machineconfig-providerid-worker.yaml install-dir/openshift/
 
 # 把 ROS 输出的 DynamicCustomManifest 写为 alibaba-ccm-config.yaml
 cat > install-dir/openshift/alibaba-ccm-config.yaml <<EOF

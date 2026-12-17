@@ -97,6 +97,11 @@ mkdir -p ~/.openshift
 read -s X && echo "$X" > ~/.openshift/offline-token && chmod 600 ~/.openshift/offline-token && unset X
 ```
 
+首次安装由 07 登记 Cluster ID。旧集群运行 site-post、维护、巡检或退役前，
+先按[入口与归属边界](../docs/PLATFORM-OPERATIONS.md)核对登记、销毁计划和人工审计范围。
+转存改变摘要时按[来源记录](../docs/PLATFORM-VERSIONS.md#镜像来源与升级失效)替换旧单值配置。
+专有云旧构建记录需重跑 08b、08c，启用 CCM 时还需 08d。
+
 ## 跑 — split 流程（推荐）
 
 ```sh

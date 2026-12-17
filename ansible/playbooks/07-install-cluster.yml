@@ -50,6 +50,7 @@
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
     - ansible.builtin.include_tasks: ../tasks/mirror_defaults.yml
+    - ansible.builtin.include_tasks: ../tasks/ccm_provenance.yml
     - ansible.builtin.include_tasks: ../tasks/assisted_token.yml
 
     - ansible.builtin.assert:

@@ -6,6 +6,11 @@
 > 安装后按[组合实机验收指南](docs/PLATFORM-REGRESSION.md)执行检查。默认只读，实测仅限隔离集群。
 > 变更不可变存储参数时请使用新类名。停用或卸载前确认 v0.1.16 已就绪，等待回收结束，保留保护 finalizer。
 
+首次安装由 07 登记 Cluster ID。旧集群运行 site-post、维护、巡检或退役前，
+先按[入口与归属边界](docs/PLATFORM-OPERATIONS.md)核对登记、销毁计划和人工审计范围。
+转存改变摘要时按[来源记录](docs/PLATFORM-VERSIONS.md#镜像来源与升级失效)替换旧单值配置。
+专有云旧构建记录需重跑 08b、08c，启用 CCM 时还需 08d。
+
 从零部署一套 OpenShift 集群到阿里云，**端到端约 90 分钟**，全程 Ansible
 驱动。包含 CCM、（可选）私有 mirror、（post-install）CSI / CAPA。
 

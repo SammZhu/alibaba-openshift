@@ -54,11 +54,36 @@ site-post 在 08a 前检查两个同级仓库，独立运行 08 也会检查。
 重建两张镜像，旧的短 SHA 记录不足以通过检查。08 核对 state.yml 的基础版本、
 完整提交和私有镜像摘要。公有云直连使用正式摘要，镜像站默认也需匹配。
 `mirror-build.yml` 传入五个发布摘要并在 .buildinfo 校验，04 缺失补拉使用相同来源。
-若转存重写清单，先独立复核来源、配置和层，再将经核对的目标摘要按组件名写入
-`group_vars/all.yml` 中的 `platform_mirror_digests` 映射。键为 capa、csi、ccm，
-值为完整 sha256 摘要。仅填写发生转换的项，每次升级重新核对并移除旧记录。
-08 检查 CAPA 和 CSI，CCM 按指定摘要渲染。独立 OLM 使用前另核对 Bundle 和 Catalog。
-Apsara 使用 08b、08c、08d 写入 state.yml 的构建记录，禁止用公共摘要代替重建结果。
+
+## 镜像来源与升级失效
+
+默认不配置 `platform_mirror_digests`。若转存改变清单，先独立核对源和目标的
+linux/amd64 manifest、配置和层，保留复核证据。在 `ansible/group_vars/all.yml`
+中只填写转换过的组件（capa、csi、ccm）。以下示例须替换目标地址与目标摘要。
+
+```yaml
+platform_mirror_digests:
+  capa:
+    source_repo: quay.io/samzhu/openshift-capi-alicloud
+    source_tag: v0.1.26
+    source_digest: sha256:63e637b83b3261de9ac0b88503f4f814fa56b11c93029cd9eae72de63b98994f
+    target_repo: 192.0.2.10:8443/samzhu/openshift-capi-alicloud
+    target_digest: "sha256:<实际目标清单的64位小写十六进制摘要>"
+    platform: linux/amd64
+```
+
+目标仓库为 `mirror_private_ip:8443/原仓库路径`，CCM 路径为 `acs/cloud-controller-manager`。
+旧单值、缺项、错架构、源版本或摘要变化、目标仓库变化均会阻断使用。重新复核后替换或移除旧记录。
+配置记录是操作员复核的输入，无法自动证明两个清单等价。08 和组合验收核对镜像站
+CAPA、CSI 实际标签解析结果，06a、07、08e 用核准摘要渲染 CCM。独立 OLM 另核对 Bundle 和 Catalog。
+
+Apsara 的上述记录只选择基础镜像。08b、08c、08d 从干净仓库按完整 SHA 导出受控文件，
+以 `仓库@摘要` 构建，按本次推送回执的摘要回读 linux/amd64 清单。
+`state.yml` 的 `*_image_built_source` 记录同样六项基础来源，另存源码 SHA、构建标签、
+最终摘要和时间。推送后校验失败时先核对镜像站，标签可能已经移动，本机记录仍为旧值。
+禁止手填。升级旧记录、切换镜像站、变更源码或基础摘要后重跑相应构建。
+启用 CCM 时，首次安装须在 06a 前完成 08d，已有集群按[专有云指南](apsara/DEPLOY.md)
+安排 08e 的停机与复核。构建不会替换运行中的组件。
 CCM v2.14.0 的公开摘要、驱动和镜像站六个 sidecar 标签、Core 与 OCP 基线也记录在 images.yml。
 [双平台兼容性检查与巡检](PLATFORM-OPERATIONS.md)说明离线检查边界。
 保留上次的镜像内容和摘要，单靠标签无法回滚被覆盖的镜像。

@@ -90,7 +90,10 @@ ansible-playbook -i inventory.yml playbooks/00a-prepare-operator.yml \
   -e cloud_platform=apsara -e "operator_proxy=${PROXY:-}"
 ```
 
-08b 和 08c 需要 Go 1.26.12 或更新版本，请确认工具链和模块可用。
+08b、08c、08d 使用 Go 1.26.12 或更新版本。准备好模块缓存或代理、tar、file、make、
+Podman 和 Skopeo。按[构建说明](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)
+准备三个干净的同级仓库，含 CCM fork。旧版单摘要配置和旧构建记录需要按
+[镜像来源指南](../PLATFORM-VERSIONS.md#镜像来源与升级失效)重新复核、构建。
 这一步可以反复跑,已经做好的会自动跳过。填好 `all.yml` 之后就不用再带 `-e` 了,
 它会自己从配置里读。
 
@@ -374,7 +377,7 @@ ansible-playbook -i inventory.yml playbooks/99-teardown.yml \
 
 **OSS 镜像内容和 mirror 数据盘快照会保留。** 常规重建保留 mirror-build 步骤，
 由它核对 OCP 补丁版本、oc-mirror 次版本和组件镜像。旧包缺少记录时会重建。
-快照按 OCP 版本选择，恢复后仍需执行 04 补齐组件。升级时请按[专有云操作指南](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)重建两张私有镜像。
+快照按 OCP 版本选择，恢复后仍需执行 04 补齐组件。升级时请按[专有云操作指南](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster)重建 CAPA 和 CSI，启用 CCM 时还要重建 08d 并安排 08e 维护窗口。
 
 CloudDns PrivateZone 可能与其他 VPC 共用，99 会保留区域并记录 ID。
 在拆除镜像栈前，按[专有云操作指南](DEPLOY.md)核对绑定和共享使用方。

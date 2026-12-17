@@ -383,8 +383,8 @@ sudo git config --global --add safe.directory <parent>/openshift-capi-alicloud
 sudo git config --global --add safe.directory <parent>/alibaba-cloud-csi-operator
 ```
 
-This is a prerequisite of the layout, not a workaround for one task. `08b` and
-`08c` fetch and check out inside the sibling repos, so they hit the same wall —
+This is a prerequisite of the layout, not a workaround for one task. `08b`, `08c` and
+`08d` fetch and check out inside the sibling repos, so they hit the same wall —
 and later, where the cause is further from the symptom.
 
 The failure it produces first is the least obvious one. `go build` stamps
@@ -397,7 +397,10 @@ error obtaining VCS status: exit status 128
 
 after the module downloads have already succeeded — which reads as a Go problem.
 00a now passes `-buildvcs=false` for its own two tools, but that does not cover
-the git operations in 08b/08c.
+the git operations in 08b/08c/08d. The CCM sibling must contain the
+[reviewed fork commit](https://github.com/SammZhu/cloud-provider-alibaba-cloud/commit/2d9b5dc04b7c050e8cb321c698f78464640d9484).
+`platform-sync.yml` manages CAPA and CSI only. Stage the CCM fork separately
+or use 00a. See [offline build prerequisites](DEPLOY.md#4b-upgrade-an-existing-apsara-cluster).
 
 ## What does not travel between environments
 

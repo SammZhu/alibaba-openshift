@@ -26,11 +26,7 @@
 #
 # Usage:
 #   ansible-playbook playbooks/08d-build-ccm-image.yml
-#   Builds ccm_build_ref, which defaults to apsara-response-shapes.  Unlike the
-#   other two this stays a branch: the repo is a fork of an upstream project,
-#   whose master tracks upstream and should not carry these patches.
-#   then just run 08e — the tag is recorded in state.yml and read back from
-#   there, so there is nothing to pass by hand.
+#   Use the reviewed CCM commit in vars/images.yml.
 - name: Build the Alibaba CCM image on the operator, push to the mirror
   hosts: local
   gather_facts: false
@@ -38,7 +34,7 @@
     - "{{ playbook_dir }}/../vars/images.yml"
   vars:
     ccm_repo: "{{ playbook_dir }}/../../../cloud-provider-alibaba-cloud"
-    ccm_build_ref: "apsara-response-shapes"   # a fork of an upstream project: master tracks upstream
+    ccm_build_ref: "{{ ccm_apsara_sha }}"
     ccm_base_tag: "{{ ccm_image_tag }}"
     ccm_build_tag: "{{ ccm_image_tag }}-apsara"
     ccm_mirror_repo: "{{ ccm_image_mirror_repo | default('acs/cloud-controller-manager') }}"
@@ -66,36 +62,10 @@
         # would trade a working deployment for a permission error.
         bi_image_user: ""
 
-    # Persist it so 07 can render the manifest with a digest reference long
-    # before there is a cluster to ask.
-    # bi_state_prefix above already records ccm_image_built_{tag,base_tag,sha,
-    # digest,at}.  This second write keeps the older, unprefixed key alive
-    # because the manifest template reads it by that name
-    # (custom_manifests/01-alibaba-ccm.yaml.j2), as does 07 when it renders the
-    # CCM into install-config.  Same value, kept for the readers that predate
-    # the prefixed set.
-    - name: "08d — record the digest in state (legacy key the manifest reads)"
-      ansible.builtin.include_tasks: ../tasks/save_state.yml
-      vars:
-        new_state:
-          ccm_image_digest: "{{ bi_digest }}"
-
     - name: "08d — next steps"
       ansible.builtin.debug:
         msg: |
-          Built {{ ccm_build_tag }}.  The CCM is NOT deployed by this play.
-
-          It is applied from custom_manifests/01-alibaba-ccm.yaml.j2, which is
-          rendered into the agent ISO at install time — so on an existing
-          cluster it has to be rendered and applied by hand:
-
-            ansible-playbook playbooks/07-install-cluster.yml --tags render
-            oc apply -f <output_dir>/rendered/01-alibaba-ccm.yaml
-
-          Deploy it at replicas=0 first and confirm the environment variables
-          landed, before scaling to 1.  The CCM's node controller resolves nodes
-          by providerID; whether it deletes a Node it cannot find in the cloud
-          was not established from the binary, and this cluster's nodes are
-          real.  Take a backup first:
-
-            oc get nodes -o yaml > nodes-backup.yaml
+          Recorded {{ ccm_build_tag }}. New installs consume it during ISO preparation.
+          On an enrolled cluster, schedule downtime and stage the CCM at zero replicas:
+            ansible-playbook -i inventory.yml playbooks/08e-deploy-ccm.yml -e ccm_scale_up=false
+          Confirm endpoints, credentials and Node provider IDs before enabling it.
