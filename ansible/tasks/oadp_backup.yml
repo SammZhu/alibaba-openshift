@@ -1,0 +1,45 @@
+---
+- name: Verify the effective writer at the point of credential use
+  ansible.builtin.include_tasks: ownership/writer.yml
+
+- name: Recheck the completed plan and installed API on the write route
+  ansible.builtin.include_tasks: oadp_ready.yml
+  vars:
+    _oadp_target: "{{ inventory_hostname }}"
+    _oadp_kc: "{{ kubeconfig_file }}"
+
+- name: Require both backup keys or neither
+  ansible.builtin.assert:
+    that: (oadp_oss_access_key_id | default('') | length > 0) == (oadp_oss_access_key_secret | default('') | length > 0)
+  no_log: true
+
+- name: Apply OADP OSS credentials Secret (rendered via stdin, never on disk)
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+  args:
+    stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/05-oadp-oss-credentials.yaml.j2') }}"
+  register: oadp_creds
+  changed_when: "'unchanged' not in oadp_creds.stdout"
+  no_log: true
+  when:
+    - oadp_oss_access_key_id | default('') | length > 0
+
+- name: Apply DataProtectionApplication (rendered from oadp_* vars)
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
+  args:
+    stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/05-oadp-dpa.yaml.j2') }}"
+  register: oadp_dpa
+  changed_when: "'unchanged' not in oadp_dpa.stdout"
+  when:
+    - oadp_oss_access_key_id | default('') | length > 0
+
+- name: OADP operator verified without backup credentials (subscription only)
+  ansible.builtin.debug:
+    msg: >
+      OADP operator verified but oadp_oss_access_key_id is empty — skipped the
+      cloud-credentials Secret and DataProtectionApplication. Set
+      oadp_oss_access_key_id and oadp_oss_access_key_secret (dedicated backup RAM user) and re-run
+      08 to finish the backup wiring.
+  when:
+    - oadp_oss_access_key_id | default('') | length == 0

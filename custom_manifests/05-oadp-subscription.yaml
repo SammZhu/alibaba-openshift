@@ -1,17 +1,5 @@
----
-# OADP (OpenShift API for Data Protection) Operator — OLM Subscription
-#
-# OADP wraps Velero and provides the DataProtectionApplication CRD.
-# We use it here for backup/restore of Kubernetes resources and PV data
-# to Alibaba Cloud OSS (S3-compatible API).
-#
-# Prerequisites:
-#   - openshift-adp namespace (created by OperatorGroup below)
-#   - OSS bucket and AK/SK secret (see 05-oadp-oss-credentials.yaml)
-#
-# After this subscription is installed, apply:
-#   05-oadp-oss-credentials.yaml   — OSS access credentials
-#   05-oadp-dpa.yaml               — DataProtectionApplication CR
+# Input for platform-oadp.yml prepare. Never approve an InstallPlan automatically.
+# Phase 08 separately verifies readiness before backup credentials are sent.
 ---
 apiVersion: v1
 kind: Namespace
@@ -41,4 +29,4 @@ spec:
   name: redhat-oadp-operator
   source: redhat-operators
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Automatic
+  installPlanApproval: Manual

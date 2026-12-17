@@ -2,8 +2,9 @@
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
-> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
-> 按指南创建专用服务账号后执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。08 会复查安全基线，避免 CSI 重复部署。
+> 若启用 OADP，请在 08 前准备订阅、人工批准计划并验证安装。
+> 完成 10 后按指南创建专用服务账号，再执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml` 检查期限和权限。
 > 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
@@ -78,10 +79,12 @@ v0.1.0 or CSI-driver version tags as operator version overrides. Controller
 Secrets are serialized to oc apply stdin with no_log, never interpolated into
 shell arguments. Do not copy earlier --from-literal examples for automation.
 
-Phase 08 also handles OADP when oadp_enabled is configured, using the subscription,
-credentials and DPA templates. Provide the bucket, endpoint and credentials in
-configuration; do not apply placeholder credential YAML from old guides.
-The default post-install scope depends on those feature flags.
+Phase 08 always checks the security baseline and refuses a second CSI manager.
+For optional OADP, [prepare the manual subscription](PLATFORM-SECURITY.md) with
+`platform-oadp.yml` before Phase 08. An administrator reviews and approves the
+InstallPlan. Run the same playbook without prepare to verify installation.
+Phase 08 rechecks plan identity, CSV and API readiness before applying paired
+backup credentials and the DPA. Leave both keys blank for verification only.
 
 ## Check after installation
 

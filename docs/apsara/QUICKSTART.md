@@ -2,8 +2,9 @@
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](../PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
-> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
-> 按指南创建专用服务账号后执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。08 会复查安全基线，避免 CSI 重复部署。
+> 若启用 OADP，请在 08 前准备订阅、人工批准计划并验证安装。
+> 完成 10 后按指南创建专用服务账号，再执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml` 检查期限和权限。
 > 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
@@ -243,6 +244,10 @@ StorageClass、13 的 `nas-rwx` 检查报 SKIP 而不是 FAIL。整条链正常�
 ---
 
 ## 3. 安装至 10，核对凭据后继续
+
+下例默认关闭 OADP。需要 OADP 时先用 `-e apsara_to=07` 停在 07，
+完成[订阅准备与人工审批](../PLATFORM-SECURITY.md)后用
+`ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_from=08a -e apsara_to=10` 继续。
 
 ```bash
 cd /root/alibaba-openshift/ansible

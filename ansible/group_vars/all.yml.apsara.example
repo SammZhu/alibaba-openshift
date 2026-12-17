@@ -29,6 +29,10 @@ base_domain:         example.local     # ← 必填。集群域名后缀;专有�
 # ⚠ 必须钉到补丁版本 X.Y.Z,不能写 "4.20"。写成频道形式时 mirror 是按某个具体
 # 补丁版本构建的,而装机侧会解析成「最新」,两边错开的症状是节点拉不到镜像。
 openshift_version:   "4.20.50"
+# 可选 OADP 需可用的 redhat-operators、人工审批和兼容的 OSS 端点。
+# 先按 docs/PLATFORM-SECURITY.md 准备订阅，核查 all.yml.example 中的备份参数。
+oadp_enabled: false
+oadp_channel: stable-1.4
 # Reserve for platform administrators. See docs/PLATFORM-SECURITY.md before Phase 12.
 worker_namespace: "capa-workers"
 # Timer is opt-in. These integer windows apply to both manual and scheduled checks.

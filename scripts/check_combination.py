@@ -105,6 +105,11 @@ def check(data):
     require(revisions == ([case['revision']] if platform=='apsara' else []), 'Credential revision')
     catalog, = docs((ROOT/'custom_manifests/04-csi-catalogsource.yaml').read_text())
     subscription, = docs((ROOT/'custom_manifests/04-csi-subscription.yaml').read_text())
+    group, = docs((ROOT/'custom_manifests/04-csi-operatorgroup.yaml').read_text())
+    require(subscription['spec']['installPlanApproval']=='Manual'
+            and group['metadata']['namespace']==subscription['metadata']['namespace']
+            and group['spec']['targetNamespaces']==[subscription['metadata']['namespace']]
+            and not group['spec'].get('selector'), 'Review standalone OLM scope and approval')
     require(catalog['spec']['image'] == lock['csi_operator_image_repo']+'-catalog@'+lock['csi_catalog_release_digest']
             and subscription['spec']['source']==catalog['metadata']['name']
             and subscription['spec']['sourceNamespace']==catalog['metadata']['namespace']

@@ -1,6 +1,6 @@
 ---
-# Subscription — instructs OLM to install and keep the operator updated.
-# Referencing the CatalogSource above; OLM will create an InstallPlan automatically.
+# Standalone example only. Do not combine with Phase 08 direct management.
+# Referencing the CatalogSource above; review each pending InstallPlan before approval.
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -11,4 +11,4 @@ spec:
   name: alibaba-cloud-csi-operator
   source: alibaba-cloud-csi-catalog
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Automatic
+  installPlanApproval: Manual
