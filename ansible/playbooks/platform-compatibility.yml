@@ -49,7 +49,7 @@
           - {zone: cn-test-a, vsw: vsw-a, key: a}
           - {zone: cn-test-b, vsw: vsw-b, key: b}
           - {zone: cn-test-c, vsw: vsw-c, key: c}
-        worker_zones: "{{ _zones[:item.zones] }}"
+        worker_zones: "{{ [_zones[0]] if item.zones == 1 else _zones }}"
         csi_disk_enabled: "{{ item.disk }}"
         csi_nas_enabled: "{{ item.nas }}"
         nas_available: "{{ item.available }}"
