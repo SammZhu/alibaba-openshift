@@ -1,0 +1,12 @@
+---
+- name: Read only the selected API server and CA from the installation
+  ansible.builtin.command:
+    argv: "{{ ['oc', '--kubeconfig', _own_kc] + ['config', 'view', '--minify', '--raw', '--flatten', '-o', 'jsonpath-as-json={.clusters[0].cluster}'] }}"
+  delegate_to: ownership_target
+  register: _w_endpoint
+  changed_when: false
+
+- name: Pin the API address and CA for this run
+  ansible.builtin.set_fact:
+    _worker_api: "{{ _w_endpoint.stdout | from_json | first }}"
+  no_log: true

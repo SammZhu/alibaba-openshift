@@ -6,6 +6,10 @@
 
 ## 操作前先确认归属
 
+如已启用 Worker 续期，在原安装的 `ansible/` 目录执行
+`ansible-playbook -i inventory.yml playbooks/platform-worker-timer.yml -e worker_timer_action=disable`。
+暂停其他调度器，确认没有在途轮换。见[凭据指南](PLATFORM-SECURITY.md)。
+
 以下命令从仓库根目录执行，使用安装时的操作机、配置、云账号、地域和受保护的
 `ansible/state.yml`。适用于公有云和 Apsara 的 split 部署。先备份数据，暂停自动扩缩、
 修复和并发部署，核对计费资源。不要上传状态文件、kubeconfig 或原始日志。

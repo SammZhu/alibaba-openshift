@@ -1,0 +1,52 @@
+---
+- name: Check the registered infrastructure without requiring idle pools
+  ansible.builtin.command:
+    argv: "{{ _w_oc + item + ['-o', 'json'] }}"
+  delegate_to: ownership_target
+  changed_when: false
+  register: _worker_context
+  loop:
+    - [get, namespace, "{{ _worker_ns }}"]
+    - [-n, "{{ _worker_ns }}", get, alibabacloudcluster, caworkers]
+    - [-n, "{{ _worker_ns }}", get, clusters.cluster.x-k8s.io, caworkers]
+
+- name: Verify namespace, registered UID and CAPI controller chain
+  ansible.builtin.assert:
+    that:
+      - ns_obj.metadata.annotations['alibaba-openshift.io/cluster-id'] == _w_id
+      - ns_obj.status.phase == 'Active' and ns_obj.metadata.deletionTimestamp is not defined
+      - infra.metadata.deletionTimestamp is not defined and parent.metadata.deletionTimestamp is not defined
+      - infra.metadata.uid == pipeline_state.ownership.capa.uid and infra.metadata.uid | length > 0
+      - infra.metadata.namespace == parent.metadata.namespace == _worker_ns
+      - infra.metadata.name == parent.metadata.name == 'caworkers'
+      - parent.spec.infrastructureRef.kind == 'AlibabaCloudCluster' and parent.spec.infrastructureRef.name == 'caworkers'
+      - controllers | length == 1 and controllers[0].kind == 'Cluster' and controllers[0].uid == parent.metadata.uid
+      - infra.spec.region == region and infra.spec.vpcID | default(mirror_vpc_id) == mirror_vpc_id
+      - infra.spec.controlPlaneEndpoint.host == api_lb_endpoint
+  vars:
+    ns_obj: "{{ _worker_context.results[0].stdout | from_json }}"
+    infra: "{{ _worker_context.results[1].stdout | from_json }}"
+    parent: "{{ _worker_context.results[2].stdout | from_json }}"
+    controllers: "{{ infra.metadata.ownerReferences | selectattr('controller', 'defined') | selectattr('controller') | list }}"
+
+- name: Inspect only the live Worker management credential
+  no_log: true
+  block:
+    - name: Read the named Secret once for compare and swap
+      ansible.builtin.command:
+        argv: "{{ _w_oc + ['-n', _worker_ns, 'get', 'secret', 'caworkers-kubeconfig', '-o', 'json'] }}"
+      delegate_to: ownership_target
+      register: _worker_read
+      changed_when: false
+
+    - name: Check ownership and pin the credential to the installed API
+      ansible.builtin.set_fact:
+        _current_secret: "{{ _worker_read.stdout | from_json }}"
+        _client_token: "{{ _worker_read.stdout | from_json | worker_current(_worker_ns, _w_id, _worker_api) }}"
+
+    - name: Require independent confirmation before changing the Secret
+      ansible.builtin.assert:
+        that: _action == 'inspect' or _current_secret.metadata.uid == worker_confirm_secret
+
+- name: Validate the installed client
+  ansible.builtin.include_tasks: worker_validate.yml

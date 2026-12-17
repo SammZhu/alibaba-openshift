@@ -1,0 +1,17 @@
+---
+- name: Build a credential-free status for this invocation
+  ansible.builtin.set_fact:
+    _client_status: >-
+      {{ {'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'), 'action': _action,
+          'updated': _worker_updated | default(false)}
+          | combine({'state': 'failed'} if _client_failed | default(false) else _life) }}
+
+- name: Save the current result for monitoring
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../worker-client-status.json"
+    mode: "0600"
+    content: "{{ _client_status | to_nice_json }}"
+
+- name: Print only expiry and action status
+  ansible.builtin.debug:
+    var: _client_status

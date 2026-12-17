@@ -1,0 +1,19 @@
+---
+- name: Validate a single credential without exposing the request or response
+  no_log: true
+  block:
+    - name: Reconstruct a trusted configuration and classify the lifetime
+      ansible.builtin.set_fact:
+        _w_config: "{{ _client_token | worker_config(_worker_api) }}"
+        _life: "{{ _client_token | worker_lifetime(_worker_sa_uid, _warn | int, _renew | int) }}"
+
+    - name: Require live identity, necessary grants and explicit denials
+      ansible.builtin.command:
+        argv: "{{ ['oc', '--kubeconfig=/dev/stdin'] + item.args }}"
+        stdin: "{{ _w_config | to_json }}"
+      delegate_to: ownership_target
+      loop: "{{ _worker_ns | worker_permissions }}"
+      when: _life.state != 'expired'
+      register: _w_auth
+      changed_when: false
+      failed_when: _w_auth.stdout | trim != item.expected or _w_auth.rc != (1 if item.expected == 'no' else 0)

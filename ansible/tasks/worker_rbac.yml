@@ -1,0 +1,20 @@
+---
+- name: Verify the reviewed client and bindings before token issuance
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, get, "{{ item.kind }}", "{{ item.metadata.name }}", -o, json]
+  delegate_to: ownership_target
+  loop: "{{ _worker_rbac }}"
+  register: _client_object
+  changed_when: false
+  failed_when: >-
+    _client_object.rc != 0 or (_client_object.stdout | from_json).metadata.deletionTimestamp is defined or
+    (item.kind == 'ServiceAccount' and ((_client_object.stdout | from_json).automountServiceAccountToken is not sameas false or
+     not (_client_object.stdout | from_json).metadata.uid | default(''))) or
+    (item.kind == 'ClusterRole' and ((_client_object.stdout | from_json).aggregationRule is defined or
+     (_client_object.stdout | from_json).rules != item.rules)) or
+    (item.kind == 'ClusterRoleBinding' and
+    ((_client_object.stdout | from_json).subjects != item.subjects or (_client_object.stdout | from_json).roleRef != item.roleRef))
+
+- name: Bind token claims to the live ServiceAccount UID
+  ansible.builtin.set_fact:
+    _worker_sa_uid: "{{ (_client_object.results[0].stdout | from_json).metadata.uid }}"

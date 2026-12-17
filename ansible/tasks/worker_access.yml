@@ -10,7 +10,7 @@
       - _worker_ns | length <= 63
       - _worker_ns == _worker_ns | trim
       - ns | default(_worker_ns) == _worker_ns
-      - worker_token_file | default('') is match('^/')
+      - pipeline_state.ownership.capa | default({}) | length > 0 or worker_token_file | default('') is match('^/')
       - pipeline_state.ownership.capa.namespace | default(_worker_ns) == _worker_ns
     fail_msg: Check the registered namespace and worker_token_file. Do not migrate live pools. See docs/PLATFORM-SECURITY.md.
 
@@ -26,8 +26,10 @@
     get_checksum: false
     get_mime: false
   register: _worker_file
+  when: not pipeline_state.ownership.capa | default({})
 
 - name: Reject shared credentials
+  when: not pipeline_state.ownership.capa | default({})
   ansible.builtin.assert:
     that:
       - _worker_file.stat.isreg | default(false)
@@ -42,6 +44,17 @@
 - name: Match the completed OpenShift release to the installation pin
   ansible.builtin.assert:
     that: _security_summary.passed and (_own_cv.stdout | from_json).status.desired.version == openshift_version
+
+- name: Check Worker client policy
+  ansible.builtin.include_tasks: worker_policy.yml
+
+- name: Verify live client permissions before using a token
+  ansible.builtin.include_tasks: worker_rbac.yml
+  vars:
+    _worker_rbac: "{{ lookup('file', playbook_dir ~ '/../../custom_manifests/worker-client-rbac.yaml') | from_yaml_all | list }}"
+
+- name: Load the verified endpoint
+  ansible.builtin.include_tasks: worker_endpoint.yml
 
 - name: Stage scoped Worker credentials only through the verified API route
   ansible.builtin.include_tasks: worker_credentials.yml

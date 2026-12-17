@@ -3,7 +3,9 @@
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
-> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 按指南创建专用服务账号后执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml` 检查期限和权限。
+> 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
 
 > Existing installations must [register their verified identity](TEARDOWN.md)

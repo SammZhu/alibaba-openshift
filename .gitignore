@@ -23,3 +23,4 @@ ansible/ali-reg-*.json
 /ansible/acceptance-*.run
 
 /ansible/security-audit.json
+/ansible/worker-client-status.json

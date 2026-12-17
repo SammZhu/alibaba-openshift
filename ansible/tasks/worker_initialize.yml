@@ -1,0 +1,57 @@
+---
+- name: Require a private token destination outside the repository
+  ansible.builtin.stat:
+    path: "{{ worker_token_file }}"
+    follow: false
+    get_mime: false
+    get_checksum: false
+  register: _destination
+
+- name: Refuse any overwrite of existing files
+  ansible.builtin.assert:
+    that:
+      - not _destination.stat.exists
+      - not (worker_token_file | realpath).startswith((playbook_dir ~ '/../..') | realpath)
+
+- name: Refuse name collisions before creating any binding
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, get, "{{ item.kind }}", "{{ item.metadata.name }}", --ignore-not-found, -o, name]
+  delegate_to: ownership_target
+  loop: "{{ _worker_rbac }}"
+  register: _before_client
+  when: worker_client_action == 'create'
+  changed_when: false
+  failed_when: _before_client.rc != 0 or _before_client.stdout | trim != ''
+
+- name: Ensure the destination directory is private and owned by the operator
+  ansible.builtin.stat:
+    path: "{{ worker_token_file | dirname }}"
+    follow: false
+  register: _client_dir
+  failed_when: >-
+    not _client_dir.stat.isdir | default(false) or _client_dir.stat.mode != '0700' or
+    _client_dir.stat.uid != lookup('pipe', 'id -u') | int
+
+- name: Initialize the dedicated identity only on first use
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
+    stdin: "{{ _worker_rbac[0] | to_json }}"
+  delegate_to: ownership_target
+  when: worker_client_action == 'create'
+  changed_when: true
+
+- name: Create the reviewed Worker role before granting access
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
+    stdin: "{{ _worker_rbac[1] | to_json }}"
+  delegate_to: ownership_target
+  when: worker_client_action == 'create'
+  changed_when: true
+
+- name: Bind the dedicated client after both successful creates
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
+    stdin: "{{ _worker_rbac[2] | to_json }}"
+  delegate_to: ownership_target
+  when: worker_client_action == 'create'
+  changed_when: true

@@ -1,0 +1,14 @@
+---
+- name: Select rolling expiry thresholds
+  ansible.builtin.set_fact:
+    _warn: "{{ worker_warn_before_seconds | default(1800) }}"
+    _renew: "{{ worker_renew_before_seconds | default(900) }}"
+
+- name: Require reviewed timing and a dedicated namespace
+  ansible.builtin.assert:
+    that:
+      - _worker_ns is match('^capa-workers(-[a-z0-9]([-a-z0-9]*[a-z0-9])?)?$')
+      - _worker_ns | length <= 63 and _worker_ns == _worker_ns | trim
+      - _warn | string is match('^[0-9]+$') and _renew | string is match('^[0-9]+$')
+      - 300 <= _renew | int < _warn | int <= 43200
+      - not pipeline_state.pending_ros_delete | default({})

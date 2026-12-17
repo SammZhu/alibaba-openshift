@@ -1,119 +1,77 @@
 ---
-- name: Prepare or rotate the dedicated Worker management client
+- name: Audit, initialize or renew the dedicated Worker management client
   hosts: local
   gather_facts: false
   any_errors_fatal: true
-  environment: "{{ cloud_env | default({}) }}"
   vars:
+    _action: "{{ worker_client_action | default('inspect') }}"
     _worker_rbac: "{{ lookup('file', playbook_dir ~ '/../../custom_manifests/worker-client-rbac.yaml') | from_yaml_all | list }}"
+    _w_oc: [oc, --kubeconfig, "{{ _own_kc }}"]
+    _w_id: "{{ pipeline_state.ownership.cluster_id }}"
   tasks:
-    - name: Verify security and installation identity first
-      ansible.builtin.include_tasks: ../tasks/security_audit.yml
+    - name: Select the Worker namespace
+      ansible.builtin.set_fact:
+        _worker_ns: "{{ worker_namespace | default('capa-workers') }}"
 
-    - name: Require a clean audit before issuing credentials
-      ansible.builtin.assert:
-        that: _security_summary.passed
-
-    - name: Require explicit operation and the independently confirmed cluster ID
+    - name: Refuse unsafe client operations
       ansible.builtin.assert:
         that:
-          - worker_client_action | default('') in ['create', 'rotate']
-          - worker_confirm_cluster | default('') == pipeline_state.ownership.cluster_id
-          - worker_token_file | default('') is match('^/')
-          - (_own_cv.stdout | from_json).status.desired.version == openshift_version
-          - worker_token_file not in [_own_kc, '/root/kubeconfig', output_dir | default('') ~ '/auth/kubeconfig']
-        fail_msg: Review docs/PLATFORM-SECURITY.md and choose a dedicated private file.
+          - _action in ['inspect', 'create', 'renew', 'rotate']
+          - not ansible_check_mode
 
-    - name: Require a private token destination outside the repository
-      ansible.builtin.stat:
-        path: "{{ worker_token_file }}"
-        follow: false
-        get_mime: false
-        get_checksum: false
-      register: _destination
+    - name: Check the registered client and publish a redacted status
+      block:
+        - name: Verify security and installation identity first
+          ansible.builtin.include_tasks: ../tasks/security_audit.yml
 
-    - name: Refuse any overwrite of existing files
+        - name: Require the registered cluster and reviewed operating conditions
+          ansible.builtin.assert:
+            that:
+              - _security_summary.passed
+              - (_own_cv.stdout | from_json).status.desired.version == openshift_version
+              - _action == 'inspect' or worker_confirm_cluster | default('') == _w_id
+              - not pipeline_state.pending_ros_delete | default({})
+              - _action not in ['create', 'rotate'] or worker_token_file | default('') is match('^/')
+              - _action != 'create' or not pipeline_state.ownership.capa | default({})
+              - _action == 'create' or pipeline_state.ownership.capa.namespace == _worker_ns
+              - _action not in ['rotate', 'renew'] or worker_confirm_secret | default('') | length > 0
+            fail_msg: Review docs/PLATFORM-SECURITY.md and confirm installation and Secret identities.
+
+        - name: Validate namespace and time windows
+          ansible.builtin.include_tasks: ../tasks/worker_policy.yml
+
+        - name: Initialize or check a fresh manual destination
+          ansible.builtin.include_tasks: ../tasks/worker_initialize.yml
+          when: _action in ['create', 'rotate']
+
+        - name: Verify the client role, account and binding
+          ansible.builtin.include_tasks: ../tasks/worker_rbac.yml
+
+        - name: Verify the current endpoint
+          ansible.builtin.include_tasks: ../tasks/worker_endpoint.yml
+
+        - name: Inspect the registered Worker kubeconfig
+          ansible.builtin.include_tasks: ../tasks/worker_inspect.yml
+          when: _action != 'create'
+
+        - name: Issue a new client when explicitly requested or due
+          ansible.builtin.include_tasks: ../tasks/worker_issue.yml
+          when: _action in ['create', 'rotate'] or (_action == 'renew' and _life.state == 'due')
+
+        - name: Save an expiry report without credentials
+          ansible.builtin.include_tasks: ../tasks/worker_status.yml
+
+      rescue:
+        - name: Replace stale success with a failed report
+          ansible.builtin.include_tasks: ../tasks/worker_status.yml
+          vars:
+            _client_failed: true
+
+        - name: Stop without retrying writes
+          ansible.builtin.fail:
+            msg: Worker client check failed. Verify the active Secret and permissions before retrying.
+
+    - name: Signal expiry or approaching expiry to monitoring
       ansible.builtin.assert:
-        that:
-          - not _destination.stat.exists
-          - not (worker_token_file | realpath).startswith((playbook_dir ~ '/../..') | realpath)
-
-    - name: Refuse name collisions before creating any binding
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, get, "{{ item.kind }}", "{{ item.metadata.name }}", --ignore-not-found, -o, name]
-      delegate_to: ownership_target
-      loop: "{{ _worker_rbac }}"
-      register: _before_client
-      when: worker_client_action == 'create'
-      changed_when: false
-      failed_when: _before_client.rc != 0 or _before_client.stdout | trim != ''
-
-    - name: Ensure the destination directory is private and owned by the operator
-      ansible.builtin.stat:
-        path: "{{ worker_token_file | dirname }}"
-        follow: false
-      register: _client_dir
-      failed_when: >-
-        not _client_dir.stat.isdir | default(false) or _client_dir.stat.mode != '0700' or
-        _client_dir.stat.uid != lookup('pipe', 'id -u') | int
-
-    - name: Initialize the dedicated identity only on first use
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
-        stdin: "{{ _worker_rbac[0] | to_json }}"
-      delegate_to: ownership_target
-      when: worker_client_action == 'create'
-      changed_when: true
-
-    - name: Create the reviewed Worker role before granting access
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
-        stdin: "{{ _worker_rbac[1] | to_json }}"
-      delegate_to: ownership_target
-      when: worker_client_action == 'create'
-      changed_when: true
-
-    - name: Bind the dedicated client after both successful creates
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
-        stdin: "{{ _worker_rbac[2] | to_json }}"
-      delegate_to: ownership_target
-      when: worker_client_action == 'create'
-      changed_when: true
-
-    - name: Verify the reviewed client and bindings before token issuance
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, get, "{{ item.kind }}", "{{ item.metadata.name }}", -o, json]
-      delegate_to: ownership_target
-      loop: "{{ _worker_rbac }}"
-      register: _client_object
-      changed_when: false
-      failed_when: >-
-        _client_object.rc != 0 or
-        (item.kind == 'ServiceAccount' and (_client_object.stdout | from_json).automountServiceAccountToken != false) or
-        (item.kind == 'ClusterRole' and (_client_object.stdout | from_json).rules != item.rules) or
-        (item.kind == 'ClusterRoleBinding' and
-        ((_client_object.stdout | from_json).subjects != item.subjects or (_client_object.stdout | from_json).roleRef != item.roleRef))
-
-    - name: Request a bounded service account token on the verified cluster
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, create, token, caworkers-client, --duration=24h]
-      delegate_to: ownership_target
-      no_log: true
-      register: _issued
-      changed_when: true
-      failed_when: _issued.rc != 0 or _issued.stdout is not match('^[A-Za-z0-9_.-]+$')
-
-    - name: Protect the new token on the operator
-      ansible.builtin.copy:
-        content: "{{ _issued.stdout }}"
-        dest: "{{ worker_token_file }}"
-        force: false
-        mode: "0600"
-      no_log: true
-      register: _stored
-      failed_when: not _stored.changed
-
-    - name: Refresh credentials without reconciling pools on rotation
-      ansible.builtin.include_tasks: ../tasks/worker_access.yml
-      when: worker_client_action == 'rotate'
+        that: _life.state == 'healthy'
+        fail_msg: Worker token expiry warning. Review worker-client-status.json and the renewal timer.
