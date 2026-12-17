@@ -1,5 +1,11 @@
 # Ansible 自动化（推荐路径）
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](../docs/PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > v0.1.26 在创建实例前保存归属，删除前交叉核对实例 ID、UID 标签和网络。
 > split 安装的 site-post、单独部署、CSI 维护和烟测都要求登记目标。直连环境必须保留安装目录的 `auth/kubeconfig`。
@@ -68,7 +74,7 @@ ansible/
 │   │  ── 辅助 ────────────────────────────────────────────────
 │   ├── mirror-rebuild.yml              # 仅刷新 mirror 镜像内容（不动 cluster；与 04 重跑等价）
 │   ├── site.yml                        # 端到端跑 Phase 00→07（08 需手动在跳板跑）
-│   └── site-apsara.yml                 # 专有云一键入口：helper 准备→mirror→装机→worker→验收
+│   └── site-apsara.yml                 # 专有云分段入口：helper 准备→mirror→装机→worker→验收
 │                                       #   见 docs/apsara/QUICKSTART.md
 ├── state.yml                           # 流水线状态（gitignored，自动生成）
 └── README.md
@@ -129,6 +135,8 @@ ansible-playbook playbooks/06-create-cluster-stack.yml
 ansible-playbook playbooks/07-install-cluster.yml
 
 # 留在操作机，完整 worker 平面（08a → 08 → 10 → 12）：
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+# 仅限已配置有效专用令牌的重跑。初装按安全指南分步执行至 10，创建客户端后再执行 12。
 ansible-playbook -i inventory.yml playbooks/site-post.yml
 
 # split 集群先核对归属和只读计划，确认备份后再交互销毁，保留 mirror

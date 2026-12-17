@@ -18,6 +18,9 @@
   gather_facts: false
   vars_files: [../vars/images.yml]
   tasks:
+    - name: Check the OLM security floor before proceeding
+      ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
     - name: Require DNS-safe suffixes for CSI migration
       ansible.builtin.assert:
         that:
@@ -27,6 +30,15 @@
     - name: Check platform pins before standalone deployment
       ansible.builtin.include_tasks: ../tasks/platform_versions.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
+
+    - name: Gate the optional OLM installation before any deployment writes
+      ansible.builtin.include_tasks: ../tasks/security_audit.yml
+      when: oadp_enabled | default(false) | bool
+
+    - name: Require clean findings for OADP
+      ansible.builtin.assert:
+        that: _security_summary.passed
+      when: oadp_enabled | default(false) | bool
 
     - name: Resolve the deploy host (jump host, or the operator over peering)
       ansible.builtin.include_tasks: ../tasks/deploy_host.yml

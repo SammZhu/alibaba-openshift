@@ -13,7 +13,7 @@
 # Override via env: KUBECONFIG, NS, CLUSTER.
 set -uo pipefail
 export KUBECONFIG="${KUBECONFIG:-/root/kubeconfig}"
-NS="${NS:-default}"
+NS="${NS:-capa-workers}"
 CLUSTER="${CLUSTER:-caworkers}"
 OC=(oc --kubeconfig "${KUBECONFIG}")
 

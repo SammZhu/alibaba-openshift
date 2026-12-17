@@ -17,7 +17,11 @@ base_domain:         example.local
 # preparing-for-installation back to ready without retrying.
 #
 # 04 has a hard assert that fails fast if this is channel form.
-openshift_version:   "4.20.22"
+openshift_version:   "4.20.50"
+# Reserve for platform administrators. See docs/PLATFORM-SECURITY.md before Phase 12.
+worker_namespace: "capa-workers"
+# Set before client creation. Choose a new path for every rotation.
+# worker_token_file: "{{ lookup('env', 'HOME') }}/.alibaba-openshift/worker-01.token"
 
 # ── Alibaba Cloud ────────────────────────────────────────────────────────────
 region:              cn-wulanchabu

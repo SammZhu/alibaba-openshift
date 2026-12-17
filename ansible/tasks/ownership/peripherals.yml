@@ -56,3 +56,24 @@
   vars:
     _snap: "{{ pipeline_state.mirror_snapshot_receipt }}"
     _td_execute: false
+
+- name: Reset peering for this plan
+  ansible.builtin.set_fact:
+    _td_peer: {}
+
+- name: Require verified ownership before including the mirror VPC
+  when:
+    - teardown_target != 'cluster'
+    - >-
+      pipeline_state.mirror_peer_receipt | default({}) | length > 0 or
+      pipeline_state.mirror_peer_ri_init | default('') | length > 0 or pipeline_state.mirror_peer_ri_accept | default('') | length > 0 or
+      (cloud_platform == 'apsara' and not existing_vpc_id | default('') and apsara_peer_operator_vpc_id | default('') | length > 0)
+  block:
+    - name: Verify peering on the current cloud
+      ansible.builtin.include_tasks: ../peer_inventory.yml
+      vars:
+        _peer_deleting: true
+
+    - name: Include the exact receipt in confirmation
+      ansible.builtin.set_fact:
+        _td_peer: "{{ _peer_prior }}"

@@ -10,7 +10,8 @@
 #
 # 用法(填好 group_vars/all.yml 之后):
 #
-#   ansible-playbook -i inventory.yml playbooks/site-apsara.yml
+#   ansible-playbook -i inventory.yml playbooks/site-apsara.yml -e apsara_to=10
+#   按 docs/PLATFORM-SECURITY.md 创建专用客户端后从 12 恢复。
 #
 # 断在哪一步就从哪一步续跑(每个 playbook 都是幂等的):
 #
@@ -53,6 +54,9 @@
   hosts: local
   gather_facts: false
   tasks:
+    - name: Check the OLM security floor before proceeding
+      ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
     # 先验阶段名。apsara_phases_selected 里用的是 list.index(),名字写错时
     # Jinja 抛的是 ValueError,错误信息里看不出是哪个变量写错了。
     - name: "site-apsara — apsara_from / apsara_to 必须是已知阶段名"
@@ -159,7 +163,7 @@
         that: (openshift_version | default('')) is match('^[0-9]+\\.[0-9]+\\.[0-9]+$')
         fail_msg: >-
           openshift_version={{ openshift_version | default('(未设置)') }} —— 必须是
-          X.Y.Z(例如 4.20.22),不能是 "4.20" 这种频道形式。
+          X.Y.Z(例如 4.20.50),不能是 "4.20" 这种频道形式。
         quiet: true
 
     # 菜单 = bootimage/provenance/*.yaml,按 **minor** 校验,不按 z。

@@ -167,6 +167,8 @@ if kind == "alibabacloudmachine/smoke-test-worker":
         md["deletionTimestamp"] = "now"
     out(metadata=md, spec=dict(providerID=provider),
         status=dict(instanceID=iid, instanceState="Running", failureReason="InstanceDisappeared" if gone else ""))
+if kind == "alibabacloudclusters.infrastructure.cluster.x-k8s.io":
+    out(metadata={}, items=[dict(metadata=dict(name="caworkers",namespace=ns))])
 if kind == "crd" or "name" in args:
     print(kind)
     sys.exit(0)

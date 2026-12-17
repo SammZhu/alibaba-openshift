@@ -1,5 +1,11 @@
 # QUICKSTART — split flow (recommended)
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](docs/PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
@@ -84,6 +90,8 @@ ansible-playbook playbooks/site-agent.yml     # Phase 00 → 07（ABI 变体）
 
 ```sh
 ansible-playbook -i inventory.yml playbooks/platform-sync.yml
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+# 仅限已配置有效专用令牌的重跑。初装按安全指南分步执行至 10，创建客户端后再执行 12。
 ansible-playbook -i inventory.yml playbooks/site-post.yml
 ```
 

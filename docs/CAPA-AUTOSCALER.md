@@ -60,7 +60,7 @@ ansible-playbook -i ansible/inventory.yml ansible/playbooks/12-capa-machinedeplo
 Confirm the controller populated capacity (needs the provider build with the
 template controller, v0.1.22+):
 ```
-oc -n default get alibabacloudmachinetemplate caworkers-worker -o jsonpath='{.status.capacity}'
+oc -n capa-workers get alibabacloudmachinetemplate caworkers-worker -o jsonpath='{.status.capacity}'
 # {"cpu":"4","ephemeral-storage":"40Gi","memory":"16Gi","pods":"110"}
 ```
 
@@ -172,7 +172,7 @@ spec:
             - --cloud-provider=clusterapi
             # Auto-discover every MachineDeployment of this cluster that carries the
             # min/max annotations, in the namespace the CAPI resources live in.
-            - --node-group-auto-discovery=clusterapi:namespace=default,clusterName=caworkers
+            - --node-group-auto-discovery=clusterapi:namespace=capa-workers,clusterName=caworkers
             - --scale-down-enabled=true
             - --scale-down-delay-after-add=10m
             - --scale-down-unneeded-time=10m
@@ -185,15 +185,15 @@ spec:
 ```
 
 Adjust `--node-group-auto-discovery` `namespace=`/`clusterName=` to where your
-MachineDeployments live (the live default is namespace `default`, cluster
+MachineDeployments live (the new default is namespace `capa-workers`, cluster
 `caworkers`). For explicit pools instead of auto-discovery, use one
-`--nodes=MIN:MAX:default/caworkers-a` per pool.
+`--nodes=MIN:MAX:capa-workers/caworkers-a` per pool.
 
 ## Verify
 
 ```
 oc -n cluster-autoscaler logs deploy/cluster-autoscaler | grep -iE "clusterapi|node group|scale"
-oc -n default get machinedeployment -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas,READY:.status.readyReplicas
+oc -n capa-workers get machinedeployment -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas,READY:.status.readyReplicas
 # Create unschedulable demand and watch a pool scale up:
 oc create deployment hog --image=registry.k8s.io/pause:3.9 --replicas=20
 oc patch deployment hog --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/resources","value":{"requests":{"cpu":"1"}}}]'

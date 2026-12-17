@@ -30,10 +30,5 @@
 #                            NAS RWX volume shared across two Pods. Clean up on success.
 #                            Preserve failures for inspection. The "live tier" of the storage test pyramid
 #                            (unit → kind-smoke → e2e → LIVE; #32-34).
-#   11-capa-routeb-join.yml  single hand-crafted Route B Machine. NOTE: Phase 12
-#                            SUPERSEDES this (declarative pools) — running both
-#                            provisions an extra standalone worker. Use 11 only as
-#                            a one-off Route B validation, not alongside 12.
 # - ansible.builtin.import_playbook: 09-capa-smoke.yml
 # - ansible.builtin.import_playbook: 13-csi-smoke.yml
-# - ansible.builtin.import_playbook: 11-capa-routeb-join.yml

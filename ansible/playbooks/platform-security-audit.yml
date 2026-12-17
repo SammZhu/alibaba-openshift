@@ -1,0 +1,9 @@
+---
+- name: Inspect OLM Classic and RBAC on the registered installation without cluster writes
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Verify identity and collect security evidence
+      ansible.builtin.include_tasks: ../tasks/security_audit.yml
+      vars:
+        _report_only: "{{ security_report_only | default(false) | bool }}"

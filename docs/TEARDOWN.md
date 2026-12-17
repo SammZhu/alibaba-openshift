@@ -16,7 +16,7 @@
 2. 旧安装缺少记录，或同一池中的 Worker 经正常替换、扩缩后，从独立安装记录或控制台
    核对目标 OpenShift ID、栈、端点和池。不要从当前待验证的 kubeconfig 自动取值，
    也不要填 Assisted 的 `cluster_id`。确认无误后执行下列登记命令。它读集群和云端，
-   仅写本机状态。非默认命名空间加 `-e ownership_namespace=实际名称`。
+   仅写本机状态。新装默认 `capa-workers`。旧池必须指定原命名空间，例如 `-e ownership_namespace=default`。
 
 ```bash
 read -r -p 'Verified OpenShift Cluster ID: ' TARGET_ID
@@ -245,3 +245,14 @@ mirror tarball、版本标记和本地构建目录另行管理。确认保留策
 仅在确认请求未生效、栈仍完好且登记信息一致时，人工复核后将该字段改为 `{}` 并重新预览原目标。
 删除进行中等待完成。已删除、失败或只完成部分清理时，保留记录，独立核销残留及状态后再解除阻断。
 不要靠更换目标、删除整个状态文件或按同名资源重建记录继续。此保护不提供自动重放或云端回滚。
+
+## Apsara 专有云对等连接
+
+03 只为本次创建并回读一致的两个接口与两条路由写入 mirror_peer_receipt。
+保持原账号、地域、profile、栈和两个 VPC 配置。预览 mirror 或 both 时按创建记录
+复核系统表、CIDR、互指关系、接口和路由 ID、下一跳。需要 DescribeVpcs、DescribeRouteTableList、
+DescribeRouterInterfaces、DescribeRouteEntryList 和按 RouteEntryId 删除的能力。
+单页不完整、旧 ID 无记录、返回结构不同、同名或替换对象都要停下核查。
+执行前再次复核，删除后确认接口消失。仅退役 cluster 保留连接。
+操作中断时保存原始状态，逐项核对云端操作记录、剩余 ID 和依赖关系，交由网络管理员处理。
+禁止补写虚假创建记录或用删除栈绕过保护。未在真实专有云验证接口兼容性。

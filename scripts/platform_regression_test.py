@@ -60,7 +60,7 @@ def run(case):
             path = work / cli
             path.write_text("#!" + sys.executable + "\n" + (root / "scripts/fixtures/regression_client.py").read_text())
             path.chmod(0o700)
-        opts = dict(cloud_platform=platform, cloud_cli="cloudcli" if platform == "apsara" else "aliyun",
+        opts = dict(openshift_version="4.20.50", regression_worker_namespace="default", cloud_platform=platform, cloud_cli="cloudcli" if platform == "apsara" else "aliyun",
                     cloud_env={"CLOUD_PLATFORM": platform, "ENDPOINT_ECS": "example.invalid"},
                     region="test", cluster_name="demo", aliyun_profile="test", ssh_priv_key_file="/unused",
                     ansible_connection="local", regression_delay=0, regression_retries=1,

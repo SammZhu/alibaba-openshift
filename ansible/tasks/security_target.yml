@@ -1,0 +1,20 @@
+---
+- name: Load the registered installation without displaying state
+  ansible.builtin.include_vars:
+    file: ../state.yml
+    name: pipeline_state
+  no_log: true
+
+- name: Select only routing and ownership fields
+  ansible.builtin.set_fact:
+    cluster_stack_id: "{{ pipeline_state.cluster_stack_id }}"
+    mirror_stack_id: "{{ pipeline_state.mirror_stack_id }}"
+    mirror_vpc_id: "{{ pipeline_state.mirror_vpc_id }}"
+    api_lb_endpoint: "{{ pipeline_state.api_lb_endpoint }}"
+    jump_host_ip: "{{ pipeline_state.jump_host_ip | default('') }}"
+  no_log: true
+
+- name: Check live identity against registration before inspection
+  ansible.builtin.include_tasks: ownership/target.yml
+  vars:
+    _own_mode: verify

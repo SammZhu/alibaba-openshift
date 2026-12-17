@@ -12,4 +12,4 @@
       ansible.builtin.include_tasks: ../tasks/ownership/record.yml
       vars:
         _own_mode: enroll
-        _own_ns: "{{ ownership_namespace | default('default') }}"
+        _own_ns: "{{ ownership_namespace | default(worker_namespace | default('capa-workers')) }}"

@@ -74,6 +74,9 @@
     capi_core_prestaged_tar: ""
     _capi_core_tar: "{{ (capi_core_prestaged_tar | default('')) or ('/tmp/capi-core-' ~ capi_core_tag ~ '.tar') }}"
   tasks:
+    - name: Check the OLM security floor before post-install
+      ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
 
     - name: Resolve the deploy host (jump host, or the operator over peering)

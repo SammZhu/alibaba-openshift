@@ -6,6 +6,9 @@
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - name: Check the OLM security floor before proceeding
+      ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
     - name: Verify required CLI tools are installed
       ansible.builtin.command: "{{ item }} --version"
       changed_when: false

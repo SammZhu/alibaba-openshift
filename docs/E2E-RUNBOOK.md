@@ -1,5 +1,11 @@
 # End-to-End Install Runbook
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > **当前组合为 CAPA v0.1.26 和 CSI Operator v0.1.16**，CSI 插件仍为 v1.35.3。
 > 部署前按[操作指南](PLATFORM-VERSIONS.md)准备两个固定版本的同级仓库。
 > 在 `ansible/` 目录用 `ansible-playbook -i inventory.yml playbooks/platform-versions.yml` 离线核对。
@@ -148,7 +154,7 @@ fields:
 ```
 cluster_name:        aliocp1
 base_domain:         example.local
-openshift_version:   "4.20.22"       # pin X.Y.Z, NOT channel
+openshift_version:   "4.20.50"       # pin X.Y.Z, NOT channel
 region:              cn-wulanchabu
 zone:                cn-wulanchabu-a
 zone2:               cn-wulanchabu-b
@@ -404,7 +410,7 @@ in-place ReplaceSystemDisk kept ENI/MAC/IP.
 
 ### 4b.4 Worker plane
 
-Same as AI: run `site-post.yml` (order `08a → 08 → 10 → 12`) — see
+With an existing worker client, run `site-post.yml` (order `08a → 08 → 10 → 12`) — see
 [COMPONENTS-AND-ORDER](COMPONENTS-AND-ORDER.md#3-deployment-order-and-why) and
 [POST-INSTALL](POST-INSTALL.md).
 
@@ -604,6 +610,6 @@ only after reviewing cluster-wide storage reclamation and worker IDs.
 
 ## Maintenance and upgrades
 
-The post-install entry point is `ansible-playbook -i inventory.yml playbooks/site-post.yml`
+For an existing installation with a valid worker client, the post-install entry point is `ansible-playbook -i inventory.yml playbooks/site-post.yml`
 from the operator's ansible/ directory, not 08 alone from a new SSH session.
 See [CAPI-UPGRADES](CAPI-UPGRADES.md) before changing CAPI/OCP versions.

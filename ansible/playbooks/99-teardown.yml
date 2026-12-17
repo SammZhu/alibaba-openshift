@@ -95,14 +95,14 @@
 
     - name: Save the confirmed resource selection for comparison
       ansible.builtin.set_fact:
-        _td_confirmed: "{{ [_td_plan, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort] }}"
+        _td_confirmed: "{{ [_td_plan, _td_peer, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort] }}"
 
     - name: Verify the same stacks, cloud objects and cluster after confirmation
       ansible.builtin.include_tasks: ../tasks/ownership/plan.yml
 
     - name: Require the confirmed inventory to remain unchanged
       ansible.builtin.assert:
-        that: _td_confirmed == [_td_plan, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort]
+        that: _td_confirmed == [_td_plan, _td_peer, _td_networks, _td_mappings, _td_snapshot, _own_capa, _own_present | sort]
 
     - name: Reclaim confirmed Kubernetes resources through their controllers
       ansible.builtin.include_tasks: ../tasks/ownership/reclaim.yml
@@ -294,10 +294,10 @@
         # apsara: tear down the mirror<->operator VPC peering BEFORE DeleteStack —
         # the Router Interface blocks VPC deletion (DependencyViolation.RouteInterface),
         # and route entries referencing an RI block RI deletion.  No-op on public
-        # cloud / when no peering was recorded (task self-gates on mirror_peer_ri_init).
+        # cloud / when no peering was recorded.
         - name: (apsara) unpeer mirror VPC from the operator VPC
           ansible.builtin.include_tasks: ../tasks/apsara_unpeer_vpc.yml
-          when: (cloud_platform | default('public')) == 'apsara'
+          when: _td_peer | length > 0
 
         - name: Record the exact mirror deletion before submitting it
           ansible.builtin.include_tasks: ../tasks/save_state.yml
@@ -396,6 +396,13 @@
               worker_networks: []
               mirror_snapshot_receipt: "{{ {} if delete_mirror_snapshots | bool else pipeline_state.mirror_snapshot_receipt | default({}) }}"
               mirror_stack_id: ''
+              mirror_peer_receipt: {}
+              mirror_peer_ri_init: ''
+              mirror_peer_ri_accept: ''
+              mirror_peer_op_vpc_id: ''
+              mirror_peer_op_rt: ''
+              mirror_peer_op_cidr: ''
+              mirror_peer_mr_rt: ''
               pending_ros_delete: {}
               mirror_vpc_id: ''
               mirror_vpc_cidr: ''

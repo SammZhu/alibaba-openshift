@@ -21,6 +21,19 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  security-boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19' PyYAML
+      - run: python3 scripts/security_test.py
+
   platform-combination:
     runs-on: ubuntu-latest
     timeout-minutes: 10

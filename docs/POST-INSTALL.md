@@ -1,5 +1,11 @@
 # Post-install components: CAPI / CSI / optional OADP
 
+> **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
+> 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
+> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
+
 > Existing installations must [register their verified identity](TEARDOWN.md)
 > before running site-post, standalone deployments (08, 08a, 08e), 09–15,
 > CVO restore or CSI lifecycle operations. Phase 07 registers new split installations.
@@ -30,6 +36,8 @@ Run on the same operator host and configuration used for cluster installation:
 
 ```sh
 cd ansible
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+# 仅限已配置有效专用令牌的重跑。初装按安全指南分步执行至 10，创建客户端后再执行 12。
 ansible-playbook -i inventory.yml playbooks/site-post.yml
 ```
 
@@ -59,7 +67,7 @@ Check rollout and the protection finalizer before any disable or uninstall opera
 
 CAPA and CSI are rendered from their sibling repositories' config/default
 kustomize bases. The full-platform flow does NOT use OLM to install these two
-operators. Standalone OLM remains a separate entry point in their repositories;
+operators. CAPA OLM distribution is blocked. Standalone CSI OLM is a separate path,
 do not enable both managers over the same resources.
 
 Image versions come from ansible/vars/images.yml, with recorded Apsara build

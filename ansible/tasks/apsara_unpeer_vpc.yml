@@ -1,50 +1,68 @@
-# apsara_unpeer_vpc.yml — tear down the mirror<->operator VPC peering created by
-# apsara_peer_vpc.yml, BEFORE the mirror-stack DeleteStack (the Router Interface
-# blocks VPC deletion with DependencyViolation.RouteInterface).
-#
-# Root cause of the recurring stall (nailed 2026-08-09 with -vv): even after the
-# RIs report Inactive, deleting the peering route / the RI right away can still
-# fail on Apsara (the connection hasn't fully settled) — the SAME DeleteRouteEntry
-# succeeds a few minutes later by hand.  A single delete pass therefore leaves the
-# accepting RI pinned by its route.  So: RETRY the whole (delete routes + delete
-# RIs) until the RIs are actually gone.  Route params come from state and are
-# correct (verified) — no scanning (avoids the operator VPC's route pagination).
-#
-# One shell task (state values via environment, no Jinja in the body — inlining
-# {{ }} with jq quotes trips ansible's arg splitter), result surfaced via debug.
-- name: "unpeer: tear down mirror<->operator peering (retry until RIs gone)"
-  when: mirror_peer_ri_init | default('') | length > 0
-  environment: "{{ (cloud_env | default({})) | combine({
-      'CC': cloud_cli, 'R': region, 'P': aliyun_profile,
-      'INIT': mirror_peer_ri_init, 'ACC': mirror_peer_ri_accept | default(''),
-      'OP_RT': mirror_peer_op_rt | default(''), 'MR_RT': mirror_peer_mr_rt | default(''),
-      'MR_CIDR': mirror_vpc_cidr | default(''), 'OP_CIDR': mirror_peer_op_cidr | default('') }) }}"
-  ansible.builtin.shell: |
-    set -uo pipefail
-    echo "unpeer: deactivating RIs..."
-    for ri in $INIT $ACC; do
-      [ -n "$ri" ] && "$CC" vpc DeactivateRouterInterface --RegionId "$R" --RouterInterfaceId "$ri" --profile "$P" >/dev/null 2>&1 || true
-    done
-    # Retry the full delete until both RIs are gone: early attempts may fail while
-    # the connection settles; keep going (up to ~5 min).
-    for attempt in $(seq 1 20); do
-      [ -n "$OP_RT" ] && "$CC" vpc DeleteRouteEntry --RegionId "$R" --RouteTableId "$OP_RT" --DestinationCidrBlock "$MR_CIDR" --NextHopId "$INIT" --profile "$P" >/dev/null 2>&1 || true
-      [ -n "$MR_RT" ] && "$CC" vpc DeleteRouteEntry --RegionId "$R" --RouteTableId "$MR_RT" --DestinationCidrBlock "$OP_CIDR" --NextHopId "$ACC" --profile "$P" >/dev/null 2>&1 || true
-      [ -n "$ACC" ]  && "$CC" vpc DeleteRouterInterface --RegionId "$R" --RouterInterfaceId "$ACC" --profile "$P" >/dev/null 2>&1 || true
-      "$CC" vpc DeleteRouterInterface --RegionId "$R" --RouterInterfaceId "$INIT" --profile "$P" >/dev/null 2>&1 || true
-      left=$("$CC" vpc DescribeRouterInterfaces --RegionId "$R" --profile "$P" \
-             | jq -r --arg a "$ACC" --arg i "$INIT" '[.RouterInterfaceSet.RouterInterfaceType[]? | select(.RouterInterfaceId==$a or .RouterInterfaceId==$i)] | length')
-      echo "unpeer attempt $attempt: remaining RIs = ${left:-?}"
-      [ "${left:-1}" = "0" ] && { echo "unpeer: RIs gone"; break; }
-      sleep 15
-    done
-  args:
-    executable: /bin/bash
-  register: _unpeer
-  changed_when: true
-  failed_when: false
+---
+- name: Repeat peering checks at the point of deletion
+  ansible.builtin.include_tasks: peer_inventory.yml
+  vars:
+    _peer_deleting: true
 
-- name: "unpeer: result"
-  ansible.builtin.debug:
-    msg: "{{ _unpeer.stdout_lines | default([]) }}"
-  failed_when: false
+- name: Stop if the receipt changed after confirmation
+  ansible.builtin.assert:
+    that: _td_peer == _peer_prior and _td_peer | length > 0
+
+- name: Delete only the two verified routes by immutable ID (side 1)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouteEntry, --RegionId, "{{ region }}", --RouteEntryId, "{{ _peer_route_ids[0] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Delete only the two verified routes by immutable ID (side 2)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouteEntry, --RegionId, "{{ region }}", --RouteEntryId, "{{ _peer_route_ids[1] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Check route removal before disconnecting interfaces
+  ansible.builtin.include_tasks: peer_routes.yml
+  vars:
+    _peer_expect_absent: true
+
+- name: Deactivate only the verified interfaces (side 1)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeactivateRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[0] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Deactivate only the verified interfaces (side 2)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeactivateRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[1] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Wait for both interfaces to become inactive
+  ansible.builtin.command:
+    argv: "{{ _peer_list }}"
+  register: _peer_down
+  changed_when: false
+  retries: 20
+  delay: 10
+  until: >-
+    (_peer_down.stdout | from_json).RouterInterfaceSet.RouterInterfaceType
+    | selectattr('RouterInterfaceId', 'in', _peer_ids) | selectattr('Status', 'equalto', 'Inactive') | list | length == 2
+
+- name: Check the disconnected pair before deletion
+  ansible.builtin.assert:
+    that: (_peer_down.stdout | from_json) | peer_pair(_peer_net, _peer_ids, 'Inactive') == _peer_ids
+
+- name: Delete only the confirmed interface IDs (side 2)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[1] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Delete only the confirmed interface IDs (side 1)
+  ansible.builtin.command:
+    argv: ["{{ cloud_cli }}", vpc, DeleteRouterInterface, --RegionId, "{{ region }}", --RouterInterfaceId, "{{ _peer_ids[0] }}", --profile, "{{ aliyun_profile }}"]
+  changed_when: true
+
+- name: Require complete absence before allowing mirror stack deletion
+  ansible.builtin.command:
+    argv: "{{ _peer_list }}"
+  changed_when: false
+  register: _peer_after
+  retries: 20
+  delay: 10
+  until: (_peer_after.stdout | from_json) | peer_gone(_peer_ids)

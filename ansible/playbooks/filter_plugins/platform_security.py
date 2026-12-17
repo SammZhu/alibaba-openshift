@@ -1,0 +1,132 @@
+"""Pure, fail-closed parsers for read-only OpenShift inventory."""
+import json
+import re
+from collections import Counter
+
+WRITES = {"create", "update", "patch", "delete", "deletecollection", "*"}
+CSI = "alibabacloudcsidrivers.csi.alibabacloud.com"
+CAPA = {"alibabacloudcontrolplanes.controlplane.cluster.x-k8s.io"}
+CAPA.update("alibabacloud" + k + ".infrastructure.cluster.x-k8s.io"
+            for k in ("clusters", "machines", "clustertemplates", "machinetemplates"))
+KEYS = {"csv", "sub", "og", "crd", "role", "cr", "rb", "crb"}
+
+
+def fixed(version):
+    match = re.fullmatch(r"4\.20\.([1-9][0-9]*)", str(version))
+    return bool(match and int(match[1]) >= 50)
+
+
+def completed(cv):
+    status = cv["status"]
+    version = status["desired"]["version"]
+    history = status["history"][0]
+    return history["state"] == "Completed" and history["version"] == version and fixed(version)
+
+
+def items(doc):
+    if (not isinstance(doc["items"], list) or doc.get("metadata", {}).get("continue")
+            or doc.get("metadata", {}).get("remainingItemCount")):
+        raise ValueError("incomplete inventory")
+    return doc["items"]
+
+
+def matches(rule, api, verbs):
+    resource, group = api.split(".", 1)
+    return (bool(set(rule.get("apiGroups", [])) & {"*", group})
+            and bool(set(rule["resources"]) & {"*", resource}) and bool(set(rule["verbs"]) & verbs))
+
+
+def sensitive(rule):
+    return (any(matches(rule, key, WRITES) for key in CAPA)
+            or matches(rule, "machines.cluster.x-k8s.io", WRITES)
+            or matches(rule, "secrets.", WRITES | {"get", "list", "watch"})
+            or matches(rule, "pods.", {"create", "*"})
+            or matches(rule, "pods/exec.", {"create", "*"})
+            or matches(rule, "rolebindings.rbac.authorization.k8s.io", WRITES)
+            or any(matches(rule, k + ".apps", WRITES)
+                   for k in ("deployments", "daemonsets", "replicasets", "statefulsets")))
+
+
+def audit(cv, config, results, ns):
+    data = {r["item"]["key"]: items(json.loads(r["stdout"])) for r in results}
+    if set(data) != KEYS or len(results) != len(KEYS):
+        raise ValueError("missing inventory")
+    issues = Counter()
+    stats = Counter({key: len(value) for key, value in data.items()})
+    if not completed(cv):
+        issues["version_pending_or_unreviewed"] += 1
+    aggregation = config.get("spec", {}).get("features", {}).get("roleAggregation", {})
+    if config.get("metadata", {}).get("name") != "cluster" or aggregation.get("disable") is not True:
+        issues["aggregation_not_explicitly_disabled"] += 1
+    if aggregation.get("enableAPIs"):
+        issues["aggregation_exceptions"] += len(aggregation["enableAPIs"])
+    scopes = {obj["metadata"]["name"]: obj["spec"]["scope"] for obj in data["crd"]}
+    owned = {}
+    for csv in data["csv"]:
+        if "olm.copiedFrom" in csv["metadata"].get("labels", {}) or csv.get("status", {}).get("reason") == "Copied":
+            continue
+        for crd in csv["spec"].get("customresourcedefinitions", {}).get("owned", []):
+            name = crd["name"]
+            if scopes.get(name) not in ("Namespaced", "Cluster"):
+                issues["unknown_owned_scope"] += 1
+            if name in CAPA:
+                issues["capa_draft_installed"] += 1
+            owned[name] = scopes.get(name)
+    for sub in data["sub"]:
+        if sub["spec"].get("installPlanApproval") != "Manual":
+            stats["automatic_subscriptions"] += 1
+    stats["all_namespace_groups"] = sum(not g["spec"].get("targetNamespaces") and
+                                        not g["spec"].get("selector") for g in data["og"])
+    stats["owned_apis"] = len(owned)
+    targets = {**owned, **dict.fromkeys(CAPA, "Namespaced"), CSI: "Cluster"}
+    roles = {}
+    for kind in ("cr", "role"):
+        for role in data[kind]:
+            meta = role["metadata"]
+            name = meta["name"]
+            rules = role.get("rules") or []
+            roles[(meta["namespace"] if kind == "role" else "", name)] = rules
+            if kind != "cr":
+                continue
+            aggregated = name in ("admin", "edit", "view") or any(
+                "aggregate-to-" in k and v == "true" for k, v in meta.get("labels", {}).items())
+            if aggregated and any(matches(rule, api, WRITES) for api in targets for rule in rules):
+                issues["aggregated_or_effective_writes"] += 1
+    for kind in ("rb", "crb"):
+        for binding in data[kind]:
+            ref = binding["roleRef"]
+            scope = binding["metadata"]["namespace"] if kind == "rb" else ""
+            rules = roles.get((scope if ref["kind"] == "Role" else "", ref["name"]))
+            if not binding.get("subjects"):
+                continue
+            if rules is None:
+                stats["unresolved_bindings"] += 1
+                if scope in ("", ns):
+                    issues["unresolved_protected_binding"] += 1
+                continue
+            if scope in ("", ns) and any(sensitive(r) for r in rules):
+                stats["worker_sensitive_bindings"] += 1
+                if scope == ns:
+                    issues["worker_local_grants"] += 1
+                elif ref["name"] in ("edit", "admin") or any(s.get("name") in ("system:authenticated", "system:unauthenticated",
+                                             "system:serviceaccounts", "system:anonymous")
+                         for s in binding["subjects"]):
+                    issues["broad_worker_grants"] += 1
+            for api, level in targets.items():
+                if level == "Cluster" and scope:
+                    continue
+                if any(matches(rule, api, WRITES) for rule in rules):
+                    stats["csi_write_grants" if api == CSI else
+                          "capa_write_grants" if api in CAPA else "other_owned_write_grants"] += 1
+                    if ref["name"] in ("edit", "admin", "view"):
+                        issues["bound_user_role_writes"] += 1
+                    if any(s.get("name") in ("system:authenticated", "system:unauthenticated",
+                                             "system:serviceaccounts", "system:anonymous")
+                           for s in binding["subjects"]):
+                        issues["broad_write_grants"] += 1
+    return {"passed": not issues, "findings": dict(issues), "counts": dict(stats)}
+
+
+class FilterModule:
+    def filters(self):
+        return dict(olm_fixed=fixed, olm_completed=completed, platform_security=audit)

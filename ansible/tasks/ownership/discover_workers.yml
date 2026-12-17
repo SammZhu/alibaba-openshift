@@ -1,0 +1,19 @@
+---
+- name: Check for the infrastructure API before looking for other installations
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", get, crd, alibabacloudclusters.infrastructure.cluster.x-k8s.io, --ignore-not-found, -o, name]
+  register: _discovery
+  delegate_to: ownership_target
+  changed_when: false
+
+- name: Stop on any unregistered caworkers namespace
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _own_kc }}", get, alibabacloudclusters.infrastructure.cluster.x-k8s.io, -A, -o, json]
+  delegate_to: ownership_target
+  changed_when: false
+  register: _discovered
+  when: _discovery.stdout | trim != ''
+  failed_when: >-
+    _discovered.rc != 0 or (_discovered.stdout | from_json).metadata.continue | default('') != '' or
+    ((_discovered.stdout | from_json)['items'] | selectattr('metadata.name', 'equalto', 'caworkers')
+     | rejectattr('metadata.namespace', 'equalto', _expected_worker_ns) | list | length > 0)

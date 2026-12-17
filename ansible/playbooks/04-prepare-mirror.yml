@@ -476,7 +476,7 @@
     # then defaulted to "" → default('0') → matched tarball_size_check=0 → the
     # download step was skipped → the next tar xf blew up with "no such file".
     # Common trigger: group_vars's openshift_version changes (e.g. 4.20 →
-    # 4.20.22) while the OSS object still has the old name, so mirror_oss_object
+    # 4.20.50) while the OSS object still has the old name, so mirror_oss_object
     # resolves to a 404 path.
     # Fix: keep stderr visible to register; assert OSS object existence right
     # after this task so failure is actionable.
@@ -505,7 +505,7 @@
           mirror tarball not found in OSS:
             oss://{{ oss_bucket }}/{{ mirror_oss_object }}
           Common causes:
-            - group_vars/all.yml's openshift_version was changed (e.g. 4.20 → 4.20.22)
+            - group_vars/all.yml's openshift_version was changed (e.g. 4.20 → 4.20.50)
               but the OSS tarball still has the old name.  Check what's there:
                 {{ oss_cli }} ls oss://{{ oss_bucket }}/mirror-tarballs/ \
                   --endpoint={{ _oss_pub_endpoint }}
@@ -1422,7 +1422,7 @@
           off whatever your mirror actually has.  AI v2 API does not allow
           changing this after the cluster is created, so getting it wrong
           requires re-creating the cluster.
-          Example: openshift_version: "4.20.22"
+          Example: openshift_version: "4.20.50"
 
     - name: Get current AI cluster.openshift_version
       ansible.builtin.uri:
