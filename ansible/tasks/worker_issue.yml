@@ -1,0 +1,64 @@
+---
+- name: Issue and validate a bounded token before publishing
+  no_log: true
+  block:
+    - name: Record the previous lifetime for comparison
+      ansible.builtin.set_fact:
+        _previous_life: "{{ _life | default({}) }}"
+
+    - name: Request an expiring token for the dedicated identity
+      ansible.builtin.command:
+        argv: "{{ _w_oc + ['-n', 'capa-system', 'create', 'token', 'caworkers-client', '--duration=24h', '-o', 'json'] }}"
+      delegate_to: ownership_target
+      register: _issued
+      changed_when: true
+
+    - name: Verify the returned expiry and account
+      ansible.builtin.set_fact:
+        _client_token: "{{ _issued.stdout | from_json | worker_issued(_worker_sa_uid, _warn | int, _renew | int) }}"
+
+    - name: Verify the new token using the selected API
+      ansible.builtin.include_tasks: worker_validate.yml
+
+    - name: Refuse a short or non-extending renewal
+      ansible.builtin.assert:
+        that:
+          - _life.state == 'healthy'
+          - _action != 'renew' or _life.expires_utc > _previous_life.expires_utc
+
+    - name: Save only the explicitly requested manual copy
+      ansible.builtin.copy:
+        content: "{{ _client_token }}"
+        dest: "{{ worker_token_file }}"
+        force: false
+        mode: "0600"
+      register: _stored
+      failed_when: not _stored.changed
+      when: _action in ['create', 'rotate']
+
+    - name: Replace only the registered kubeconfig using its UID and resourceVersion
+      ansible.builtin.command:
+        argv: "{{ _w_oc + ['-n', _worker_ns, 'replace', '-f', '-'] }}"
+        stdin: "{{ _current_secret | combine({'data': {'value': _w_config | to_json | b64encode}}) | to_json }}"
+      delegate_to: ownership_target
+      changed_when: true
+      when: _action != 'create'
+
+    - name: Read back the live credential after the guarded write
+      ansible.builtin.command:
+        argv: "{{ _w_oc + ['-n', _worker_ns, 'get', 'secret', 'caworkers-kubeconfig', '-o', 'json'] }}"
+      delegate_to: ownership_target
+      register: _worker_after
+      changed_when: false
+      when: _action != 'create'
+
+    - name: Verify the original Secret now contains the approved token
+      ansible.builtin.assert:
+        that:
+          - (_worker_after.stdout | from_json).metadata.uid == worker_confirm_secret
+          - _worker_after.stdout | from_json | worker_current(_worker_ns, _w_id, _worker_api) == _client_token
+      when: _action != 'create'
+
+    - name: Record completed issuance
+      ansible.builtin.set_fact:
+        _worker_updated: true

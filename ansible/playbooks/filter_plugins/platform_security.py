@@ -47,6 +47,29 @@ def sensitive(rule):
                    for k in ("deployments", "daemonsets", "replicasets", "statefulsets")))
 
 
+def includes_client(subject, scope):
+    kind, name = subject.get("kind"), subject.get("name")
+    return ((kind == "ServiceAccount" and name == "caworkers-client"
+             and subject.get("namespace", scope) == "capa-system") or
+            (kind == "User" and name == "system:serviceaccount:capa-system:caworkers-client") or
+            (kind == "Group" and name in {"system:serviceaccounts:capa-system",
+                                          "system:authenticated", "system:serviceaccounts"}))
+
+
+def client_risk(rule):
+    if not rule.get("resources"):
+        return False
+    if sensitive(rule) or set(rule["verbs"]) & {"bind", "escalate", "impersonate", "approve", "*"}:
+        return True
+    return any(matches(rule, key, WRITES) for key in (
+        "serviceaccounts/token.", "serviceaccounts.", "pods/attach.", "pods/ephemeralcontainers.",
+        "nodes.", "nodes/proxy.", "pods.", "pods/eviction.", "jobs.batch", "cronjobs.batch",
+        "clusterrolebindings.rbac.authorization.k8s.io", "roles.rbac.authorization.k8s.io",
+        "clusterroles.rbac.authorization.k8s.io", "certificatesigningrequests.certificates.k8s.io",
+        "certificatesigningrequests/approval.certificates.k8s.io", "machinedeployments.cluster.x-k8s.io",
+        "clusters.cluster.x-k8s.io", "machinesets.cluster.x-k8s.io", CSI))
+
+
 def audit(cv, config, results, ns):
     data = {r["item"]["key"]: items(json.loads(r["stdout"])) for r in results}
     if set(data) != KEYS or len(results) != len(KEYS):
@@ -99,6 +122,12 @@ def audit(cv, config, results, ns):
             rules = roles.get((scope if ref["kind"] == "Role" else "", ref["name"]))
             if not binding.get("subjects"):
                 continue
+            client = any(includes_client(subject, scope) for subject in binding["subjects"])
+            dedicated = (not scope and ref["kind"] == "ClusterRole" and
+                         ref["name"] == "alibaba-openshift-worker-client" and
+                         binding["metadata"]["name"] == "alibaba-openshift-worker-client")
+            if client and (rules is None or (not dedicated and any(client_risk(r) for r in rules))):
+                issues["worker_client_extra_grants"] += 1
             if rules is None:
                 stats["unresolved_bindings"] += 1
                 if scope in ("", ns):

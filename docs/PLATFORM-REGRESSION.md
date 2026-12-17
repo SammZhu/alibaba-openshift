@@ -3,7 +3,9 @@
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
-> 再按指南创建专用服务账号、保护并定期轮换令牌，最后执行 12。新池使用 `capa-workers`。
+> 按指南创建专用服务账号后执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml` 检查期限和权限。
+> 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
 
 本轮目标为 CAPA v0.1.26 和 CSI Operator v0.1.16。按[版本锁与升级指南](PLATFORM-VERSIONS.md)
@@ -13,6 +15,15 @@
 |---|---|---|
 | Alibaba Cloud 公有云 | 待验收 | 操作机调用 aliyun，跳板机执行 oc |
 | Apsara 专有云 | 待验收 | 操作机调用 cloudcli，使用跳板机或本地直连 API |
+
+## Worker 凭据专项验收
+
+两种云分别按[凭据指南](PLATFORM-SECURITY.md)验证初装和检查，记录脱敏状态和 UTC。
+在隔离池观察一次 healthy → warning → due → 续期后 healthy，核对同一 Secret UID、
+变化的 resourceVersion、引导 Secret 不变、旧文件未回写，并确认控制器在旧令牌过期后仍能
+关联节点、驱逐并扩缩容。检查重启、登出及超时告警，验证停用后不再签发。
+越权、冲突、已过期拒绝和手工恢复先跑离线测试，不在共享集群中添加危险权限。
+记录两条云端路径的实际 TTL、单次耗时和巡检间隔，禁止提交令牌或 Secret 原文。
 
 ## 运行条件
 

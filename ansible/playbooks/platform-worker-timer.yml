@@ -1,0 +1,107 @@
+---
+- name: Preview or manage an operator-owned Worker renewal timer
+  hosts: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    _timer_action: "{{ worker_timer_action | default('preview') }}"
+    _timer_root: "{{ playbook_dir | dirname | realpath }}"
+    _timer_name: "alibaba-worker-{{ (_timer_root | hash('sha256'))[:16] }}"
+    _timer_dir: "{{ lookup('env', 'HOME') }}/.config/systemd/user"
+    _timer_bin: "{{ lookup('pipe', 'command -v ansible-playbook') }}"
+    _timer_path: "{{ worker_timer_path | default((_timer_bin | dirname) ~ ':/usr/local/bin:/usr/bin:/bin') }}"
+    _timer_command: >-
+      {{ _timer_bin }} -i inventory.yml playbooks/platform-worker-client.yml -e worker_client_action=renew
+      -e worker_confirm_cluster={{ worker_confirm_cluster }} -e worker_confirm_secret={{ worker_confirm_secret }}
+    _timer_service: |
+      [Unit]
+      Description=Verify and renew the registered Worker client
+      [Service]
+      Type=oneshot
+      UMask=0077
+      TimeoutStartSec=4min
+      WorkingDirectory={{ _timer_root }}
+      Environment=PATH={{ _timer_path }}
+      ExecStart={{ _timer_command }}
+    _timer_schedule: |
+      [Unit]
+      Description=Check Worker token lifetime
+      [Timer]
+      OnActiveSec=30s
+      OnUnitInactiveSec=2min
+      AccuracySec=10s
+      [Install]
+      WantedBy=timers.target
+  tasks:
+    - name: Select this installation only
+      ansible.builtin.assert:
+        that:
+          - _timer_action in ['preview', 'enable', 'disable']
+          - _timer_action == 'preview' or (not ansible_check_mode and lookup('pipe', 'uname -s') == 'Linux')
+          - lookup('env', 'HOME') is match('^/[a-zA-Z0-9_./-]+\Z')
+          - not lookup('env', 'XDG_CONFIG_HOME') or lookup('env', 'XDG_CONFIG_HOME') == lookup('env', 'HOME') ~ '/.config'
+
+    - name: Check immutable command arguments and preview the exact units
+      when: _timer_action != 'disable'
+      block:
+        - name: Reject command interpolation or unconfirmed identities
+          ansible.builtin.assert:
+            that:
+              - _timer_root is match('^/[a-zA-Z0-9_./-]+\Z')
+              - _timer_bin is match('^/[a-zA-Z0-9_./-]+/ansible-playbook\Z')
+              - _timer_path is match('^/[a-zA-Z0-9_./-]+(:/[a-zA-Z0-9_./-]+)*\Z')
+              - worker_confirm_cluster | default('') is match('^[a-zA-Z0-9-]{1,128}\Z')
+              - worker_confirm_secret | default('') is match('^[a-zA-Z0-9-]{1,128}\Z')
+
+        - name: Show paths and non-secret IDs for independent review
+          ansible.builtin.debug:
+            msg: ["{{ _timer_name }}", "{{ _timer_service }}", "{{ _timer_schedule }}"]
+
+    - name: Install only by explicit request
+      when: _timer_action == 'enable'
+      block:
+        - name: Ensure the user unit directory exists
+          ansible.builtin.file:
+            state: directory
+            path: "{{ _timer_dir }}"
+            mode: "0700"
+
+        - name: Write the user units without credentials
+          ansible.builtin.copy:
+            dest: "{{ _timer_dir }}/{{ _timer_name }}.{{ item.ext }}"
+            content: "{{ item.content }}"
+            mode: "0600"
+          loop:
+            - {ext: service, content: "{{ _timer_service }}"}
+            - {ext: timer, content: "{{ _timer_schedule }}"}
+
+        - name: Enable periodic checks in this user manager
+          ansible.builtin.systemd_service:
+            scope: user
+            name: "{{ _timer_name }}.timer"
+            daemon_reload: true
+            enabled: true
+            state: started
+
+    - name: Stop scheduling and wait for any active invocation
+      when: _timer_action == 'disable'
+      block:
+        - name: Disable future activations
+          ansible.builtin.systemd_service:
+            scope: user
+            name: "{{ _timer_name }}.timer"
+            enabled: false
+            state: stopped
+
+        - name: Wait for any in-flight update to finish
+          ansible.builtin.command:
+            argv: [systemctl, --user, show, "{{ _timer_name }}.service", --property=ActiveState, --value]
+          changed_when: false
+          register: _timer_state
+          until: _timer_state.stdout in ['inactive', 'failed']
+          retries: 55
+          delay: 5
+
+        - name: Confirm which timer was disabled
+          ansible.builtin.debug:
+            msg: "{{ _timer_name }}.timer is stopped. Unit files are retained."

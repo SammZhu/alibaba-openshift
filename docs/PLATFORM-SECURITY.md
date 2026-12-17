@@ -93,18 +93,97 @@ Phase 12 会创建带集群标记的专用命名空间、验证 SA 身份和部�
 ansible-playbook -i inventory.yml playbooks/12-capa-machinedeployment.yml
 ```
 
-## 3. 轮换和故障恢复
+## 3. 到期巡检和自动续期
 
-**没有自动续期。** 在实际失效时间前完成轮换并监控 CAPI 连通性。过期会中断节点关联和维护。
-在 all.yml 中将 worker_token_file 改为新的私有文件名，保留旧文件直到验证完成。
-用同一操作机、原 state 和重新核实的 ID 执行
+Phase 12 成功登记后，从原操作机执行。公有云走已登记跳板机，Apsara 使用原跳板机或
+安装目录的直连 kubeconfig。操作机、API 和跳板机须同步时钟。首次安装用的私有文件不会随自动续期更新。
+Phase 12 重跑会校验集群中的现用凭据，不会把旧文件写回。不要从磁盘副本恢复令牌。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml
+```
+
+默认 inspect 不签发令牌、不修改集群对象，会读取管理 Secret 并执行身份和授权查询。
+它检查安装、OLM、基础设施 UID、父 Cluster、命名空间、Secret 标记、API 与 CA，
+核对 ServiceAccount UID、专用角色及绑定。逐项验证节点和 Pod 管理、驱逐、卷挂载查询，
+拒绝 Secret 读取、Pod 创建和 exec、签发令牌、转授、模拟身份、CSR 审批及 CAPI/CSI 写入等权限。
+`worker_client_extra_grants` 表示直接或内置组绑定引入高风险权限或引用无法解析，需核查所有命名空间。
+权限探测是抽样检查。JWT 字段仅用于检查身份约束和期限，未过期的令牌还必须通过 API 认证。
+CAPA v0.1.26 自身仍依赖 Secret 监听，不能直接换用未发布版本的单 Secret 读取权限。
+
+| 状态 | 默认剩余时间 | renew 行为 |
+|---|---|---|
+| healthy | 大于 30 分钟 | 不签发 |
+| warning | 大于 15 分钟且不超过 30 分钟 | 预警，不签发 |
+| due | 大于 0 且不超过 15 分钟 | 仅在所有检查通过后续期 |
+| expired | 已到期 | 停止，人工恢复 |
+| failed | 无法安全完成 | 核对现场，禁止强制覆盖 |
+
+在 `group_vars/all.yml` 设置整数秒，要求 `300 <= worker_renew_before_seconds < worker_warn_before_seconds <= 43200`。
+为执行耗时、时钟差和重试预留充足时间。申请 24 小时，以 TokenRequest 实际到期时间为准。
+若新令牌已进入预警期、距续期窗口不足 120 秒或到期时间与 JWT 不符，拒绝写入。
+最终状态非 healthy 时返回非零。检查退出码、日志和 0600 的 `worker-client-status.json`
+中的 UTC、state、updated、expires_utc 与 remaining_seconds。失败可能无期限字段。
+进程被终止、主机不可达或无法写文件时报告可能过期。监控应同时关注报告缺失或长时间未刷新。
+未配置消息推送，需将这些信号接入现有告警系统。
+
+从独立记录核实 Cluster ID，并在使用对应安装 kubeconfig 的部署机核实 Secret UID。
+下例为默认命名空间，定制时替换为已登记的值。不要输出 Secret 内容。
+
+```sh
+oc get clusterversion version -o jsonpath='{.spec.clusterID}{"\n"}'
+oc -n capa-workers get secret caworkers-kubeconfig -o jsonpath='{.metadata.uid}{"\n"}'
+```
+
+回到操作机的 `ansible/` 目录，用 Bash 在同一会话中执行。先检查一次，再预览定时任务。
 
 ```bash
 read -r -p 'OpenShift Cluster ID ' TARGET_ID
-ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml -e worker_client_action=rotate -e "worker_confirm_cluster=${TARGET_ID:?}"
+read -r -p 'Worker Secret UID ' SECRET_UID
+confirm=(-e "worker_confirm_cluster=${TARGET_ID:?}" -e "worker_confirm_secret=${SECRET_UID:?}")
+ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml -e worker_client_action=renew "${confirm[@]}"
+ansible-playbook -i inventory.yml playbooks/platform-worker-timer.yml "${confirm[@]}"
+```
+
+renew 仅在 due 窗口执行签发，验证新令牌后带原 UID 和 resourceVersion 更新
+`caworkers-kubeconfig` 并回读。遇到冲突或回读失败先重新 inspect，结果未知时不要盲目重试。
+不更新引导 Secret、池、ECS、安装状态或本地令牌。**定时任务默认关闭**。
+仅在持续在线、受控的 Linux 操作机使用同一用户的 systemd 用户管理器和默认配置目录。
+确认退出登录后服务仍可运行，SSH 主机指纹已核实，密钥和 oc 可在非交互会话使用，
+当前仓库及配置只允许受信任管理员修改。路径不得有空格，如需补充 PATH，在 all.yml 指定
+`worker_timer_path`，仅列出可信绝对目录。预览会显示具体命令和按安装路径生成的单元名。
+确认一次检查成功、耗时小于 4 分钟，且没有其他调度器管理这个集群后再启用。
+
+```bash
+ansible-playbook -i inventory.yml playbooks/platform-worker-timer.yml -e worker_timer_action=enable "${confirm[@]}"
+systemctl --user list-timers --all 'alibaba-worker-*.timer'
+```
+
+首次约 30 秒后执行，此后每轮结束约 2 分钟后执行，单次上限 4 分钟。
+检查用户 journal 及报告是否刷新，预警窗口的非零退出也应触发监控，后续周期继续检查。
+其他环境可由现有调度器串行调用以上 renew 命令。不要在定时任务中传令牌或云密钥。
+移动目录、人工轮换、升级或销毁前，从原路径停用并等待在途调用结束。停用保留用户单元文件。
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-worker-timer.yml -e worker_timer_action=disable
+```
+
+## 4. 人工轮换和故障恢复
+
+过期会中断节点关联和维护。保持原集群和 Secret，停止定时任务，重新核对两个 ID。
+在 all.yml 中将 worker_token_file 改为新的私有文件名。旧令牌过期时会跳过旧令牌在线认证，
+仍需通过归属、格式、账号 UID 和新令牌的全部检查。损坏的 Secret 或变更的 UID 不会自动接管。
+
+```bash
+read -r -p 'OpenShift Cluster ID ' TARGET_ID
+read -r -p 'Worker Secret UID ' SECRET_UID
+ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml -e worker_client_action=rotate \
+  -e "worker_confirm_cluster=${TARGET_ID:?}" -e "worker_confirm_secret=${SECRET_UID:?}"
+ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml
 ansible-playbook -i inventory.yml playbooks/platform-health.yml
 ```
 
+更新 Secret 不会立即撤销旧令牌。核查控制器是否重新建立连接，确认新令牌生效后恢复调度。
 轮换不扩缩池。检查新令牌生效、旧权限撤销或到期、nodeRef 以及节点状态，按凭据流程销毁旧文件。
 已配置有效令牌的后续公有云整套重跑可用 `site-post.yml`，会重新协调池和网络。
 发现遗留 default 池或旧 Secret 时停止。不要跨命名空间搬运对象、修改 UID 标签或伪造归属。
@@ -112,9 +191,10 @@ ansible-playbook -i inventory.yml playbooks/platform-health.yml
 登记原命名空间并安排受控排空、重建和验证。自动化不会删除旧对象或接管它们。
 部分创建失败时保留现场，人工核对服务账号、角色、绑定、Secret 归属及 API 操作记录。
 
-## 4. 离线和实机验证
+## 5. 离线和实机验证
 
 安装 ansible-core 与 PyYAML 后运行 `python3 ../scripts/security_test.py`。
+测试分别可加参数 `baseline` 或 `renewal`，模拟定时任务仅预览，不安装单元。
 模拟检查不证明目标版本的 oc、SA 令牌期限、CAPI 客户端所需权限或云端路由接口兼容性。
 公有云和 Apsara 都要验证初装、轮换、过期拒绝、租户隔离、节点关联、驱逐和删除，
 再按[组合验收指南](PLATFORM-REGRESSION.md)完成扩缩容与存储回归。当前均待实机验收。

@@ -8,8 +8,9 @@ import sys
 root = Path(__file__).resolve().parent
 args = sys.argv[1:]
 case = os.environ["SCENARIO"]
-secret = "offline.SENSITIVE.token"
-assert secret not in str(args)
+import time
+from datetime import datetime, timezone
+assert "SENSITIVE" not in str(args)
 with (root / "events").open("a") as f:
     print(*args, file=f)
 
@@ -70,19 +71,28 @@ if args[0] == "vpc" or args[0] == "ecs":
 
 if args[0] == "--kubeconfig=/dev/stdin":
     config = json.load(sys.stdin)
-    assert config["users"][0]["user"] == {"token": secret}
+    assert config["users"][0]["user"]["token"].endswith(".SENSITIVE")
     if args[1] == "whoami":
         print("system:serviceaccount:capa-system:caworkers-client")
         sys.exit()
     assert args[1:3] == ["auth", "can-i"]
-    allowed = args[4] == "nodes" or case == "admin"
+    if case == "indeterminate" and args[4] == "secrets":
+        sys.exit(1)
+    allowed = (args[4] in ("nodes", "volumeattachments.storage.k8s.io") or
+               (args[4] == "pods" and (args[3] in ("list", "delete") or "--subresource=eviction" in args))
+               or case == "admin" or (case == "escalated" and "--subresource=token" in args))
     print("yes" if allowed else "no")
     sys.exit(0 if allowed else 1)
 
 assert args[:2] == ["--kubeconfig", "/fake/auth/kubeconfig"]
 if "token" in args:
-    print(secret)
-    sys.exit()
+    assert flag("-o") == "json" and "--duration=24h" in args
+    now = int(time.time())
+    end = now + (200 if case == "short" else 86400)
+    payload = {"iat": now, "exp": end, "sub": "system:serviceaccount:capa-system:caworkers-client",
+               "kubernetes.io": {"namespace":"capa-system", "serviceaccount":{"name":"caworkers-client","uid":"sa"}}}
+    token = "offline." + base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=") + ".SENSITIVE"
+    reply(status=dict(expirationTimestamp=datetime.fromtimestamp(end,timezone.utc).isoformat(), token=token))
 if "get" in args and flag("get") in ("ServiceAccount", "ClusterRole", "ClusterRoleBinding"):
     file = root / flag("get")
     if file.exists():
@@ -94,11 +104,15 @@ if "config" in args:
 if "create" in args or "replace" in args:
     obj = json.load(sys.stdin)
     if obj["kind"] in ("ServiceAccount", "ClusterRole", "ClusterRoleBinding"):
+        obj["metadata"]["uid"] = "sa"
         (root / obj["kind"]).write_text(json.dumps(obj))
         reply()
     path = root / obj["metadata"]["name"]
     if "replace" in args:
-        assert obj["metadata"]["uid"] == json.loads(path.read_text())["metadata"]["uid"]
+        before = json.loads(path.read_text())["metadata"]
+        assert all(obj["metadata"][k] == before[k] for k in ("uid","resourceVersion"))
+        if case == "conflict":
+            sys.exit(1)
     else:
         assert not path.exists()
     obj["metadata"].update(uid="id", resourceVersion="1")
@@ -125,6 +139,15 @@ if key == "namespace" or key == "secret":
     if (root / name).is_file():
         print((root / name).read_text())
     sys.exit()
+if "-n" in args and "--ignore-not-found" not in args:
+    meta = dict(namespace="capa-workers", name="caworkers")
+    if key == "alibabacloudcluster":
+        meta.update(uid="other" if case == "foreign" else "infra",
+                    ownerReferences=[dict(controller=True,kind="Cluster",uid="parent")])
+        reply(metadata=meta, spec=dict(region="test",controlPlaneEndpoint=dict(host="api")))
+    if key == "clusters.cluster.x-k8s.io":
+        meta.update(uid="parent")
+        reply(metadata=meta,spec=dict(infrastructureRef=dict(kind="AlibabaCloudCluster",name="caworkers")))
 if "--ignore-not-found" in args:
     sys.exit()
 if case == "forbidden" and key.startswith("clusterroles."):
