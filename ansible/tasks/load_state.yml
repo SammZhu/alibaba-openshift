@@ -8,6 +8,11 @@
     path: "{{ playbook_dir }}/../state.yml"
   register: state_stat
 
+- name: Require existing state when reading a registered installation
+  ansible.builtin.assert:
+    that: state_stat.stat.isreg and state_stat.stat.exists
+  when: _state_read_only | default(false) | bool
+
 - name: Load existing pipeline state
   ansible.builtin.include_vars:
     file: "{{ playbook_dir }}/../state.yml"
@@ -20,4 +25,4 @@
   loop: "{{ pipeline_state | default({}) | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
-  when: state_stat.stat.exists
+  when: state_stat.stat.exists and not (_state_read_only | default(false) | bool)

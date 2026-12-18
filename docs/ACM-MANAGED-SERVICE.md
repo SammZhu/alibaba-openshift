@@ -72,7 +72,7 @@ flowchart TB
 
 | 阶段 | 工作 | 验收依据 |
 |---|---|---|
-| P0 · 离线准备 | 抽象[本地状态读取](../ansible/tasks/load_state.yml)，按集群隔离加密持久状态、凭据和操作锁。保留独立模式，集中模式下明确 AAP 调度与[本地续期定时器](../ansible/playbooks/platform-worker-timer.yml)的唯一执行方 | 模拟两个客户同名集群、错误身份、并发重试、作业中断和过期报告。错误目标零写入，凭据不进入输出，切换调度不重复续期 |
+| [P0 · 离线准备](ACM-OFFLINE.md) | 抽象[本地状态读取](../ansible/tasks/load_state.yml)，按集群隔离加密持久状态、凭据和操作锁。保留独立模式，集中模式下明确 AAP 调度与[本地续期定时器](../ansible/playbooks/platform-worker-timer.yml)的唯一执行方 | 模拟两个客户同名集群、错误身份、并发重试、作业中断和过期报告。错误目标零写入，凭据不进入输出，切换调度不重复续期 |
 | P1 · 最小试点 | 同一客户在公有云和 Apsara 各导入一个测试集群，验证分组、只报告策略和 AAP 只读巡检 | 重复导入幂等，跨客户访问被拒绝，人工制造的配置偏差能被识别。按[混合云专项验收](PLATFORM-REGRESSION.md#混合云专项验收)验证跨云隔离、断连重连和解除管理 |
 | P1 · 应用交付 | 用同一应用验证单侧选址、双侧部署、分批升级和回退 | 按[混合云应用验收](PLATFORM-REGRESSION.md#混合云应用验收)分别记录部署命中范围、版本、实际访问结果和恢复耗时 |
 | P2 · 生产准备 | 验证[集中监控](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16/html/observability/observing-environments-intro)、受控修复、分批升级、Hub 恢复和目标集群带外恢复 | 分别留存公有云和 Apsara 的测试版本、告警、操作记录和恢复结果。实测 API 不可用、凭据撤销、备份恢复及升级失败时的停止条件 |

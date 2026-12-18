@@ -43,6 +43,7 @@ support HA (multi-AZ) and SNO, then share `site-post.yml` for the worker plane.
 ## Platform integration
 | Doc | What |
 |-----|------|
+| [ACM-OFFLINE](ACM-OFFLINE.md) | P0 encrypted registration, Worker scheduler handoff and isolated offline tests. |
 | [ACM-MANAGED-SERVICE](ACM-MANAGED-SERVICE.md) | Proposed ACM, AAP and OpenShift GitOps integration for Alibaba public cloud and Apsara. [Cluster management](PLATFORM-REGRESSION.md#混合云专项验收) and [application delivery](PLATFORM-REGRESSION.md#混合云应用验收) require separate validation. |
 | [CCM](CCM.md) | Alibaba Cloud Controller Manager (platform=external contract). |
 | [csi-driver-design](csi-driver-design.md) | Alibaba Cloud CSI driver integration. |

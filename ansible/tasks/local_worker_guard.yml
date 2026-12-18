@@ -1,0 +1,43 @@
+---
+- name: Acquire the installation Worker lock without stealing an existing lock
+  ansible.builtin.command:
+    argv: [mkdir, -m, "0700", "{{ playbook_dir }}/../.worker-operation.lock"]
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Guard the standalone scheduler and local handoff
+  block:
+    - name: Check for an existing managed handoff
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../.worker-managed"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      register: _managed_marker
+
+    - name: Require a single scheduler and refuse unguarded managed inventories
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - _local_operation in ['handoff', 'return'] or not _managed_marker.stat.exists
+          - _local_operation in ['handoff', 'return'] or managed_target is not defined
+        fail_msg: Review docs/ACM-OFFLINE.md before changing the Worker scheduler.
+
+    - name: Run local Worker maintenance
+      ansible.builtin.include_tasks: worker_client.yml
+      when: _local_operation == 'worker'
+
+    - name: Enable only the local scheduler
+      ansible.builtin.include_tasks: worker_timer_enable.yml
+      when: _local_operation == 'timer'
+
+    - name: Transfer the scheduler under both locks
+      ansible.builtin.include_tasks: managed_lock.yml
+      when: _local_operation in ['handoff', 'return']
+  always:
+    - name: Release the local Worker lock
+      ansible.builtin.command:
+        argv: [rmdir, "{{ playbook_dir }}/../.worker-operation.lock"]
+      changed_when: false
+      when: not ansible_check_mode

@@ -8,9 +8,9 @@
 
 - name: Save the current result for monitoring
   ansible.builtin.copy:
-    dest: "{{ playbook_dir }}/../worker-client-status.json"
+    dest: "{{ _managed_dir | default(playbook_dir ~ '/..') }}/worker-client-status.json"
     mode: "0600"
-    content: "{{ _client_status | to_nice_json }}"
+    content: "{{ _client_status | combine({'scope': _scope} if _managed_dir is defined else {}) | to_nice_json }}"
 
 - name: Print only expiry and action status
   ansible.builtin.debug:

@@ -1,0 +1,60 @@
+---
+- name: Require explicit scheduler shutdown and a new handoff
+  ansible.builtin.assert:
+    that:
+      - managed_scheduler_drained | default(false) is sameas true
+      - not _managed_marker.stat.exists
+    fail_msg: Disable the local timer, drain outstanding jobs and verify the installation before handoff.
+
+- name: Read only the original installation for enrollment
+  ansible.builtin.include_tasks: load_state.yml
+  vars:
+    _state_read_only: true
+  args:
+    apply:
+      no_log: true
+
+- name: Seal only the verified Worker registration
+  ansible.builtin.set_fact:
+    _sealed: >-
+      {{ pipeline_state | managed_snapshot(managed_target) | to_json
+         | ansible.builtin.vault(lookup('env', 'AO_VAULT_SECRET')) }}
+  no_log: true
+
+- name: Refuse to overwrite any existing managed registration
+  ansible.builtin.stat:
+    path: "{{ _managed_dir }}/state.vault"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: _previous
+
+- name: Look for a retired registration
+  ansible.builtin.stat:
+    path: "{{ _managed_dir }}/retired-{{ _scope }}"
+    follow: false
+  register: _retired
+
+- name: Require an unused cluster slot
+  ansible.builtin.assert:
+    that: not _previous.stat.exists and not _retired.stat.exists
+
+- name: Reserve this handoff generation once, including after a return
+  ansible.builtin.command:
+    argv: [mkdir, -m, "0700", "{{ _managed_dir }}/generation-{{ _scope }}"]
+  changed_when: true
+
+- name: Block local renewals before enabling managed execution
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../.worker-managed"
+    mode: "0600"
+    content: "{{ _scope }}"
+
+- name: Publish encrypted state atomically
+  ansible.builtin.copy:
+    dest: "{{ _managed_dir }}/state.vault"
+    mode: "0600"
+    content: "{{ _sealed }}"
+    decrypt: false
+    force: false
+  no_log: true

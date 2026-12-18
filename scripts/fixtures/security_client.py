@@ -84,7 +84,7 @@ if args[0] == "--kubeconfig=/dev/stdin":
     print("yes" if allowed else "no")
     sys.exit(0 if allowed else 1)
 
-assert args[:2] == ["--kubeconfig", "/fake/auth/kubeconfig"]
+assert args[:2] == ["--kubeconfig", os.environ.get("OFFLINE_KC", "/fake/auth/kubeconfig")]
 if "token" in args:
     assert flag("-o") == "json" and "--duration=24h" in args
     now = int(time.time())
@@ -121,6 +121,10 @@ if "create" in args or "replace" in args:
     reply()
 key = flag("get")
 if key == "clusterversion":
+    if case == "interrupt":
+        (root / "paused").touch()
+        time.sleep(90)
+        sys.exit(1)
     reply(spec=dict(clusterID="wrong" if case == "wrong" else "id"),
           status=dict(desired=dict(version="4.20.50"), history=[dict(version="4.20.50",state="Completed")]))
 if key == "olmconfigs.operators.coreos.com":
