@@ -1,0 +1,45 @@
+---
+- name: Verify subscription scope and channel
+  ansible.builtin.include_tasks: oadp_inventory.yml
+
+- name: Require an existing reviewed subscription with a resolved plan
+  ansible.builtin.assert:
+    that: _oadp_ref.stage == 'resolved'
+    fail_msg: Prepare OADP with platform-oadp.yml and review its InstallPlan before Phase 08.
+
+- name: Read the exact InstallPlan referenced by this subscription
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _oadp_kc }}", -n, openshift-adp, get, installplans.operators.coreos.com, "{{ _oadp_ref.plan }}", -o, json]
+  delegate_to: "{{ _oadp_target }}"
+  register: _oadp_plan_doc
+  no_log: true
+  changed_when: false
+
+- name: Require the manually approved completed plan and current installed CSV
+  ansible.builtin.assert:
+    that:
+      - _oadp_plan_doc.stdout | from_json | oadp_plan(_oadp_ref)
+      - _oadp_ref.installed
+    fail_msg: Review the pending OADP InstallPlan and wait for CSV installation. No plan is approved by this playbook.
+
+- name: Read the installed CSV and data protection API
+  ansible.builtin.command:
+    argv: "{{ ['oc', '--kubeconfig', _oadp_kc] + item + ['-o', 'json'] }}"
+  loop:
+    - [-n, openshift-adp, get, clusterserviceversions.operators.coreos.com, "{{ _oadp_ref.csv }}"]
+    - [get, crd, dataprotectionapplications.oadp.openshift.io]
+  delegate_to: "{{ _oadp_target }}"
+  register: _oadp_objects
+  changed_when: false
+  no_log: true
+
+- name: Require a successful source CSV and an established namespaced API
+  ansible.builtin.assert:
+    that:
+      - _oadp_objects.results[0].stdout | from_json | oadp_csv(_oadp_ref)
+      - crd.metadata.deletionTimestamp is not defined
+      - crd.spec.scope == 'Namespaced'
+      - crd.spec.versions | selectattr('name', 'equalto', 'v1alpha1') | selectattr('served') | list | length == 1
+      - crd.status.conditions | selectattr('type', 'equalto', 'Established') | selectattr('status', 'equalto', 'True') | list | length == 1
+  vars:
+    crd: "{{ _oadp_objects.results[1].stdout | from_json }}"

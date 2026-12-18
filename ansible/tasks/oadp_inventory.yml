@@ -1,0 +1,18 @@
+---
+- name: Inspect the dedicated OADP namespace without reading credentials
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _oadp_kc }}", -n, openshift-adp, get, "{{ item }}", -o, json]
+  loop: [operatorgroups.operators.coreos.com, subscriptions.operators.coreos.com]
+  delegate_to: "{{ _oadp_target }}"
+  register: _oadp_list
+  changed_when: false
+  no_log: true
+
+- name: Reject additional groups, subscriptions, changed sources or automatic approval
+  ansible.builtin.set_fact:
+    _oadp_ref: "{{ _oadp_list.results | oadp_state(oadp_channel | default('stable-1.4')) }}"
+  no_log: true
+
+- name: Display the plan reference for administrator review
+  ansible.builtin.debug:
+    msg: "{{ _oadp_ref }}"

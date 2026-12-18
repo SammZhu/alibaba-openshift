@@ -16,9 +16,13 @@ ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
 ```
 
 此入口只对已登记集群执行 oc get，不取 Secret、不改 OLMConfig、RBAC、订阅或安装状态。
-需读取 ClusterVersion、OLMConfig、全局 CSV、Subscription、OperatorGroup、CRD 和两级角色及绑定。
+需读取 ClusterVersion、OLMConfig、全局 CSV、Subscription、InstallPlan、OperatorGroup、CRD 和两级角色及绑定。
 仅在操作机保存 `security-audit.json`，权限 0600，含 UTC、计数和问题代码。
-身份错误、读取失败或分页不全会中止，旧报告可能仍在，必须同时检查退出状态和时间。
+每次先写入 `audit_incomplete`，完整读取后才替换。身份错误、读取失败或分页不全会中止。
+本地无法写入时旧报告可能仍在，必须同时检查退出状态和时间。报告中的 `pending_approval`、
+`failed_install_plans` 和 `automatic_platform_subscriptions` 是复核计数，缺省代表零。
+其他命名空间的历史失败计划不会单独阻止 Worker 续期。
+若操作机使用受限审计身份，升级前先核实它能跨命名空间列出 InstallPlan，避免定时续期因缺少权限中断。
 单独盘点时可加 `-e security_report_only=true`，它仅允许完整报告中的发现，不能绕过部署门禁。
 
 按 [RHSB-2026-022](https://access.redhat.com/security/vulnerabilities/RHSB-2026-022) 处理。
@@ -47,6 +51,55 @@ oc get rolebindings -A
 静态检查无法解析外部组成员、所有间接提权路径或完整授权器链。
 已发布的 CAPA v0.1.26 仍跨命名空间监听，须限制集群内所有 CAPA 写权限。
 CSI v0.1.16 的无属主资源风险仍按[部署指南](POST-INSTALL.md)核对。
+
+### 可选 OADP 和独立 CSI 订阅
+
+默认 `oadp_enabled: false`，不准备 OADP。Phase 08 每次都运行只读安全审计，包括未启用备份时。
+发现 CAPA 草稿订阅或 CSV、平台 CRD 作用域不符、聚合角色获得受保护 API 或其子资源写权限时会停止。
+启用 CSI 直接管理时，还会拒绝已有 CSI 订阅或拥有驱动 CRD 的有效 CSV。
+先按既定维护流程决定保留的管理器，核对资源和卷归属。不要删除正在使用的 CSV、CRD 或存储对象来绕过检查。
+`csi_managed: false` 只跳过直接管理，不会卸载已有控制器。独立 CSI 的 04 示例使用固定摘要与
+[手动审批](https://olm.operatorframework.io/docs/concepts/crds/subscription/)，不与 Phase 08 的直接部署叠加。
+即使 OperatorGroup 只指向一个命名空间，仍需核查集群级授权。
+
+启用 OADP 时，完成 07 后、执行 08 前按以下顺序处理。确认 `openshift-marketplace/redhat-operators`
+可用，所选通道适配目标版本，离线镜像包含该包和依赖。设置 `oadp_enabled: true` 与 `oadp_channel`，
+示例默认 stable-1.4，制备镜像时保持 OADP_CHANNEL 一致。订阅准备不需要 OSS 密钥。
+从独立记录确认集群 ID，在操作机 `ansible/` 目录用 Bash 执行
+
+```bash
+read -r -p 'OpenShift Cluster ID ' TARGET_ID
+ansible-playbook -i inventory.yml playbooks/platform-oadp.yml -e oadp_action=prepare -e "oadp_confirm_cluster=${TARGET_ID:?}"
+```
+
+prepare 仅创建缺失的 openshift-adp 命名空间、专属 OperatorGroup 和 Manual 订阅。
+它不会修改已有订阅、批准计划、写入备份凭据或创建 DPA。创建中断时先核实残留资源，再重复准备。
+额外订阅或组、全局作用域、来源或通道漂移、自动审批均会阻止准备。
+已有 Automatic 订阅先由管理员审查并切换为 Manual。此前自动批准的计划不会因此变为人工审批记录，
+需等到受控升级形成新的已审核计划。不要删除旧计划或重建订阅伪造审批。
+
+在已确认的部署机上使用目标 kubeconfig 查看当前请求
+
+```sh
+oc -n openshift-adp get operatorgroups.operators.coreos.com
+oc -n openshift-adp get subscriptions.operators.coreos.com redhat-oadp-operator -o yaml
+oc -n openshift-adp get installplans.operators.coreos.com
+```
+
+在 OpenShift 控制台核对订阅引用的计划名、UID、源目录、目标 CSV、全部依赖、镜像、权限和升级影响。
+仅在平台管理员独立审核通过后批准该计划。首次安装及后续升级都需审核。
+回到操作机，等待安装完成后执行默认只读检查
+
+```sh
+ansible-playbook -i inventory.yml playbooks/platform-oadp.yml
+```
+
+只有计划属于当前订阅、UID 一致、Manual 且已批准并完成、当前 CSV 已安装并成功、
+DPA API 已就绪时才能继续。无法确认时检查订阅状态和 CSV 事件。不要仅凭 CRD 存在就写入凭据。
+检查通过后按原安装顺序继续 08a 和 08。Phase 08 在部署前和实际写入备份配置前分别检查。
+备份密钥必须成对提供，均为空时仅验证 Operator。需要备份时通过受保护变量提供独立最小权限
+RAM 凭据及桶、地域与前缀。确认模板生成的 OSS 地址适用于目标网络，专有云自定义端点需另行适配。
+验收时另做实际备份和恢复。停用开关不会卸载 OADP 或撤销现有凭据。
 
 ## 2. 首次创建 Worker 客户端
 
@@ -194,7 +247,8 @@ ansible-playbook -i inventory.yml playbooks/platform-health.yml
 ## 5. 离线和实机验证
 
 安装 ansible-core 与 PyYAML 后运行 `python3 ../scripts/security_test.py`。
-测试分别可加参数 `baseline` 或 `renewal`，模拟定时任务仅预览，不安装单元。
+另用 `python3 ../scripts/olm_security_test.py` 验证审批、漂移及凭据写入门禁。
+原测试分别可加参数 `baseline` 或 `renewal`，模拟定时任务仅预览，不安装单元。
 模拟检查不证明目标版本的 oc、SA 令牌期限、CAPI 客户端所需权限或云端路由接口兼容性。
 公有云和 Apsara 都要验证初装、轮换、过期拒绝、租户隔离、节点关联、驱逐和删除，
 再按[组合验收指南](PLATFORM-REGRESSION.md)完成扩缩容与存储回归。当前均待实机验收。

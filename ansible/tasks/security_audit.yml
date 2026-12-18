@@ -1,4 +1,12 @@
 ---
+- name: Invalidate stale success before contacting the cluster
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../security-audit.json"
+    mode: "0600"
+    content: >-
+      {{ {'passed': false, 'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'findings': {'audit_incomplete': 1}, 'counts': {}} | to_nice_json }}
+
 - name: Read the registered installation and verify the live cluster
   ansible.builtin.include_tasks: security_target.yml
 
@@ -18,6 +26,7 @@
       loop:
         - {key: csv, api: clusterserviceversions.operators.coreos.com, namespaced: true}
         - {key: sub, api: subscriptions.operators.coreos.com, namespaced: true}
+        - {key: plans, api: installplans.operators.coreos.com, namespaced: true}
         - {key: og, api: operatorgroups.operators.coreos.com, namespaced: true}
         - {key: crd, api: customresourcedefinitions.apiextensions.k8s.io, namespaced: false}
         - {key: cr, api: clusterroles.rbac.authorization.k8s.io, namespaced: false}

@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [baseline, renewal]
+        suite: [baseline, renewal, olm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,7 +36,10 @@ jobs:
         with:
           python-version: '3.13'
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19' PyYAML
-      - run: python3 scripts/security_test.py ${{ matrix.suite }}
+      - if: matrix.suite != 'olm'
+        run: python3 scripts/security_test.py ${{ matrix.suite }}
+      - if: matrix.suite == 'olm'
+        run: python3 scripts/olm_security_test.py
 
   platform-combination:
     runs-on: ubuntu-latest

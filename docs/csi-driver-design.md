@@ -1,6 +1,6 @@
 # Alibaba Cloud CSI Driver 集成设计
 
-**状态**：代码完成（env-free 全部实现，待集群 live 验证）
+历史设计参考。当前安装使用 [Phase 08](POST-INSTALL.md)，独立 CSI 和可选 OADP 订阅使用[手动审批](PLATFORM-SECURITY.md)。
 **版本**：v0.12（operator-native NAS filesystem 模式供给落 main,随 v0.1.1 发版生效;补气隙 CSI driver 镜像引入 v0.11）
 **日期**：2026-06-12
 **阶段**：Phase 1 扩展（存储支持）

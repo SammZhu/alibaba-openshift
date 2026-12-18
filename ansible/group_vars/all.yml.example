@@ -163,8 +163,9 @@ apsara_peer_ri_spec:         "Large.1"   # (B) Router Interface spec (valid on s
 
 # ── OADP / OSS backup (optional, day-2) ──────────────────────────────────────
 # Backs up cluster resources + PV data to Alibaba Cloud OSS (S3-compatible) via
-# the OADP/Velero operator. Disabled by default. To enable: provision an OSS
-# bucket + a DEDICATED minimum-privilege RAM user (oss:* on that bucket only —
+# the OADP/Velero operator. Before Phase 08 follow docs/PLATFORM-SECURITY.md
+# for platform-oadp.yml prepare, manual plan approval and inspect. Provision an OSS
+# bucket + a DEDICATED minimum-privilege RAM user (only the required backup operations on that bucket,
 # do NOT reuse the node instance RAM role), then set oadp_enabled: true and fill
 # the AK/SK below in group_vars/all.yml (gitignored) or ansible-vault — NEVER
 # commit real credentials. Air-gap: rebuild the mirror tarball with OADP_MIRROR=true

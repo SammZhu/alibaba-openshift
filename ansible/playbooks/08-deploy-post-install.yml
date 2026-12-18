@@ -31,14 +31,8 @@
       ansible.builtin.include_tasks: ../tasks/platform_versions.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
 
-    - name: Gate the optional OLM installation before any deployment writes
-      ansible.builtin.include_tasks: ../tasks/security_audit.yml
-      when: oadp_enabled | default(false) | bool
-
-    - name: Require clean findings for OADP
-      ansible.builtin.assert:
-        that: _security_summary.passed
-      when: oadp_enabled | default(false) | bool
+    - name: Block conflicting OLM management before any deployment writes
+      ansible.builtin.include_tasks: ../tasks/phase08_olm.yml
 
     - name: Resolve the deploy host (jump host, or the operator over peering)
       ansible.builtin.include_tasks: ../tasks/deploy_host.yml
@@ -1083,71 +1077,9 @@
             - nas_vsw_id | default('') | length > 0
             - nas_zone_id | default('') | length > 0
 
-    # ── OADP / OSS backup (optional, opt-in via oadp_enabled) ─────────────────
-    # Deploys the OADP operator (OLM Subscription from redhat-operators), then —
-    # only if backup credentials are supplied — the cloud-credentials Secret and
-    # the DataProtectionApplication (both rendered from oadp_* vars via stdin, so
-    # the AK/SK never lands on disk). Air-gap: the redhat-oadp-operator package
-    # must already be in the private mirror (build-mirror-tarball.sh OADP_MIRROR=true).
-    - name: Apply OADP operator Subscription
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: "{{ lookup('file', deploy_repo + '/custom_manifests/05-oadp-subscription.yaml') }}"
-      register: oadp_sub
-      changed_when: "'unchanged' not in oadp_sub.stdout"
+    - name: Verify OADP again on the actual writer before sending credentials
+      ansible.builtin.include_tasks: ../tasks/oadp_backup.yml
       when: oadp_enabled | default(false) | bool
-
-    - name: Wait for DataProtectionApplication CRD Established
-      ansible.builtin.command:
-        argv:
-          - oc
-          - --kubeconfig
-          - "{{ kubeconfig_file }}"
-          - wait
-          - --for=condition=Established
-          - --timeout=300s
-          - crd/dataprotectionapplications.oadp.openshift.io
-      register: oadp_crd_wait
-      retries: 10
-      delay: 15
-      until: oadp_crd_wait.rc == 0
-      changed_when: false
-      when: oadp_enabled | default(false) | bool
-
-    - name: Apply OADP OSS credentials Secret (rendered via stdin, never on disk)
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/05-oadp-oss-credentials.yaml.j2') }}"
-      register: oadp_creds
-      changed_when: "'unchanged' not in oadp_creds.stdout"
-      no_log: true
-      when:
-        - oadp_enabled | default(false) | bool
-        - oadp_oss_access_key_id | default('') | length > 0
-
-    - name: Apply DataProtectionApplication (rendered from oadp_* vars)
-      ansible.builtin.command:
-        argv: [oc, --kubeconfig, "{{ kubeconfig_file }}", apply, -f, "-"]
-      args:
-        stdin: "{{ lookup('template', deploy_repo + '/custom_manifests/05-oadp-dpa.yaml.j2') }}"
-      register: oadp_dpa
-      changed_when: "'unchanged' not in oadp_dpa.stdout"
-      when:
-        - oadp_enabled | default(false) | bool
-        - oadp_oss_access_key_id | default('') | length > 0
-
-    - name: OADP operator deployed without backup credentials (subscription only)
-      ansible.builtin.debug:
-        msg: >
-          OADP operator installed but oadp_oss_access_key_id is empty — skipped the
-          cloud-credentials Secret and DataProtectionApplication. Set
-          oadp_oss_access_key_id / _secret (dedicated backup RAM user) and re-run
-          08 to finish the backup wiring.
-      when:
-        - oadp_enabled | default(false) | bool
-        - oadp_oss_access_key_id | default('') | length == 0
 
     # ── Pin ingress to the nodes the load balancer actually forwards to ───────
     # The *.apps CLB's backend set is fixed when the stack is created:
@@ -1259,7 +1191,7 @@
           ✓ CAPI provider applied. CSI management enabled={{ csi_managed | default(true) | bool }}
             (driven from operator → executed on {{ 'jump host ' ~ ansible_host if (_dh_via_jump | default(false) | bool) else 'the operator host' }}).
 
-          {% if oadp_enabled | default(false) | bool %}✓ OADP operator applied{% if oadp_oss_access_key_id | default('') | length > 0 %} + cloud-credentials + DataProtectionApplication (OSS backup → {{ oadp_oss_bucket }}){% else %} (subscription only — set oadp_oss_access_key_id to finish){% endif %}
+          {% if oadp_enabled | default(false) | bool %}✓ OADP installation verified{% if oadp_oss_access_key_id | default('') | length > 0 %} + cloud-credentials + DataProtectionApplication (OSS backup → {{ oadp_oss_bucket }}){% else %} (verification only — configure both backup keys to finish){% endif %}
           {% endif %}
           Verify{{ ' on the jump host' if (_dh_via_jump | default(false) | bool) else '' }}:
           {% if _dh_via_jump | default(false) | bool %}  ssh root@{{ ansible_host }}

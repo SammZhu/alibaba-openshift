@@ -1,0 +1,19 @@
+---
+- name: Check the installed release, OLM inventory and RBAC
+  ansible.builtin.include_tasks: security_audit.yml
+
+- name: Require the reviewed version and one management path
+  ansible.builtin.assert:
+    that:
+      - _security_summary.passed
+      - (_own_cv.stdout | from_json).status.desired.version == openshift_version
+      - not csi_managed | default(true) | bool or not _security_summary.counts.csi_olm_owners | default(0)
+      - not csi_managed | default(true) | bool or not _security_summary.counts.csi_olm_subscriptions | default(0)
+    fail_msg: Review OLM security and conflicting CSI ownership in docs/PLATFORM-SECURITY.md before proceeding.
+
+- name: Check OADP before any Phase 08 changes
+  ansible.builtin.include_tasks: oadp_ready.yml
+  vars:
+    _oadp_kc: "{{ _own_kc }}"
+    _oadp_target: ownership_target
+  when: oadp_enabled | default(false) | bool

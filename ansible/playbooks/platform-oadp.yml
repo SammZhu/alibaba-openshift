@@ -1,0 +1,77 @@
+---
+- name: Inspect or prepare a dedicated manually approved OADP subscription
+  hosts: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    _oadp_kc: "{{ _own_kc }}"
+    _oadp_target: ownership_target
+    _oadp_action: "{{ oadp_action | default('inspect') }}"
+  tasks:
+    - name: Verify the registered installation and security baseline
+      ansible.builtin.include_tasks: ../tasks/security_audit.yml
+
+    - name: Require explicit preparation on the confirmed installation
+      ansible.builtin.assert:
+        that:
+          - _oadp_action in ['inspect', 'prepare']
+          - _security_summary.passed
+          - (_own_cv.stdout | from_json).status.desired.version == openshift_version
+          - _oadp_action == 'inspect' or oadp_enabled | default(false) | bool
+          - _oadp_action == 'inspect' or oadp_confirm_cluster | default('') == pipeline_state.ownership.cluster_id
+          - not pipeline_state.pending_ros_delete | default({})
+
+    - name: Verify the installation without mutation
+      ansible.builtin.include_tasks: ../tasks/oadp_ready.yml
+      when: _oadp_action == 'inspect'
+
+    - name: Create only missing OADP resources
+      when: _oadp_action == 'prepare'
+      block:
+        - name: Verify the dedicated group and subscription before any creation
+          ansible.builtin.include_tasks: ../tasks/oadp_inventory.yml
+
+        - name: Inspect the dedicated namespace
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ _own_kc }}", get, namespace, openshift-adp, --ignore-not-found, -o, json]
+          delegate_to: ownership_target
+          register: _adp_ns
+          changed_when: false
+
+        - name: Refuse inactive or terminating namespaces
+          ansible.builtin.assert:
+            that:
+              - _adp_ns.stdout == '' or (obj.status.phase == 'Active' and obj.metadata.deletionTimestamp is not defined)
+          vars:
+            obj: "{{ _adp_ns.stdout | default('{}', true) | from_json }}"
+
+        - name: Load the reviewed namespace, group and manual subscription
+          ansible.builtin.set_fact:
+            _adp_objects: "{{ lookup('file', playbook_dir ~ '/../../custom_manifests/05-oadp-subscription.yaml') | from_yaml_all | list }}"
+
+        - name: Check the template before submitting it
+          ansible.builtin.assert:
+            that:
+              - _adp_objects | map(attribute='kind') | list == ['Namespace', 'OperatorGroup', 'Subscription']
+              - _adp_objects[2].spec.installPlanApproval == 'Manual'
+              - _adp_objects[1].spec.targetNamespaces == ['openshift-adp']
+
+        - name: Create the subscription without updating existing objects or approving plans
+          ansible.builtin.command:
+            argv: [oc, --kubeconfig, "{{ _own_kc }}", create, -f, "-"]
+            stdin: "{{ manifest | to_json }}"
+          vars:
+            manifest: >-
+              {{ item | combine({'spec': {'channel': oadp_channel | default('stable-1.4')}}, recursive=true)
+                 if item.kind == 'Subscription' else item }}
+          delegate_to: ownership_target
+          changed_when: true
+          loop: "{{ _adp_objects }}"
+          when:
+            - _oadp_ref.stage == 'missing'
+            - item.kind != 'Namespace' or _adp_ns.stdout == ''
+            - item.kind != 'OperatorGroup' or not _oadp_ref.group | default(false)
+
+        - name: Hand the plan to the platform administrator
+          ansible.builtin.debug:
+            msg: Review the OADP InstallPlan independently, then rerun platform-oadp.yml without prepare. No credentials were applied.

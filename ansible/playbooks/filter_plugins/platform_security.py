@@ -8,7 +8,7 @@ CSI = "alibabacloudcsidrivers.csi.alibabacloud.com"
 CAPA = {"alibabacloudcontrolplanes.controlplane.cluster.x-k8s.io"}
 CAPA.update("alibabacloud" + k + ".infrastructure.cluster.x-k8s.io"
             for k in ("clusters", "machines", "clustertemplates", "machinetemplates"))
-KEYS = {"csv", "sub", "og", "crd", "role", "cr", "rb", "crb"}
+KEYS = {"csv", "sub", "plans", "og", "crd", "role", "cr", "rb", "crb"}
 
 
 def fixed(version):
@@ -70,6 +70,14 @@ def client_risk(rule):
         "clusters.cluster.x-k8s.io", "machinesets.cluster.x-k8s.io", CSI))
 
 
+def writes_api(rule, api):
+    # Include status, scale, finalizers and wildcard subresources.
+    plural, group = api.split(".", 1)
+    return (bool(set(rule.get("apiGroups", [])) & {"*", group})
+            and bool(set(rule.get("verbs", [])) & WRITES)
+            and any(r.split("/", 1)[0] in {plural, "*"} for r in rule.get("resources", [])))
+
+
 def audit(cv, config, results, ns):
     data = {r["item"]["key"]: items(json.loads(r["stdout"])) for r in results}
     if set(data) != KEYS or len(results) != len(KEYS):
@@ -84,6 +92,9 @@ def audit(cv, config, results, ns):
     if aggregation.get("enableAPIs"):
         issues["aggregation_exceptions"] += len(aggregation["enableAPIs"])
     scopes = {obj["metadata"]["name"]: obj["spec"]["scope"] for obj in data["crd"]}
+    for key, scope in {**dict.fromkeys(CAPA, "Namespaced"), CSI: "Cluster"}.items():
+        if key in scopes and scopes[key] != scope:
+            issues["unexpected_platform_scope"] += 1
     owned = {}
     for csv in data["csv"]:
         if "olm.copiedFrom" in csv["metadata"].get("labels", {}) or csv.get("status", {}).get("reason") == "Copied":
@@ -94,9 +105,24 @@ def audit(cv, config, results, ns):
                 issues["unknown_owned_scope"] += 1
             if name in CAPA:
                 issues["capa_draft_installed"] += 1
+            if name == CSI:
+                stats["csi_olm_owners"] += 1
             owned[name] = scopes.get(name)
+    for plan in data["plans"]:
+        phase = plan.get("status", {}).get("phase")
+        if phase == "RequiresApproval":
+            stats["pending_approval"] += 1
+        elif phase == "Failed":
+            stats["failed_install_plans"] += 1
     for sub in data["sub"]:
+        package = sub["spec"]["name"]
+        if package == "alibaba-cloud-csi-operator":
+            stats["csi_olm_subscriptions"] += 1
+        if package == "cluster-api-provider-alibabacloud":
+            issues["capa_draft_subscription"] += 1
         if sub["spec"].get("installPlanApproval") != "Manual":
+            if package in {"redhat-oadp-operator", "alibaba-cloud-csi-operator"}:
+                stats["automatic_platform_subscriptions"] += 1
             stats["automatic_subscriptions"] += 1
     stats["all_namespace_groups"] = sum(not g["spec"].get("targetNamespaces") and
                                         not g["spec"].get("selector") for g in data["og"])
@@ -113,7 +139,7 @@ def audit(cv, config, results, ns):
                 continue
             aggregated = name in ("admin", "edit", "view") or any(
                 "aggregate-to-" in k and v == "true" for k, v in meta.get("labels", {}).items())
-            if aggregated and any(matches(rule, api, WRITES) for api in targets for rule in rules):
+            if aggregated and any(writes_api(rule, api) for api in targets for rule in rules):
                 issues["aggregated_or_effective_writes"] += 1
     for kind in ("rb", "crb"):
         for binding in data[kind]:
@@ -144,7 +170,7 @@ def audit(cv, config, results, ns):
             for api, level in targets.items():
                 if level == "Cluster" and scope:
                     continue
-                if any(matches(rule, api, WRITES) for rule in rules):
+                if any(writes_api(rule, api) for rule in rules):
                     stats["csi_write_grants" if api == CSI else
                           "capa_write_grants" if api in CAPA else "other_owned_write_grants"] += 1
                     if ref["name"] in ("edit", "admin", "view"):

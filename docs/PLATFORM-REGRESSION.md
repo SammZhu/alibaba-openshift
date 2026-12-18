@@ -2,8 +2,9 @@
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
-> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。先完成至 10，
-> 按指南创建专用服务账号后执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
+> `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。08 会复查安全基线，避免 CSI 重复部署。
+> 若启用 OADP，请在 08 前准备订阅、人工批准计划并验证安装。
+> 完成 10 后按指南创建专用服务账号，再执行 12。新池使用 `capa-workers`。登记后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-worker-client.yml` 检查期限和权限。
 > 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
@@ -15,6 +16,13 @@
 |---|---|---|
 | Alibaba Cloud 公有云 | 待验收 | 操作机调用 aliyun，跳板机执行 oc |
 | Apsara 专有云 | 待验收 | 操作机调用 cloudcli，使用跳板机或本地直连 API |
+
+## OLM 专项验收
+
+在隔离集群检查只读报告和权限。选用 OADP 时，按[安全指南](PLATFORM-SECURITY.md)准备订阅，
+确认待审批阶段无凭据写入。人工审核通过后验证计划、CSV、DPA 就绪，再做备份和恢复。
+分别记录公有云和 Apsara 的可用目录、通道与审批结果，不附原始计划或凭据。
+未部署 OADP 时注明跳过，仍需检查 CSI 管理路径唯一。
 
 ## Worker 凭据专项验收
 
