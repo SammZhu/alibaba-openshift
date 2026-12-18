@@ -4,6 +4,7 @@
     file: ../state.yml
     name: pipeline_state
   no_log: true
+  when: _managed_dir is not defined
 
 - name: Select only routing and ownership fields
   ansible.builtin.set_fact:
@@ -11,7 +12,7 @@
     mirror_stack_id: "{{ pipeline_state.mirror_stack_id }}"
     mirror_vpc_id: "{{ pipeline_state.mirror_vpc_id }}"
     api_lb_endpoint: "{{ pipeline_state.api_lb_endpoint }}"
-    jump_host_ip: "{{ pipeline_state.jump_host_ip | default('') }}"
+    jump_host_ip: "{{ '' if _managed_dir is defined else pipeline_state.jump_host_ip | default('') }}"
   no_log: true
 
 - name: Check live identity against registration before inspection

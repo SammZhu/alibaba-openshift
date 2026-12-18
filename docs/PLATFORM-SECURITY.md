@@ -1,5 +1,7 @@
 # OLM Classic 安全基线与 Worker 凭据
 
+> **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
+
 适用于公有云和 Apsara 的 split 安装。以下命令从安装仓库的 `ansible/` 执行。
 保留原 inventory、安装目录与 state.yml，旧环境先按[归属指南](TEARDOWN.md)核对并登记。
 使用固定版本的同级仓库。无实机时只运行文末的模拟测试。

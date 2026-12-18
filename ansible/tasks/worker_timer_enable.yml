@@ -1,0 +1,26 @@
+---
+- name: Install only by explicit request
+  when: _timer_action == 'enable'
+  block:
+    - name: Ensure the user unit directory exists
+      ansible.builtin.file:
+        state: directory
+        path: "{{ _timer_dir }}"
+        mode: "0700"
+
+    - name: Write the user units without credentials
+      ansible.builtin.copy:
+        dest: "{{ _timer_dir }}/{{ _timer_name }}.{{ item.ext }}"
+        content: "{{ item.content }}"
+        mode: "0600"
+      loop:
+        - {ext: service, content: "{{ _timer_service }}"}
+        - {ext: timer, content: "{{ _timer_schedule }}"}
+
+    - name: Enable periodic checks in this user manager
+      ansible.builtin.systemd_service:
+        scope: user
+        name: "{{ _timer_name }}.timer"
+        daemon_reload: true
+        enabled: true
+        state: started

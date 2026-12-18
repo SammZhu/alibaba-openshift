@@ -1,0 +1,72 @@
+---
+- name: Prepare or consume a single encrypted Worker installation
+  hosts: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    _operation: "{{ managed_action | default('verify') }}"
+    _action: "{{ 'renew' if _operation == 'renew' else 'inspect' }}"
+    _w_id: "{{ pipeline_state.ownership.cluster_id }}"
+    _w_oc: [oc, --kubeconfig, "{{ _own_kc }}"]
+    _worker_rbac: "{{ lookup('file', playbook_dir ~ '/../../custom_manifests/worker-client-rbac.yaml') | from_yaml_all | list }}"
+  tasks:
+    - name: Validate the reviewed inventory and private persistent storage
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_connection == 'local'
+          - _operation in ['handoff', 'verify', 'audit', 'inspect', 'renew', 'status', 'return']
+          - managed_target is mapping
+          - managed_target.platform == cloud_platform and cloud_platform in ['public', 'apsara']
+          - managed_target.name == cluster_name and managed_target.region == region
+          - managed_target.cluster_id == worker_confirm_cluster
+          - managed_target.secret_uid == worker_confirm_secret
+          - managed_target.namespace == worker_namespace | default('capa-workers')
+          - _action == ('renew' if _operation == 'renew' else 'inspect')
+          - managed_target.kubeconfig_sha256 is match('^[0-9a-f]{64}\Z')
+          - managed_root is match('^/')
+          - managed_root == managed_root | realpath
+          - not managed_root.startswith((playbook_dir | dirname | dirname | realpath) ~ '/')
+          - managed_root != (playbook_dir | dirname | dirname | realpath)
+          - managed_target | managed_scope | length == 64
+          - lookup('env', 'AO_VAULT_SECRET') | length >= 32
+        fail_msg: Review the target and credential injection in docs/ACM-OFFLINE.md.
+      no_log: true
+
+    - name: Pin the cluster directory and the approved registration
+      ansible.builtin.set_fact:
+        _managed_dir: "{{ managed_root }}/{{ managed_target.cluster_id | hash('sha256') }}"
+        _scope: "{{ managed_target | managed_scope }}"
+
+    - name: Require private storage without symlinks
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop: ["{{ managed_root }}", "{{ _managed_dir }}"]
+      register: _dirs
+
+    - name: Refuse insecure directories and implicit enrollment
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists or (_operation == 'handoff' and item.item == _managed_dir)
+          - not item.stat.exists or (item.stat.isdir and item.stat.mode == '0700' and item.stat.writeable)
+      loop: "{{ _dirs.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Prepare the persistent cluster directory during handoff only
+      ansible.builtin.file:
+        path: "{{ _managed_dir }}"
+        state: directory
+        mode: "0700"
+      when: _operation == 'handoff'
+
+    - name: Serialize transfer with the original installation
+      ansible.builtin.include_tasks: ../tasks/local_worker_guard.yml
+      vars:
+        _local_operation: "{{ _operation }}"
+      when: _operation in ['handoff', 'return']
+
+    - name: Run only the authorized operation under the cluster lock
+      ansible.builtin.include_tasks: ../tasks/managed_lock.yml
+      when: _operation not in ['handoff', 'return']
