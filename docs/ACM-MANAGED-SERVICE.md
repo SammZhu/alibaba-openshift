@@ -1,4 +1,4 @@
-# 架构决策提案：复用 Red Hat ACM 管理阿里云上的 OpenShift 集群
+# 阿里云 OpenShift 混合云架构提案 — ACM 多集群管理与应用交付
 
 **需求已确认，方案待验证。** 托管架构必须覆盖阿里云公有云、Apsara 专有云（私有云）以及两者组成的混合云。当前安装无需 ACM 或 AAP，仓库尚未实现下述注册和集中运维流程。现有用户继续使用 [Ansible 安装指南](../ansible/README.md)和[平台巡检指南](PLATFORM-OPERATIONS.md)。
 
@@ -6,9 +6,9 @@
 
 优先复用 Red Hat Advanced Cluster Management for Kubernetes（ACM）及其 multicluster engine（MCE）。保留现有 Ansible + ROS 建群路径，在集群验收后按需导入 ACM。首期试点设两项独立的通过条件，一是集群统一管理与巡检，二是通过 ACM 应用管理和 OpenShift GitOps 将同一应用交付到公有云与 Apsara。暂缓自研第四个通用多集群管理平台。
 
-这样可以独立验证两个问题。一个是 ACM 能否管理已经运行的集群，另一个是云平台生命周期操作能否安全集中执行。前者无需等待 CAPI 迁移、Hosted Control Plane 或阿里云原生建群插件。未来若有客户自助申请、配额审批或计费需求，单独评估这些功能的服务接口。
+导入存量集群无需等待 CAPI 迁移、Hosted Control Plane 或阿里云原生建群插件。先验证只读巡检，再向专用测试命名空间授权应用部署。云资源写入另行审批。按[试点验收矩阵](PLATFORM-REGRESSION.md#混合云试点验收矩阵)分别报告互通和隔离模式的结果。
 
-**支持边界**　以 [ACM 2.16 支持矩阵](https://access.redhat.com/kb/7136928) 为选型依据。OCP 4.20 在 Hub 和受管集群版本列表内，阿里云未列入该矩阵的原生建群提供商。版本匹配不能证明自定义平台、Provider 或整套托管服务获得官方支持。实施前复核实际 OCP、ACM、MCE、AAP 版本、订阅、支持范围和离线依赖。两种云分别验收，现阶段不承诺生产 SLA。
+**支持边界**　以 [ACM 2.16 支持矩阵](https://access.redhat.com/kb/7136928) 为选型依据。OCP 4.20 在 Hub 和受管集群版本列表内，阿里云未列入该矩阵的原生建群提供商。版本匹配不能证明自定义平台、Provider 或整套托管服务获得官方支持。实施前复核实际 OCP、ACM、MCE、AAP 和 OpenShift GitOps 版本、订阅、支持范围和离线依赖。两种云分别验收，现阶段不承诺生产 SLA。
 
 ## 管理职责
 
@@ -24,6 +24,20 @@
 ## 混合云架构
 
 首期按同一客户在两侧各运行独立 OpenShift 集群设计。统一集群清单、策略基线和变更审批，两侧分别维护控制平面、Worker 池、CCM、CSI 和持久数据。单集群跨云拉伸、跨云卷复制和应用自动故障切换需要另行设计与验收。
+
+下图展示受控互通模式的管理与应用交付路径。隔离模式在每个域内独立部署管理组件，按发布编号核对结果。
+
+```mermaid
+flowchart TB
+    Git["经审批的应用版本与环境配置"] --> Apps["OpenShift GitOps · ApplicationSet"]
+    Hub["ACM Hub · MCE"] -->|Placement| Apps
+    Hub -->|治理与巡检| Public["公有云 OpenShift"]
+    Hub -->|治理与巡检| Private["Apsara OpenShift"]
+    Apps -->|应用定义| Public
+    Apps -->|应用定义| Private
+    AAP["AAP · Ansible"] -->|公有云执行环境| Public
+    AAP -->|专有云执行环境| Private
+```
 
 | 场景 | 管理方式 | 作业与数据边界 |
 |---|---|---|
@@ -49,7 +63,7 @@
 
 ## 从安装到解除管理
 
-1. **注册前核验。** 现有安装与[平台验收](PLATFORM-REGRESSION.md)完成后，按[归属校验](../ansible/tasks/ownership/target.yml)比对在线 `ClusterVersion.spec.clusterID`、登记的 ROS 栈、区域和目标环境。身份不符或不可验证时停止。由管理员明确选择 Hub 和客户分组。
+1. **注册前核验。** 两侧各自完成安装和[单云平台验收](PLATFORM-REGRESSION.md)后，按[归属校验](../ansible/tasks/ownership/target.yml)比对在线 `ClusterVersion.spec.clusterID`、登记的 ROS 栈、区域和目标环境。身份不符或不可验证时停止。由管理员明确选择 Hub 和客户分组。
 2. **导入并验证。** 按 [MCE 集群导入流程](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16/html-single/clusters/index)建立管理关系，验证 Klusterlet、集群可用状态、分组和访问边界。导入会在目标集群安装代理，需独立授权。禁止将导入清单中的凭据写入 Git、日志或验收报告。
 3. **先观察再执行。** 先检查 CVO 覆盖项、OLM 安全基线、Worker 凭据期限、CAPI 和 CSI 状态。云侧归属、令牌期限等由 Ansible 检查并汇报带时间戳的结果。后续按白名单启用 [PolicyAutomation 与 AAP](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16/html-single/governance/index)，先触发诊断。禁止由违规事件直接删除资源、批准 OLM 安装计划或移除 CVO 覆盖项。
 4. **解除管理。** 先停止关联作业、撤销自动化访问并保留审计证据，再执行 Detach。管理命名空间可能被清理，不能作为持久状态的唯一副本。解除管理、Hub 失联或删除管理记录均不得触发 ROS、ECS、磁盘或快照销毁。重新导入时重新核验身份。实际销毁仍走[独立的归属校验和销毁流程](TEARDOWN.md)。
