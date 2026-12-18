@@ -54,7 +54,7 @@ Supports two installation methods via the same ROS template — choose `Installa
 
 ## Architecture
 
-**多集群管理规划**　[ACM 与 AAP 架构提案](docs/ACM-MANAGED-SERVICE.md)覆盖阿里云公有云、Apsara 专有云及两者组成的[混合云](docs/ACM-MANAGED-SERVICE.md#混合云架构)。该集成尚未实现，现有安装流程保持不变。
+**混合云管理与应用交付规划**　[ACM 与 AAP 架构提案](docs/ACM-MANAGED-SERVICE.md)覆盖阿里云公有云、Apsara 专有云及两者组成的[混合云](docs/ACM-MANAGED-SERVICE.md#混合云架构)。首期试点分别验收集群管理和[通过 ACM 与 OpenShift GitOps 部署同一应用](docs/PLATFORM-REGRESSION.md#混合云应用验收)。该集成尚未实现，现有安装流程保持不变。
 
 The current recommended deployment uses **two decoupled ROS stacks** driven by
 the Ansible Phase 00–08 playbooks.  A legacy single-stack flow is preserved

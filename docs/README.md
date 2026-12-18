@@ -43,7 +43,7 @@ support HA (multi-AZ) and SNO, then share `site-post.yml` for the worker plane.
 ## Platform integration
 | Doc | What |
 |-----|------|
-| [ACM-MANAGED-SERVICE](ACM-MANAGED-SERVICE.md) | Proposed ACM and AAP integration for Alibaba public cloud, Apsara and hybrid deployments. [Hybrid acceptance criteria](PLATFORM-REGRESSION.md#混合云专项验收) await validation. |
+| [ACM-MANAGED-SERVICE](ACM-MANAGED-SERVICE.md) | Proposed ACM, AAP and OpenShift GitOps integration for Alibaba public cloud and Apsara. [Cluster management](PLATFORM-REGRESSION.md#混合云专项验收) and [application delivery](PLATFORM-REGRESSION.md#混合云应用验收) require separate validation. |
 | [CCM](CCM.md) | Alibaba Cloud Controller Manager (platform=external contract). |
 | [csi-driver-design](csi-driver-design.md) | Alibaba Cloud CSI driver integration. |
 | [bootstrap-reboot](bootstrap-reboot.md) | Boot/reboot recovery (clone-vdb-to-vda, ReplaceSystemDisk). |
