@@ -9,6 +9,10 @@
 > 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
 
+公有云与 Apsara 的统一巡检和断连处理见[混合云架构提案](ACM-MANAGED-SERVICE.md#混合云架构)。当前仍按下文逐集群执行，无需部署 Hub。两侧使用各自的安装目录、状态和凭据，分别留存巡检结果。
+
+未来试点须单独执行[混合云应用验收](PLATFORM-REGRESSION.md#混合云应用验收)，核对 GitOps 状态和两侧应用实际访问结果。当前平台巡检不覆盖应用交付。
+
 ## OLM 巡检
 
 从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。
