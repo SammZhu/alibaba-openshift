@@ -9,6 +9,8 @@
 > 默认提前 30 分钟告警，`platform-worker-timer.yml` 需显式启用，剩余 15 分钟内才自动续期。
 > 旧池不自动迁移，Phase 11 已停用。两种云均待实机验收。
 
+多集群集中巡检的设计见 [ACM 与 AAP 集成提案](ACM-MANAGED-SERVICE.md)。当前仍按下文逐集群执行，无需部署 Hub。
+
 ## OLM 巡检
 
 从 `ansible/` 执行 `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。
