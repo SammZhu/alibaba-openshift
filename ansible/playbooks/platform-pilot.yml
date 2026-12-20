@@ -1,0 +1,28 @@
+---
+- name: Check offline pilot inputs without running any provisioning task
+  hosts: local
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Allow review only
+      ansible.builtin.assert:
+        that:
+          - aevp_mode == 'ReviewOnly'
+          - pilot_step in ['network', 'create', 'register', 'inspect']
+    - name: Validate network and template sizes
+      ansible.builtin.include_tasks: ../tasks/pilot_network.yml
+    - name: Verify the reserved first-pool expansion against ordered placement
+      ansible.builtin.include_tasks: ../tasks/worker_peak.yml
+      vars:
+        desired_zone_count: "{{ worker_zone_count }}"
+        pilot_selected_zones: "{{ ([zone, zone2, zone3] | reject('equalto', '') | unique | list)[:worker_zone_count | int] }}"
+        pilot_review_only: true
+    - name: Validate first issuance or registered client using projected identities
+      ansible.builtin.include_tasks: ../tasks/pilot_identity.yml
+      vars:
+        _worker_ns: "{{ worker_namespace }}"
+        _action: "{{ 'create' if pilot_step == 'register' else pilot_step }}"
+      when: pilot_step != 'network'
+    - name: Finish with no authority to mutate
+      ansible.builtin.debug:
+        msg: NOT_TESTED

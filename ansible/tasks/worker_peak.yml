@@ -2,7 +2,7 @@
 - name: Check placement and temporary replica before provisioning worker networks
   ansible.builtin.assert:
     that:
-      - aevp_mode == 'Approved'
+      - aevp_mode == 'Approved' or (aevp_mode == 'ReviewOnly' and pilot_review_only | default(false) is true)
       - aevp_worker_peak is mapping
       - pilot_selected_zones is sequence and pilot_selected_zones is not string
       - pilot_selected_zones | length == desired_zone_count | int

@@ -1,0 +1,18 @@
+---
+- name: Validate the complete first-install access path before any ROS write
+  ansible.builtin.assert:
+    that:
+      - aevp_mode in ['ReviewOnly', 'Approved']
+      - cloud_platform in ['public', 'apsara']
+      - mirror_enabled is true
+      - zone | length > 0 and zone2 | length > 0
+      - worker_system_disk_size is integer and worker_system_disk_size == 40
+      - >-
+        (cloud_platform == 'public' and aevp_network == 'jump' and enable_jump_host is true
+         and not existing_vpc_id and not existing_vswitch_id and not apsara_peer_operator_vpc_id) or
+        (cloud_platform == 'apsara' and enable_jump_host is false and
+        ((aevp_network == 'helper' and existing_vpc_id is match('^vpc-[a-zA-Z0-9-]+$')
+          and existing_vswitch_id is match('^vsw-[a-zA-Z0-9-]+$') and not apsara_peer_operator_vpc_id) or
+         (aevp_network == 'peering' and apsara_peer_operator_vpc_id is match('^vpc-[a-zA-Z0-9-]+$')
+          and not existing_vpc_id and not existing_vswitch_id)))
+    fail_msg: Review the approved mirror access path, ROS slots and disk sizing.

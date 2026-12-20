@@ -6,6 +6,15 @@
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - name: Check pilot network inputs and refuse review material
+      when: aevp_mode is defined or aevp_network is defined
+      block:
+        - name: Require approved execution inputs
+          ansible.builtin.assert:
+            that: aevp_mode == 'Approved'
+        - name: Check the frozen access path
+          ansible.builtin.include_tasks: ../tasks/pilot_network.yml
+
     - name: Check the OLM security floor before proceeding
       ansible.builtin.include_tasks: ../tasks/olm_floor.yml
 

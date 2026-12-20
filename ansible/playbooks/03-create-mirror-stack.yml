@@ -22,13 +22,14 @@
   # cloud: cloud_env is {} — a no-op.
   environment: "{{ cloud_env | default({}) }}"
   tasks:
-    - name: Reject review-only handoffs and missing ROS slots before provisioning
-      ansible.builtin.assert:
-        that:
-          - aevp_mode == 'Approved'
-          - zone | default('') | length > 0
-          - zone2 | default('') | length > 0
-      when: aevp_mode is defined
+    - name: Check pilot network inputs and refuse review material
+      when: aevp_mode is defined or aevp_network is defined
+      block:
+        - name: Require approved execution inputs
+          ansible.builtin.assert:
+            that: aevp_mode == 'Approved'
+        - name: Check the frozen access path
+          ansible.builtin.include_tasks: ../tasks/pilot_network.yml
 
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml

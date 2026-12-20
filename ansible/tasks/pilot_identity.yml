@@ -1,0 +1,14 @@
+---
+- name: Distinguish first issuance from a registered Worker client
+  ansible.builtin.assert:
+    that:
+      - pipeline_state.ownership.cluster_id | length > 0
+      - pipeline_state.ownership.capa is mapping
+      - >-
+        (_action == 'create' and not pipeline_state.ownership.capa and
+         worker_confirm_cluster | default('') == pipeline_state.ownership.cluster_id and
+         worker_token_file | default('') is match('^/')) or
+        (_action in ['inspect','renew','rotate'] and
+         pipeline_state.ownership.capa.namespace | default('') == _worker_ns and
+         pipeline_state.ownership.capa.uid | default('') | length > 0)
+    fail_msg: Create once after 10. Register through 12 before inspecting or renewing.

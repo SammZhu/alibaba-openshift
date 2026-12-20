@@ -61,6 +61,14 @@
   changed_when: false
   check_mode: false
 
+- name: Bind restored pilot installer to its signed source
+  when: aevp_installer_sha is defined
+  ansible.builtin.assert:
+    that:
+      - aevp_installer_sha is match('^[0-9a-f]{40}$')
+      - _platform_install.stdout == aevp_installer_sha
+      - not ansible_check_mode
+
 - name: Report platform combination for the acceptance record
   ansible.builtin.debug:
     msg: >-
