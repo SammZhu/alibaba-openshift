@@ -1,5 +1,7 @@
 # OpenShift on Alibaba Cloud
 
+AEVP 候选源码增加 [Worker 峰值检查](docs/PLATFORM-OPERATIONS.md#aevp-worker)。不改变正式镜像版本。
+
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。08 会复查安全基线，避免 CSI 重复部署。

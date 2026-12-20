@@ -1,0 +1,16 @@
+---
+- name: Require a policy rejection
+  block:
+    - name: Apply the production check
+      ansible.builtin.include_tasks: worker_peak.yml
+      vars:
+        _target_zones: "{{ scenario.zones }}"
+        aevp_mode: "{{ scenario.mode | default('Approved') }}"
+        aevp_worker_peak: "{{ scenario.limits | default({'az1': 3, 'az2': 2}) }}"
+    - name: Detect unexpected admission
+      ansible.builtin.fail:
+        msg: Unexpected admission
+  rescue:
+    - name: Only accept an assertion failure
+      ansible.builtin.assert:
+        that: ansible_failed_task.action == 'ansible.builtin.assert'
