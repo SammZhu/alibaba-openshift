@@ -4,7 +4,7 @@
     - name: Apply the production check
       ansible.builtin.include_tasks: worker_peak.yml
       vars:
-        _target_zones: "{{ scenario.zones }}"
+        pilot_selected_zones: "{{ scenario.zones }}"
         aevp_mode: "{{ scenario.mode | default('Approved') }}"
         aevp_worker_peak: "{{ scenario.limits | default({'az1': 3, 'az2': 2}) }}"
     - name: Detect unexpected admission

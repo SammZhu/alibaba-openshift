@@ -8,7 +8,7 @@
     desired_zone_count: 2
     replicas_per_zone: 2
     aevp_worker_peak: {az1: 3, az2: 2}
-    _target_zones: [az1, az2]
+    pilot_selected_zones: [az1, az2]
   tasks:
     - name: Accept the reserved scale test
       ansible.builtin.include_tasks: ../tasks/worker_peak.yml
@@ -16,7 +16,7 @@
       ansible.builtin.include_tasks: ../tasks/worker_peak.yml
       vars:
         desired_zone_count: 1
-        _target_zones: [az1]
+        pilot_selected_zones: [az1]
         aevp_worker_peak: {az1: 3}
     - name: Exercise each rejection
       ansible.builtin.include_tasks: ../tasks/worker_peak_negative.yml
