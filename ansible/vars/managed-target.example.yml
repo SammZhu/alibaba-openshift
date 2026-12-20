@@ -1,0 +1,27 @@
+---
+# Copy outside the checkout. Replace every example value from independent records.
+managed_root: /srv/ao/tenant-a
+managed_kubeconfig: /run/credentials/ao-worker
+cloud_platform: public
+cluster_name: demo
+region: cn-hangzhou
+openshift_version: "4.20.50"
+worker_namespace: capa-workers
+worker_confirm_cluster: replace-cluster-id
+worker_confirm_secret: replace-secret-uid
+managed_target:
+  tenant: tenant-a
+  account: "replace-account"
+  platform: public
+  region: cn-hangzhou
+  name: demo
+  cluster_id: replace-cluster-id
+  stack: replace-cluster-stack-id
+  mirror: replace-mirror-stack-id
+  vpc: replace-vpc-id
+  endpoint: replace-lb-endpoint
+  namespace: capa-workers
+  infra_uid: replace-infra-uid
+  secret_uid: replace-secret-uid
+  kubeconfig_sha256: replace-with-64-lowercase-hex-digits
+  generation: replace-with-new-unique-handoff-id

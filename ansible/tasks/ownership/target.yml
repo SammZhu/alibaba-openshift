@@ -10,7 +10,9 @@
 
 - name: Select the installed kubeconfig without overwriting it
   ansible.builtin.set_fact:
-    _own_kc: "{{ '/root/kubeconfig' if jump_host_ip | default('') else output_dir ~ '/auth/kubeconfig' }}"
+    _own_kc: >-
+      {{ _managed_kc if _managed_dir is defined else
+         ('/root/kubeconfig' if jump_host_ip | default('') else output_dir ~ '/auth/kubeconfig') }}
     _own_stack:
       stack: "{{ cluster_stack_id }}"
       mirror: "{{ mirror_stack_id }}"

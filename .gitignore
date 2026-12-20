@@ -24,3 +24,6 @@ ansible/ali-reg-*.json
 
 /ansible/security-audit.json
 /ansible/worker-client-status.json
+
+/ansible/.worker-managed
+/ansible/.worker-operation.lock/

@@ -204,6 +204,8 @@ ansible-playbook -i inventory.yml playbooks/platform-acceptance.yml
 
 ## 混合云试点验收矩阵
 
+先执行 [P0 离线回归](ACM-OFFLINE.md)。加密状态、误选目标、并发中断和过期报告的模拟测试不计入下表。
+
 **计划中的 P1 验收。** 先完成两侧单云验收，再在获授权的测试集群执行[架构提案](ACM-MANAGED-SERVICE.md)中的联合试点。现有 `platform-regression.yml` 和 `platform-acceptance.yml` 均不执行或登记下列项目。请在独立的脱敏报告中复制此表，每次试点记录日期、操作者、两侧组合版本、Hub 和 GitOps 版本、证据有效期与报告位置。
 
 | 管理拓扑 | [集群管理](#混合云专项验收) | [应用交付](#混合云应用验收) | 证据编号 | 结论 |
