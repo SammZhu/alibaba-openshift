@@ -10,6 +10,8 @@ ansible-playbook -i localhost, ansible/playbooks/verify-worker-peak.yml
 
 03 拒绝 AEVP ReviewOnly 和缺少 ROS 第二区槽的输入。12 在创建 Worker 网络前验证实际选区、每区副本和第一个池临时扩容一台的预留。单物理区在 ROS 槽位可重复，Worker 只计算一次。选区变化时停止，重新询价和审批。未使用 AEVP 的原入口不变。aevp_mode 和 aevp_worker_peak 仅用于参数一致性检查，不能替代授权验签。当前不开放实机执行。
 
+> **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
+
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行
 > `ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml`。08 会复查安全基线，避免 CSI 重复部署。

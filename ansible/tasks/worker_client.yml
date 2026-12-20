@@ -1,0 +1,67 @@
+---
+- name: Select the Worker namespace
+  ansible.builtin.set_fact:
+    _worker_ns: "{{ worker_namespace | default('capa-workers') }}"
+
+- name: Refuse unsafe client operations
+  ansible.builtin.assert:
+    that:
+      - _action in ['inspect', 'create', 'renew', 'rotate']
+      - not ansible_check_mode
+
+- name: Check the registered client and publish a redacted status
+  block:
+    - name: Verify security and installation identity first
+      ansible.builtin.include_tasks: security_audit.yml
+
+    - name: Require the registered cluster and reviewed operating conditions
+      ansible.builtin.assert:
+        that:
+          - _security_summary.passed
+          - (_own_cv.stdout | from_json).status.desired.version == openshift_version
+          - _action == 'inspect' or worker_confirm_cluster | default('') == _w_id
+          - not pipeline_state.pending_ros_delete | default({})
+          - _action not in ['create', 'rotate'] or worker_token_file | default('') is match('^/')
+          - _action != 'create' or not pipeline_state.ownership.capa | default({})
+          - _action == 'create' or pipeline_state.ownership.capa.namespace == _worker_ns
+          - _action not in ['rotate', 'renew'] or worker_confirm_secret | default('') | length > 0
+        fail_msg: Review docs/PLATFORM-SECURITY.md and confirm installation and Secret identities.
+
+    - name: Validate namespace and time windows
+      ansible.builtin.include_tasks: worker_policy.yml
+
+    - name: Initialize or check a fresh manual destination
+      ansible.builtin.include_tasks: worker_initialize.yml
+      when: _action in ['create', 'rotate']
+
+    - name: Verify the client role, account and binding
+      ansible.builtin.include_tasks: worker_rbac.yml
+
+    - name: Verify the current endpoint
+      ansible.builtin.include_tasks: worker_endpoint.yml
+
+    - name: Inspect the registered Worker kubeconfig
+      ansible.builtin.include_tasks: worker_inspect.yml
+      when: _action != 'create'
+
+    - name: Issue a new client when explicitly requested or due
+      ansible.builtin.include_tasks: worker_issue.yml
+      when: _action in ['create', 'rotate'] or (_action == 'renew' and _life.state == 'due')
+
+    - name: Save an expiry report without credentials
+      ansible.builtin.include_tasks: worker_status.yml
+
+  rescue:
+    - name: Replace stale success with a failed report
+      ansible.builtin.include_tasks: worker_status.yml
+      vars:
+        _client_failed: true
+
+    - name: Stop without retrying writes
+      ansible.builtin.fail:
+        msg: Worker client check failed. Verify the active Secret and permissions before retrying.
+
+- name: Signal expiry or approaching expiry to monitoring
+  ansible.builtin.assert:
+    that: _life.state == 'healthy'
+    fail_msg: Worker token expiry warning. Review worker-client-status.json and the renewal timer.

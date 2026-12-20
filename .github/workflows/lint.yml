@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [baseline, renewal, olm]
+        suite: [baseline, renewal, olm, managed]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -38,8 +38,10 @@ jobs:
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19' PyYAML
       - if: matrix.suite == 'baseline'
         run: ansible-playbook -i localhost, ansible/playbooks/verify-worker-peak.yml
-      - if: matrix.suite != 'olm'
+      - if: matrix.suite == 'baseline' || matrix.suite == 'renewal'
         run: python3 scripts/security_test.py ${{ matrix.suite }}
+      - if: matrix.suite == 'managed'
+        run: python3 scripts/managed_state_test.py
       - if: matrix.suite == 'olm'
         run: python3 scripts/olm_security_test.py
 

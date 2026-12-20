@@ -1,7 +1,7 @@
 ---
 - name: Invalidate stale success before contacting the cluster
   ansible.builtin.copy:
-    dest: "{{ playbook_dir }}/../security-audit.json"
+    dest: "{{ _managed_dir | default(playbook_dir ~ '/..') }}/security-audit.json"
     mode: "0600"
     content: >-
       {{ {'passed': false, 'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
@@ -46,7 +46,7 @@
 
 - name: Save local evidence for this check
   ansible.builtin.copy:
-    dest: "{{ playbook_dir }}/../security-audit.json"
+    dest: "{{ _managed_dir | default(playbook_dir ~ '/..') }}/security-audit.json"
     mode: "0600"
     content: "{{ _security_summary | combine({'utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}) | to_nice_json }}"
 
