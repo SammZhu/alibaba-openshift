@@ -1,0 +1,25 @@
+---
+- name: Exercise a single production assertion
+  block:
+    - name: Apply the selected contract
+      ansible.builtin.include_tasks: "{{ pilot_case.file }}"
+      vars:
+        enable_jump_host: "{{ pilot_case.jump | default(false) }}"
+        cloud_platform: "{{ pilot_case.domain | default('public') }}"
+        aevp_network: "{{ pilot_case.network | default('jump') }}"
+        existing_vpc_id: "{{ pilot_case.vpc | default('') }}"
+        existing_vswitch_id: "{{ pilot_case.switch | default('') }}"
+        apsara_peer_operator_vpc_id: "{{ pilot_case.peer | default('') }}"
+        _action: "{{ pilot_case.action | default('inspect') }}"
+        pipeline_state:
+          ownership:
+            cluster_id: ocp
+            capa: "{{ pilot_case.capa | default({}) }}"
+    - name: Verify expected success
+      ansible.builtin.fail:
+        msg: Unexpected pilot admission
+      when: not pilot_case.ok
+  rescue:
+    - name: Only accept expected assertion failures
+      ansible.builtin.assert:
+        that: not pilot_case.ok and ansible_failed_task.action == 'ansible.builtin.assert'

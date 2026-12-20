@@ -14,6 +14,15 @@
     - name: Verify security and installation identity first
       ansible.builtin.include_tasks: security_audit.yml
 
+    - name: Verify pilot identity before any credential mutation
+      when: aevp_mode is defined
+      block:
+        - name: Reject rehearsal credentials
+          ansible.builtin.assert:
+            that: aevp_mode == 'Approved'
+        - name: Check registration state
+          ansible.builtin.include_tasks: pilot_identity.yml
+
     - name: Require the registered cluster and reviewed operating conditions
       ansible.builtin.assert:
         that:

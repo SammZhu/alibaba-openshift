@@ -39,6 +39,11 @@
     desired_zone_count: "{{ worker_zone_count | default(2) | int }}"
     worker_vsw_prefix: 24          # /24 per worker vSwitch
   tasks:
+    - name: Reject unapproved inputs before staging Worker credentials
+      ansible.builtin.assert:
+        that: aevp_mode == 'Approved'
+      when: aevp_mode is defined or aevp_worker_peak is defined
+
     - name: Check the OLM security floor before proceeding
       ansible.builtin.include_tasks: ../tasks/olm_floor.yml
 

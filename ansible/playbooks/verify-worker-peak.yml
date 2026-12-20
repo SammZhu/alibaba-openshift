@@ -29,3 +29,26 @@
         - {zones: [az1, az2], limits: {az1: 2, az2: 2}}
       loop_control:
         loop_var: scenario
+    - name: Check the two network domains and the Worker bootstrap boundary
+      ansible.builtin.include_tasks: ../tasks/pilot_case.yml
+      vars:
+        zone: az1
+        zone2: az2
+        mirror_enabled: true
+        worker_system_disk_size: 40
+        worker_confirm_cluster: ocp
+        worker_token_file: /private/worker.token
+        _worker_ns: capa-workers
+      loop:
+        - {file: pilot_network.yml, jump: true, ok: true}
+        - {file: pilot_network.yml, ok: false}
+        - {file: pilot_network.yml, domain: apsara, network: helper, vpc: vpc-a, switch: vsw-a, ok: true}
+        - {file: pilot_network.yml, domain: apsara, network: helper, vpc: vpc-a, ok: false}
+        - {file: pilot_network.yml, domain: apsara, network: peering, peer: vpc-b, ok: true}
+        - {file: pilot_network.yml, domain: apsara, network: peering, peer: vpc-b, vpc: vpc-a, ok: false}
+        - {file: pilot_identity.yml, action: create, ok: true}
+        - {file: pilot_identity.yml, ok: false}
+        - {file: pilot_identity.yml, action: create, capa: {namespace: capa-workers, uid: c1}, ok: false}
+        - {file: pilot_identity.yml, capa: {namespace: capa-workers, uid: c1}, ok: true}
+      loop_control:
+        loop_var: pilot_case

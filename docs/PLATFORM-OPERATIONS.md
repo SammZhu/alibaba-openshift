@@ -8,6 +8,10 @@
 ansible-playbook -i localhost, ansible/playbooks/verify-worker-peak.yml
 ```
 
+同一命令还覆盖两域接入、混用拒绝、初次创建和登记后巡检。试点签名包由 AEVP 的 `delivery.yml` 恢复三个平级 Git 目录。接收方使用 AEVP 执行离线版本检查和 `platform-pilot.yml`，后者只读取 ReviewOnly 投影，绝不创建资源。不得将解压的普通源码目录或两个组件的开发分支替代锁定的 Git 检出。正式镜像不变。
+
+公有云新建 VPC 选择 jump，启用跳板机。Apsara 选择 helper 时需要已有 VPC 与交换机，选择 peering 时只给出操作机 VPC 并复核路由。现场还需验证 SSH、DNS 和网络连通性。Worker 系统盘按模板的 40 GiB 核价。首次使用[身份初始化指南](PLATFORM-SECURITY.md)单独核实 Cluster ID，10 后审批 create 并安全交接短期令牌，12 登记 CAPA 后才可 inspect。已经登记时不得重新 create。禁止将 ReviewOnly 手改为 Approved。
+
 03 拒绝 AEVP ReviewOnly 和缺少 ROS 第二区槽的输入。12 在创建 Worker 网络前验证实际选区、每区副本和第一个池临时扩容一台的预留。单物理区在 ROS 槽位可重复，Worker 只计算一次。选区变化时停止，重新询价和审批。未使用 AEVP 的原入口不变。aevp_mode 和 aevp_worker_peak 仅用于参数一致性检查，不能替代授权验签。当前不开放实机执行。
 
 > **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
