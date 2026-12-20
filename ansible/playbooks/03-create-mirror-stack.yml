@@ -22,6 +22,14 @@
   # cloud: cloud_env is {} — a no-op.
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - name: Reject review-only handoffs and missing ROS slots before provisioning
+      ansible.builtin.assert:
+        that:
+          - aevp_mode == 'Approved'
+          - zone | default('') | length > 0
+          - zone2 | default('') | length > 0
+      when: aevp_mode is defined
+
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
     - ansible.builtin.include_tasks: ../tasks/mirror_defaults.yml

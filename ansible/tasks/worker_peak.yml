@@ -1,0 +1,21 @@
+---
+- name: Check placement and temporary replica before provisioning worker networks
+  ansible.builtin.assert:
+    that:
+      - aevp_mode == 'Approved'
+      - aevp_worker_peak is mapping
+      - pilot_selected_zones is sequence and pilot_selected_zones is not string
+      - pilot_selected_zones | length == desired_zone_count | int
+      - pilot_selected_zones | unique | length == pilot_selected_zones | length
+      - pilot_selected_zones | length > 0
+      - aevp_worker_peak | length == pilot_selected_zones | length
+      - replicas_per_zone is integer and replicas_per_zone > 0
+    fail_msg: Worker placement changed. Recalculate and obtain a new approval.
+
+- name: Require exactly one temporary worker in the first pool
+  ansible.builtin.assert:
+    that:
+      - aevp_worker_peak[item] is integer
+      - aevp_worker_peak[item] == replicas_per_zone + (1 if item == pilot_selected_zones[0] else 0)
+    fail_msg: Worker placement or scale-out demand changed. Recalculate and obtain a new approval.
+  loop: "{{ pilot_selected_zones }}"

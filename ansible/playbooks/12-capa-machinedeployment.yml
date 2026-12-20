@@ -256,6 +256,12 @@
           Do not read this as "no stock" — the API never said that.
           {% endif %}
 
+    - name: Enforce reviewed worker placement before network writes
+      ansible.builtin.include_tasks: ../tasks/worker_peak.yml
+      vars:
+        pilot_selected_zones: "{{ _target_zones }}"
+      when: aevp_mode is defined or aevp_worker_peak is defined
+
     # ── Inventory existing vSwitches in the VPC (zone -> vsw, used /24s) ─────────
     - name: Describe existing vSwitches in the VPC
       ansible.builtin.command:

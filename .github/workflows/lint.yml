@@ -36,6 +36,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19' PyYAML
+      - if: matrix.suite == 'baseline'
+        run: ansible-playbook -i localhost, ansible/playbooks/verify-worker-peak.yml
       - if: matrix.suite == 'baseline' || matrix.suite == 'renewal'
         run: python3 scripts/security_test.py ${{ matrix.suite }}
       - if: matrix.suite == 'managed'
