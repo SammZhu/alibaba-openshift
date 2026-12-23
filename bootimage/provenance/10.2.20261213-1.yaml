@@ -2,7 +2,7 @@
 schemaVersion: 2
 ocpMinor: "4.22"
 rhcosVersion: "10.2.20261213-1"
-latestZ: "4.22.25"
+latestZ: "4.22.26"
 latestZBuiltAt: "2026-12-08"
 source:
   kind: bootimage          # 不是 machine-os —— 见本文件生成脚本的模块注释
