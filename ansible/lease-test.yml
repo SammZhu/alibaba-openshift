@@ -2,10 +2,10 @@
   connection: local
   gather_facts: false
   tasks:
-    - tempfile: {state: directory}
+    - ansible.builtin.tempfile: {state: directory}
       register: ctx
     - block:
-        - copy:
+        - ansible.builtin.copy:
             mode: '0644'
             directory_mode: '0755'
             src: "{{ item.src }}"
@@ -16,10 +16,14 @@
             - {src: playbooks/02-import-image.yml, dest: playbooks}
             - {src: tasks/lease.yml, dest: tasks}
             - {src: tasks/lease_guard.yml, dest: tasks}
-        - command: podman build --network=none --pull=never -t localhost/lease-test:dev -f lease/Containerfile .
+        - name: Preserve the executable EE credential adapter
+          ansible.builtin.file:
+            path: "{{ ctx.path }}/lease/credential_cli.py"
+            mode: '0755'
+        - ansible.builtin.command: podman build --network=none --pull=never -t localhost/lease-test:dev -f lease/Containerfile .
           changed_when: true
           args: {chdir: "{{ ctx.path }}"}
-        - command: >-
+        - ansible.builtin.command: >-
             podman run --rm --network=none --read-only --cap-drop=all --sysctl net.ipv4.ip_unprivileged_port_start=443
             --add-host fixture.oss-cn-wulanchabu.aliyuncs.com:127.0.0.1
             -e HOME=/tmp --entrypoint /opt/ee/bin/python localhost/lease-test:dev
@@ -27,11 +31,11 @@
           changed_when: false
           loop: ["soak.py 0", "resume_test.py"]
       always:
-        - file: {path: "{{ ctx.path }}", state: absent}
+        - ansible.builtin.file: {path: "{{ ctx.path }}", state: absent}
     - name: Start isolated upstream long job
       changed_when: true
       when: lease_long | default(true) | bool
-      command: >-
+      ansible.builtin.command: >-
         podman run -d --name aevp-upstream-soak2 --network=none --read-only --cap-drop=all
         --sysctl net.ipv4.ip_unprivileged_port_start=443
         --add-host fixture.oss-cn-wulanchabu.aliyuncs.com:127.0.0.1
