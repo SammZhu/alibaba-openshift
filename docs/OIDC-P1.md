@@ -36,6 +36,8 @@ oc --kubeconfig "$KUBECONFIG" get clusteroperator kube-apiserver
 aliyun sts GetCallerIdentity --region cn-wulanchabu --endpoint sts.cn-wulanchabu.aliyuncs.com --secure --profile ocp-identity-admin
 ```
 
+已有带集群标签的专用命名空间时优先按 [Ansible 内置仓库构建指南](OIDC-IMAGE.md) 生成 probe-image.yml。以下为外部镜像或手动构建参考。
+
 若已有内部预构建镜像，核对 [依赖清单](../ansible/files/oidc/requirements.txt) 后直接使用摘要。否则在与节点架构一致的构建机使用下列镜像准备命令，将 IMAGE 改成有发布权限的实验仓库地址。镜像需要允许 OpenShift 任意非 root UID 运行 Python，命名空间需要能够拉取镜像。
 
 ```bash

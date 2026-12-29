@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。**P1.8 正式预检尚未通过，禁止切换。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过，尚未切换。 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -16,7 +16,7 @@
 
 ## 1. 窗口前只读检查
 
-先完成 [Route](OIDC-ROUTE.md) 或 [OSS](OIDC-P1.md) 托管、[独立 RAM 验收](OIDC-RAM.md)，确认复跑零变更。按主指南准备探针镜像，将集群可拉取的摘要填入 oidc_image。核对操作机和 Pod 均可访问选定的 STS 接入点。核查能读写实验命名空间、SA 和 Pod 的人员范围。
+先完成 [Route](OIDC-ROUTE.md) 或 [OSS](OIDC-P1.md) 托管、[独立 RAM 验收](OIDC-RAM.md)，确认复跑零变更。按 [Ansible 构建指南](OIDC-IMAGE.md) 或主指南准备探针镜像，将集群可拉取的摘要填入 oidc_image。核对操作机和 Pod 均可访问选定的 STS 接入点。核查能读写实验命名空间、SA 和 Pod 的人员范围。
 
 保留不依赖本次工作负载身份的管理员 kubeconfig 和控制面恢复入口。操作机需能访问 /readyz、Discovery 和 JWKS，读取 ClusterVersion、Authentication、六个 ClusterOperator 及托管资源。切换和恢复另需 patch Authentication。切换需要在专用范围查询及创建 Namespace 和 SA。运行探针需要创建、读取、删除 Pod 和读取日志的权限。预检不试写、不拉取镜像，不代表拥有这些权限。
 
@@ -54,9 +54,9 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
 
 ### 2026-12-29 杭州 OSS 只读记录
 
-Srv-Down 原版 preflight 因缺少 oidc_image 在首项停止。只允许 preflight 的临时诊断副本将同一镜像检查移至末尾，得到 ok=52、changed=0、failed=1、unreachable=0。API、六个控制面 Operator、Namespace 和 SA 冲突检查、公开文档、CA、RAM 信任及零附加策略均通过。Authentication UID、spec、generation 2 未变，生效 Issuer 仍为默认值。未创建 SA 或 Pod。
+首次因缺少 oidc_image 停止。随后在 Srv-Down 通过 Ansible 构建内置仓库镜像并核对摘要，复跑原版 preflight 得到 ok=52、changed=0、failed=0、unreachable=0。API、六个控制面 Operator、Namespace 与 SA 冲突检查、公开文档、CA、RAM 信任及零附加策略均通过。Authentication UID、spec、generation 2 未变，生效 Issuer 仍为默认值。仅构建过程运行了构建 Pod，未启动 STS 探针。
 
-诊断不能替代正式预检。按 [镜像准备说明](OIDC-P1.md) 准备匹配 amd64 节点的探针，在 OSS 输入中填写完整的 oidc_image 摘要后重跑上面的原版命令。独立保存 OSS CA 时用 CA_ARGS=(-e @"$STATE/oss-ca.yml") 指向实际文件，勿使用 Route 指纹。摘要格式通过不等于镜像可拉取或 Pod 能访问 STS。
+使用分离输入文件时按 [实测入口](OIDC-IMAGE.md) 同时加载 oss-ca.yml 与 probe-image.yml。变更窗口开始前须重新核对当前状态，不能以历史通过记录代替。
 
 ## 2. 仅在单独批准的切换窗口执行
 

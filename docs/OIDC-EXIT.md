@@ -90,3 +90,7 @@ CLUSTER_ID=11111111-1111-1111-1111-111111111111
 env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e exit_test=true -e route_test=true
 env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e exit_test=true -e route_test=false
 ```
+
+## 内置镜像仓库的额外资源
+
+使用 [探针构建入口](OIDC-IMAGE.md) 后，另行盘点 ocp-oidc-p1 下的 p1-sts-probe ImageStream、对应 Build 和构建 Pod。它们不属于 P1.9 自动删除范围。撤信、回滚和探针验证结束前保留所需镜像。
