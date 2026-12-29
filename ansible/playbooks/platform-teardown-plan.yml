@@ -6,6 +6,7 @@
   vars:
     teardown_target: cluster
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Load installation state
       ansible.builtin.include_tasks: ../tasks/load_state.yml
       args:

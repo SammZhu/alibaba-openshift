@@ -41,6 +41,7 @@
          if (jump_host_ip | default('')) | length > 0 else "" }}
     _ssh_root_mirror: "ssh {{ _ssh_common_args }} {{ _ssh_proxy_args }} root@{{ mirror_private_ip }}"
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
     - ansible.builtin.include_tasks: ../tasks/mirror_defaults.yml

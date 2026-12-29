@@ -28,6 +28,7 @@
   # pulls go direct.  Public cloud: cloud_env is {} (no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Check the OLM security floor before proceeding
       ansible.builtin.include_tasks: ../tasks/olm_floor.yml
 

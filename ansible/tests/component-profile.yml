@@ -1,0 +1,8 @@
+---
+- hosts: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/resolve_ak_sk.yml
+    - ansible.builtin.assert:
+        that: _ak == 'component-id' and _sk == 'component-secret'
+      no_log: true

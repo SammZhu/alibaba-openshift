@@ -9,6 +9,7 @@
   # _oss_endpoint is resolved by tasks/oss_endpoint.yml below — internal
   # when running inside aliyun ECS, public otherwise.  Saves ~¥150-200/mo.
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Require the scoped read adapter when a job binding is present
       ansible.builtin.import_tasks: ../tasks/lease_guard.yml
       tags: [always]

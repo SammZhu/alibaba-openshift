@@ -25,6 +25,20 @@
             src: fake-cloud
             dest: "{{ sandbox.path }}/aliyun"
             mode: '0700'
+        - name: Prepare isolated CLI configuration directory
+          ansible.builtin.file:
+            path: "{{ sandbox.path }}/.aliyun"
+            state: directory
+            mode: '0700'
+        - name: Give the installer and components distinct synthetic credentials
+          ansible.builtin.copy:
+            dest: "{{ sandbox.path }}/.aliyun/config.json"
+            mode: '0600'
+            content: |
+              {"profiles":[
+                {"name":"secondary","mode":"RamRoleArn","access_key_id":"source","access_key_secret":"source-secret"},
+                {"name":"runtime","mode":"AK","access_key_id":"component-id","access_key_secret":"component-secret"}
+              ]}
         - name: Inspect every upstream play including maintenance and wrappers
           ansible.builtin.command:
             argv:
@@ -54,6 +68,25 @@
           loop_control:
             label: "{{ item.case }}"
           loop:
+            - case: Verify role and run preflight
+              book: playbooks/00-preflight.yml
+              extra: {installer_role_arn: "acs:ram::1234567890123456:role/Installer"}
+              expect: All preflight checks passed
+            - case: Reject wrong account before import
+              book: playbooks/02-import-image.yml
+              extra: {installer_role_arn: "acs:ram::9999999999999999:role/installer"}
+              reject: STS caller does not match
+            - case: Reject static installer
+              book: playbooks/00-preflight.yml
+              extra: {installer_role_arn: "acs:ram::1234567890123456:role/installer", aliyun_profile: runtime}
+              reject: Require one RamRoleArn profile
+            - case: Resolve component credentials independently
+              book: tests/component-profile.yml
+              extra: {installer_role_arn: "acs:ram::1234567890123456:role/installer", component_ak_profile: runtime}
+            - case: Reject installer as component identity
+              book: tests/component-profile.yml
+              extra: {installer_role_arn: "acs:ram::1234567890123456:role/installer", component_ak_profile: secondary}
+              reject: Set component_ak_profile
             - case: Native preflight with non-default profile
               book: playbooks/00-preflight.yml
               expect: All preflight checks passed

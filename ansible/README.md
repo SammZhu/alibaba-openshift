@@ -1,6 +1,6 @@
 # Ansible 自动化（推荐路径）
 
-[原生 Ansible 入口、OSS Profile 与独立运行测试](../docs/NATIVE.md)。安装和维护可直接执行，无需 AEVP。
+[公有云 RAM Role + STS、组件独立 AK 与原生 Ansible 验证](../docs/NATIVE.md)。安装和维护可直接执行，无需 AEVP。
 
 [断网 CLI、OSS 与短期凭据三小时验证](../docs/STS-OFFLINE.md)仅使用模拟服务。
 

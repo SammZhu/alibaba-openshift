@@ -18,6 +18,7 @@
   gather_facts: false
   vars_files: [../vars/images.yml]
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Check the OLM security floor before proceeding
       ansible.builtin.include_tasks: ../tasks/olm_floor.yml
 

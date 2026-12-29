@@ -16,12 +16,36 @@ ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
 - 操作机的原生 aliyun oss 命令显式选择 Profile。自定义客户端自行负责身份选择。Apsara 沿用其环境和客户端。远端镜像机沿用实例角色。CCM 等需要直接读取密钥的组件仍有各自前提，不能由 OSS 测试推断其支持所有临时身份。
 - AEVP 可选调用沿用原 Playbook。受限读取只用于乌兰察布 00 预检，需作业绑定和显式启用或现有 EE 私有套接字。02、10 拒绝受限读授权。不要向其他阶段传递受限读身份。不要在已经绑定的作业中切回本地身份。详见[离线凭据测试](STS-OFFLINE.md)。
 
+## 公有云 RAM Role + STS
+
+适用于原生 split 安装。操作机使用阿里云 CLI 的 [RamRoleArn 模式](https://help.aliyun.com/zh/cli/ram-role-credentials)获取临时凭证。源用户仍有长期 AK，管理员应仅允许它对指定 ARN 执行 `sts:AssumeRole`，并在目标角色的信任策略中允许该用户。将 [基础设施权限](../README.md#required-ram-managed-policies)按需授予角色。预先准备角色，本流程不会创建授权或修改信任关系。
+
+在操作机交互配置，按提示输入源用户密钥、STS 地域、安装角色 ARN、会话名和默认地域。第二条命令用于 08 和 08e，输入独立组件用户的密钥。CLI 配置会切换当前 Profile，请留意其他工具的默认身份。保护好 `~/.aliyun/config.json`，仅允许本人读写。
+
+```bash
+aliyun configure --mode RamRoleArn --profile ocp-installer
+aliyun configure --mode AK --profile ocp-components
+aliyun sts GetCallerIdentity --profile ocp-installer
+```
+
+在 `ansible/group_vars/all.yml` 中替换以下字段，ARN 请从角色详情复制。
+
+```yaml
+aliyun_profile: ocp-installer
+installer_role_arn: "acs:ram::1234567890123456:role/ocp-installer"
+component_ak_profile: ocp-components
+```
+
+按本页开头命令执行 00，再按 QUICKSTART 执行 site 和 site-post。00 应显示角色校验通过并完成 OSS 读取。用错账号或角色应在访问业务资源前失败。各阶段通过命名 Profile 调用 CLI，由 CLI 处理换票。上线前在测试账号核查操作审计中的实际角色、跨过会话期限的大文件传输、ROS 创建与回收。离线测试无法证明这些行为。
+
+留空 `installer_role_arn` 保留原有模式，不执行角色检查。CAPA、CSI、CCM 仍共用静态 AK，不能用安装角色的临时凭证填充长期 Secret。请为组件按需授权并独立轮换。OADP 仍使用专用配置。Apsara、AEVP 受限作业、自定义客户端和旧脚本不在此模式范围内。
+
 ## 隔离回归
 
 仓库根目录使用 ansible-core 2.18、Git、jq 和 curl。测试只导出 Git 索引文件，开发时先暂存待测改动。
 
 ```bash
-env -i PATH="$PATH" HOME="$(mktemp -d)" ansible-playbook -i localhost, ansible/tests/native.yml
+env -i ANSIBLE_REMOTE_TEMP="$(mktemp -d)" PATH="$PATH" HOME="$(mktemp -d)" ansible-playbook -i localhost, ansible/tests/native.yml
 ```
 
 门禁逐个列出默认任务，实际运行模拟 Agent 预检、Worker 峰值检查和凭据选择正反例。不会执行完整云安装、资源删除或真实集群维护。业务入口的具体输入见 [Ansible 指南](../ansible/README.md)。
