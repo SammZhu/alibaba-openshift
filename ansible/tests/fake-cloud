@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+[ "$1" = --version ] && exit 0
+case " $* " in *" --profile secondary "*) ;; *) exit 22 ;; esac
+case "$1 $2" in
+  "oss ls") echo secondary > "$HOME/probe" ;;
+  "ecs DescribeAvailableResource")
+    echo '{"AvailableZones":{"AvailableZone":[{"AvailableResources":{"AvailableResource":[{"SupportedResources":{"SupportedResource":[{"StatusCategory":"WithStock"}]}}]}}]}}' ;;
+  "ecs DescribeRegions"|"vpc DescribeVpcs"|"slb DescribeLoadBalancers"|"nlb ListLoadBalancers"|"ram ListRoles"|"ros DescribeRegions"|"pvtz DescribeZones"|"ram GetRole") echo '{}' ;;
+  *) exit 23 ;;
+esac

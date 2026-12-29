@@ -1,0 +1,115 @@
+---
+- name: Exercise the upstream entry points from a clean checkout
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Allocate a private working directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: sandbox
+    - name: Run without the operator environment
+      block:
+        - name: Export tracked installer files only
+          ansible.builtin.command:
+            chdir: "{{ playbook_dir }}/../.."
+            argv: [git, checkout-index, --all, "--prefix={{ sandbox.path }}/"]
+          changed_when: true
+        - name: Install a synthetic operator profile and input paths
+          ansible.builtin.copy:
+            src: "{{ sandbox.path }}/ansible/group_vars/all.yml.example"
+            dest: "{{ sandbox.path }}/ansible/group_vars/all.yml"
+            mode: '0600'
+        - name: Install a simulated CLI before any system executable
+          ansible.builtin.copy:
+            src: fake-cloud
+            dest: "{{ sandbox.path }}/aliyun"
+            mode: '0700'
+        - name: Inspect every upstream play including maintenance and wrappers
+          ansible.builtin.command:
+            argv:
+              - ansible-playbook
+              - -i
+              - inventory.yml
+              - "{{ item | basename | regex_replace('^', 'playbooks/') }}"
+              - --list-tasks
+            chdir: "{{ sandbox.path }}/ansible"
+          loop: "{{ query('fileglob', sandbox.path + '/ansible/playbooks/*.yml') | sort }}"
+          loop_control:
+            label: "{{ item | basename }}"
+          register: plan
+          failed_when: plan.rc != 0 or 'offline-lease' in plan.stdout or '/opt/lease/' in plan.stdout
+          changed_when: false
+          environment: "{{ clean_env }}"
+        - name: Check default execution and credential boundaries
+          ansible.builtin.command:
+            argv: "{{ ['ansible-playbook', '-i', 'inventory.yml', item.book, '-e', inputs | combine(item.extra | default({})) | to_json] + (item.flags | default([])) }}"
+            chdir: "{{ sandbox.path }}/ansible"
+          environment: "{{ clean_env | combine(item.env | default({})) }}"
+          register: run
+          changed_when: false
+          failed_when: >-
+            (run.rc != 0) != ('reject' in item) or
+            item.get('reject', item.get('expect', 'failed=0')) not in run.stdout
+          loop_control:
+            label: "{{ item.case }}"
+          loop:
+            - case: Native preflight with non-default profile
+              book: playbooks/00-preflight.yml
+              expect: All preflight checks passed
+            - case: Offline worker maintenance checks
+              book: playbooks/verify-worker-peak.yml
+            - case: Apsara and remote clients remain independent
+              book: tests/provider.yml
+            - case: Explicit job uses the scoped adapter
+              book: tests/provider.yml
+              env: {AEVP_LEASE_BINDING: "{{ binding }}"}
+              extra: {aevp_read_lease: true}
+            - case: Stale shell binding cannot select credentials
+              book: playbooks/00-preflight.yml
+              env: {AEVP_LEASE_BINDING: "{{ binding }}"}
+              reject: Scoped credentials require
+            - case: Missing binding cannot fall back
+              book: playbooks/00-preflight.yml
+              extra: {aevp_read_lease: true}
+              reject: Scoped credentials require
+            - case: Import is never a scoped read
+              book: playbooks/02-import-image.yml
+              env: {AEVP_LEASE_BINDING: "{{ binding }}"}
+              extra: {aevp_read_lease: true}
+              reject: Scoped credentials require
+            - case: Boot image is never a scoped read
+              book: playbooks/10-prepare-worker-bootimage.yml
+              env: {AEVP_LEASE_BINDING: "{{ binding }}"}
+              extra: {aevp_read_lease: true}
+              reject: Scoped credentials require
+        - name: Require an actual OSS probe with the selected profile
+          ansible.builtin.assert:
+            that:
+              - plan.results | length >= 57
+              - lookup('file', sandbox.path + '/probe') == 'secondary'
+      always:
+        - name: Remove only this temporary checkout
+          ansible.builtin.file:
+            path: "{{ sandbox.path }}"
+            state: absent
+  vars:
+    binding: "{{ 'a' * 64 }}"
+    clean_env:
+      HOME: "{{ sandbox.path }}"
+      PATH: "{{ sandbox.path }}:{{ lookup('env', 'PATH') }}"
+      ANSIBLE_REMOTE_TEMP: "{{ sandbox.path }}/tmp"
+      ALIBABA_CLOUD_PROFILE: wrong-default
+      http_proxy: http://127.0.0.1:1
+      https_proxy: http://127.0.0.1:1
+      no_proxy: ''
+    inputs:
+      installation_method: agent
+      openshift_version: 4.20.50
+      aliyun_profile: secondary
+      region: cn-wulanchabu
+      output_dir: "{{ sandbox.path }}/output"
+      pull_secret_file: "{{ sandbox.path }}/aliyun"
+      ssh_pub_key_file: "{{ sandbox.path }}/aliyun"
+      ssh_priv_key_file: "{{ sandbox.path }}/aliyun"
+      offline_token_file: "{{ sandbox.path }}/aliyun"

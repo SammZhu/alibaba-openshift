@@ -1,5 +1,7 @@
 # OpenShift on Alibaba Cloud
 
+[原生 Ansible 入口、OSS Profile 与独立运行测试](docs/NATIVE.md)。安装和维护可直接执行，无需 AEVP。
+
 [断网验证审批、OpenBao 换票、传输撤销与 EE 重建续传](docs/STS-OFFLINE.md#oss-resume)（仅模拟云端）。
 
 [断网 CLI、OSS 与短期凭据三小时验证](docs/STS-OFFLINE.md)仅使用模拟服务。

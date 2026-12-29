@@ -1,0 +1,16 @@
+---
+- name: Preflight checks
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Apply the installer guard
+      ansible.builtin.import_tasks: ../tasks/lease_guard.yml
+    - name: Verify credential selection for operator commands
+      ansible.builtin.assert:
+        that:
+          - oss_cli_argv | operator_oss(['ls'], cloud_platform, aliyun_profile) == expected
+          - "['apsara-oss'] | operator_oss(['ls'], 'apsara', '') == ['apsara-oss', 'ls']"
+          - "['aliyun', 'oss'] | operator_profile('apsara', 'secondary') == []"
+          - "['aliyun', 'oss'] | operator_profile('public', 'other user') | map('quote') | join(' ') == \"--profile 'other user'\""
+      vars:
+        expected: "{{ ['/opt/lease/credential_cli.py', 'oss', 'ls'] if aevp_read_lease | default(false) else ['aliyun', 'oss', 'ls', '--profile', 'secondary'] }}"

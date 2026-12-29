@@ -181,7 +181,7 @@
 
         - name: Check whether the raw qcow is already staged in OSS
           ansible.builtin.command:
-            argv: "{{ oss_cli_argv + _a }}"
+            argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
           vars:
             _a: [ls, "oss://{{ oss_bucket }}/{{ _qcow_src_object }}",
                  "--endpoint={{ _oss_endpoint }}"]
@@ -198,7 +198,7 @@
 
         - name: Pull the raw qcow from OSS (air-gap; resumable)
           ansible.builtin.command:
-            argv: "{{ oss_cli_argv + _a }}"
+            argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
           vars:
             _a: [cp, "oss://{{ oss_bucket }}/{{ _qcow_src_object }}", "{{ qcow_gz }}",
                  "--endpoint={{ _oss_endpoint }}",
@@ -243,7 +243,7 @@
 
         - name: Seed the raw qcow into OSS for future air-gapped runs
           ansible.builtin.command:
-            argv: "{{ oss_cli_argv + _a }}"
+            argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
           vars:
             _a: [cp, "{{ qcow_gz }}", "oss://{{ oss_bucket }}/{{ _qcow_src_object }}",
                  "--endpoint={{ _oss_endpoint }}",
@@ -259,19 +259,22 @@
         # otherwise pile up.  Delete every mirror-tarballs/rhcos-*-openstack*.qcow2.gz
         # that isn't the one we just used/seeded.
         - name: Prune stale RHCOS raw-qcow versions in OSS (keep only current)
+          vars:
+            _operator_profile_flags: >-
+              {{ oss_cli.split() | operator_profile(cloud_platform | default('public'), aliyun_profile | default('')) | map('quote') | join(' ') }}
           ansible.builtin.shell: |
             set -uo pipefail
             # No credentials on the command line: apsara-oss reads AK/SK from
             # the environment (cloud_env).
             B="{{ oss_bucket }}"; EP="{{ _oss_endpoint }}"; CUR="{{ _qcow_src_object }}"
-            {{ oss_cli }} ls "oss://$B/mirror-tarballs/" \
+            {{ oss_cli }} ls {{ _operator_profile_flags | default('') }} "oss://$B/mirror-tarballs/" \
               --region="{{ region }}" --endpoint="$EP" \
               | grep -oE "oss://$B/mirror-tarballs/rhcos-[^[:space:]]*openstack[^[:space:]]*\.qcow2\.gz" \
               | sort -u \
               | while read -r OBJ; do
                   KEY="${OBJ#oss://$B/}"
                   if [ "$KEY" != "$CUR" ]; then
-                    {{ oss_cli }} rm "$OBJ" \
+                    {{ oss_cli }} rm {{ _operator_profile_flags | default('') }} "$OBJ" \
                       --region="{{ region }}" --endpoint="$EP" -f >/dev/null && echo "pruned stale qcow: $KEY"
                   fi
                 done
@@ -484,7 +487,7 @@
 
         - name: Upload qcow2 to OSS
           ansible.builtin.command:
-            argv: "{{ oss_cli_argv + _a }}"
+            argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
           vars:
             _a: [cp, "{{ qcow }}", "oss://{{ oss_bucket }}/{{ _import_key }}",
                  "--endpoint={{ _oss_endpoint }}",
@@ -584,7 +587,7 @@
         # (zero standing storage) rather than letting it linger until teardown.
         - name: Delete the OSS transit object (image materialized; zero standing storage)
           ansible.builtin.command:
-            argv: "{{ oss_cli_argv + _a }}"
+            argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
           vars:
             _a: [rm, "oss://{{ oss_bucket }}/{{ _import_key }}",
                  "--endpoint={{ _oss_endpoint }}",

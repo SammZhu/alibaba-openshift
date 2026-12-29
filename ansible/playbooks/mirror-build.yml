@@ -33,6 +33,7 @@
 
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
     - ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
+      when: (cloud_platform | default('public')) == 'apsara'
 
     - name: Sanity — build inputs present
       ansible.builtin.assert:
@@ -182,20 +183,23 @@
     # may reuse: here the conservative direction is to rebuild, because reusing
     # an unknown tarball is the failure that cost days.
     - name: Is a matching tarball already on OSS?
+      vars:
+        _operator_profile_flags: >-
+          {{ oss_cli.split() | operator_profile(cloud_platform | default('public'), aliyun_profile | default('')) | map('quote') | join(' ') }}
       ansible.builtin.shell: |
         set -uo pipefail
         obj="mirror-tarballs/{{ cluster_name }}-{{ openshift_version }}.tar"
         # An unusable OSS client is not an absent object.  Prove we can talk to
         # the bucket at all first; if we cannot, say so and build — but say the
         # true reason, so nobody reads a broken probe as an empty bucket.
-        if ! {{ oss_cli }} ls "oss://{{ oss_bucket }}/" >/dev/null 2>&1; then
+        if ! {{ oss_cli }} ls {{ _operator_profile_flags | default('') }} "oss://{{ oss_bucket }}/" >/dev/null 2>&1; then
           echo "MISS=oss-unusable"; exit 0
         fi
-        if ! {{ oss_cli }} stat "oss://{{ oss_bucket }}/$obj" >/dev/null 2>&1; then
+        if ! {{ oss_cli }} stat {{ _operator_profile_flags | default('') }} "oss://{{ oss_bucket }}/$obj" >/dev/null 2>&1; then
           echo "MISS=no-object"; exit 0
         fi
         tmp=$(mktemp)
-        if ! {{ oss_cli }} cp "oss://{{ oss_bucket }}/$obj.buildinfo" "$tmp" --force >/dev/null 2>&1; then
+        if ! {{ oss_cli }} cp {{ _operator_profile_flags | default('') }} "oss://{{ oss_bucket }}/$obj.buildinfo" "$tmp" --force >/dev/null 2>&1; then
           echo "MISS=no-buildinfo"; rm -f "$tmp"; exit 0
         fi
         got_ver=$(grep -E '^openshift_patch_version=' "$tmp" | cut -d= -f2-)

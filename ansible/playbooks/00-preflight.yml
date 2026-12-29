@@ -177,7 +177,7 @@
         --DestinationResource InstanceType
         --InstanceType {{ item.type }}
         --ZoneId {{ item.zone }}
-        --profile {{ aliyun_profile }} 2>/dev/null
+        --profile {{ aliyun_profile | quote }} 2>/dev/null
         | jq -e '[.AvailableZones.AvailableZone[]?
                   .AvailableResources.AvailableResource[]?
                   .SupportedResources.SupportedResource[]?
@@ -263,7 +263,7 @@
           - ls
           - "oss://{{ oss_bucket }}/"
           - "--endpoint={{ _oss_endpoint }}"
-        rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+        rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
 
     - name: Ensure output directory exists
       ansible.builtin.file:

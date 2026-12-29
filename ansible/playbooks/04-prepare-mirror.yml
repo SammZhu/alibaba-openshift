@@ -481,10 +481,13 @@
     # Fix: keep stderr visible to register; assert OSS object existence right
     # after this task so failure is actionable.
     - name: Get expected tarball size from OSS
+      vars:
+        _operator_profile_flags: >-
+          {{ oss_cli.split() | operator_profile(cloud_platform | default('public'), aliyun_profile | default('')) | map('quote') | join(' ') }}
       ansible.builtin.shell: |
         # No credentials on the command line.  apsara-oss reads AK/SK from the
         # environment (cloud_env); `aliyun oss` reads the CLI config.
-        {{ oss_cli }} stat "oss://{{ oss_bucket }}/{{ mirror_oss_object }}" \
+        {{ oss_cli }} stat {{ _operator_profile_flags | default('') }} "oss://{{ oss_bucket }}/{{ mirror_oss_object }}" \
           --endpoint="{{ _oss_pub_endpoint }}" \
           | awk -F': *' '/Content-Length/ {print $2}'
       register: oss_size
