@@ -129,7 +129,7 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 
 ## 探针脱敏诊断
 
-探针随 Pod 命令下发，不需要因本次诊断变更重建 SDK 镜像。容器只打印 VERIFIED、DENIED 或一行受限的失败标记。Ansible 等待 Succeeded 或 Failed，在 no_log 下读取容器输出。仅 Succeeded 配合正确的完整成功标记才算通过。Failed 会在清理前报告经过第二次整行匹配的诊断，随后按原逻辑停止，always 仅清理该次创建的 Pod。
+探针随 Pod 命令下发，不需要因本次诊断变更重建 SDK 镜像。容器只输出一行。正例成功打印 VERIFIED，反例按预期被拒时打印 DENIED 和脱敏字段，失败时打印 P1_FAILED 和脱敏字段。Ansible 等待 Succeeded 或 Failed，在 no_log 下读取容器输出。仅 Succeeded 配合正确的完整成功标记才算通过。Failed 会在清理前报告经过第二次整行匹配的诊断，随后按原逻辑停止，always 仅清理该次创建的 Pod。
 
 | stage | 排查位置 |
 |---|---|
@@ -140,12 +140,42 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 | GetCallerIdentity、identity | 身份查询及返回的账号、身份类型、角色和会话比对 |
 | diagnostic、pod | 诊断生成失败或未获得安全可用的结果 |
 
-code 仅允许预定义服务错误码和本地异常分类。其他服务错误统一为 OtherServiceError。RequestId 仅取当前调用的结构化 UUID，缺失或格式不符时记 unavailable。未知、多行或混入额外内容的输出统一记为 NoSafeResult。不要通过放开 no_log、打印环境、JWT、凭据、完整异常或响应来排错。没有 RequestId 不能证明服务端未收到请求。Pod 未进入终态时仍按调度、拉取和等待超时处理。
+### 匿名请求与数据边界
 
-修改允许列表后同步核对 files/oidc/probe.py 和 tasks/oidc/pod.yml，运行 tests/oidc/test_probe.py 及 tests/oidc.yml 的隔离场景，包括带额外内容的失败输出。只在可信构建和独占命名空间内使用。正例失败即停止，不推断反例结果。
+按 [AssumeRoleWithOIDC 接口说明](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，第一步通过 OIDC 令牌认证。锁定版本的 SDK 使用 HTTPS POST，把 OIDCProviderArn、RoleArn、OIDCToken、DurationSeconds（900）和 RoleSessionName 放在查询参数中，未传可选 Policy。离线检查确认不含 AccessKeyId、Signature、SignatureMethod、SignatureVersion 或 SecurityToken。SDK 自动添加 SignatureNonce，它不等于 Signature。禁止打印请求 URL、查询参数或打开 HTTP 调试日志。
+
+| OpenAPI 入参 | 必填 | Python SDK 字段 | P1 值或来源 |
+|---|---|---|---|
+| OIDCProviderArn | 是 | `oidcprovider_arn` | `p1_provider`，格式为 `acs:ram::<账号ID>:oidc-provider/ocp-<集群UUID>`。不要填 OSS Issuer URL |
+| RoleArn | 是 | `role_arn` | `p1_role`，格式为 `acs:ram::<账号ID>:role/ocp-<集群UUID>-p1` |
+| OIDCToken | 是 | `oidctoken` | Pod 从 `/var/run/oidc/token` 读取当前 SA 的投射令牌，受众为 `sts.aliyuncs.com`。禁止输出、截图或粘贴令牌 |
+| Policy | 否 | `policy` | 不传。角色信任策略在 RAM 配置，不填入此项 |
+| DurationSeconds | 否 | `duration_seconds` | 900 秒，指申请的 STS 会话时长。Pod 投射令牌另设 3600 秒 |
+| RoleSessionName | 是 | `role_session_name` | 正例 `p1-probe`，反例 `p1-denied` |
+
+只有正例换票成功后才在内存中使用临时凭据调用 GetCallerIdentity。反例意外获得成功响应时停止，不查询身份。两种情况都不打印 Credentials、OIDCTokenInfo、AssumedRoleUser 或 SourceIdentity。
+
+### 诊断字段与失败判定
+
+以下为合成的离线测试样例。示例码和 RequestId 不对应之前的实机请求。
+
+```text
+probe P1_FAILED stage=AssumeRoleWithOIDC code=NewService.Error_12-v2 http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB
+denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB
+```
+
+| 字段 | 提取和保护 |
+|---|---|
+| code | 从 SDK 异常结构化字段读取，优先 code，其次 Code，兼容 data 中的对应键。原样保留大小写和标点，不要求预先认识该服务码。限 1 至 96 个 ASCII 字符，以字母开头，字母数字段之间可有单个点、下划线或连字符。不安全的值替换为 Redacted。没有服务码时使用本地异常分类或 Unknown |
+| http_status | 优先使用 SDK 的 status_code，兼容 statusCode、StatusCode。仅接受 100 至 599 的整数或三位数字字符串。缺失或非法时显示 unavailable。收到成功响应后若本地断言失败，可以显示 200 |
+| RequestId | 只接受当前调用的 request_id、RequestId 或 requestId 中符合 UUID 格式的值，缺失或异常时显示 unavailable。进入身份查询前清除换票调用的元数据 |
+
+探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。反例仍要求在 AssumeRoleWithOIDC 阶段得到 AccessDenied、NoPermission 或 Forbidden.RAM，任意其他 403 都不能单凭 HTTP 状态通过。
+
+排查时在私有记录中保留调用时间、端点、阶段、错误码、HTTP 状态和 RequestId。缺少 RequestId 不能证明请求没有到达服务端。禁止根据历史 OtherServiceError 反推原始码或 HTTP 状态。下次实机前按 [离线回归](OIDC-P1.md#5-离线回归) 复核两层校验。此次增强只做离线验证，没有重新切换 Issuer。9 项 SDK 单测、OSS 和 Route 两套模拟回归、ansible-lint 均通过。
 
 ## 2026-12-29 第二次窗口
 
 Srv-Down 使用新的私有快照目录和原运行时镜像，探针代码对应 5ed9779。预检 ok=52 changed=0 failed=0。切换时 Authentication 从第 4 代变为第 5 代，杭州 OSS Issuer 生效，控制面及 JWKS 验收通过。正例在 AssumeRoleWithOIDC 调用阶段失败，未进入 GetCallerIdentity。错误码归为 OtherServiceError，完整 RequestId 仅保留在私有记录。该分类不是阿里云原始错误码，不能据此推断是信任策略、证书或 Token 问题。没有匹配的审计记录也不能作为反例证据。
 
-switch 为 ok=95 changed=4 failed=1。正例 Pod 已清理，未执行反例。操作机立即调用原窗口的独立回滚入口，ok=22 changed=1 failed=0。代次到 6，原字段存在且为空，实际 Issuer 恢复 https://kubernetes.default.svc，Authentication UID、spec、JWKS 与窗口前一致。下次窗口前先按 RequestId 核对服务端错误，确认精确错误码后再评估是否扩充允许列表。不要为获得反例结果把通用服务错误认作权限拒绝。
+switch 为 ok=95 changed=4 failed=1。正例 Pod 已清理，未执行反例。操作机立即调用原窗口的独立回滚入口，ok=22 changed=1 failed=0。代次到 6，原字段存在且为空，实际 Issuer 恢复 https://kubernetes.default.svc，Authentication UID、spec、JWKS 与窗口前一致。下次窗口前先按 RequestId 核对服务端错误，历史日志无法补回当时丢弃的字段。不要为获得反例结果把通用服务错误认作权限拒绝。

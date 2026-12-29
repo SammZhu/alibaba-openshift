@@ -261,12 +261,18 @@ if cmd == 'oc':
         print('pod/oidc-p1-'+sa+'-12345')
         sys.exit()
     if args[0] == 'logs':
+        meta = 'http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB'
         if os.getenv('BAD_PROBE'):
-            print('P1_FAILED stage=AssumeRoleWithOIDC code=InvalidOIDCToken RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB')
+            code = 'NewService.Error_12-v2'
+            if os.getenv('BAD_PROBE') == 'jwt':
+                code = 'eyJhbGciOiJub25lIn0.NEVER_DISPLAY_MARKER.signature'
+            if os.getenv('BAD_PROBE') == 'ak':
+                code = 'STS.NEVER_DISPLAY_MARKER'
+            print('P1_FAILED stage=AssumeRoleWithOIDC code=' + code + ' ' + meta)
             if os.getenv('BAD_PROBE') == 'unsafe':
                 print('NEVER_DISPLAY_MARKER')
             sys.exit()
-        print('VERIFIED' if '-probe-' in args[1] else 'DENIED')
+        print('VERIFIED' if '-probe-' in args[1] else 'DENIED stage=AssumeRoleWithOIDC code=AccessDenied ' + meta)
         sys.exit()
     if args[0] == 'delete' and args[1].startswith('pod/oidc-p1-'):
         sys.exit()

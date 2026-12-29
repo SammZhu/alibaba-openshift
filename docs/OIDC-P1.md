@@ -97,10 +97,11 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
 
 ## 5. 离线回归
 
-另开终端，从仓库根目录运行。SDK 测试需先在隔离的 Python 环境安装依赖。模拟 CLI 不访问实际集群和阿里云。
+另开终端，从仓库根目录运行。SDK 测试需先在隔离的 Python 环境安装依赖。模拟 CLI 不访问实际集群和阿里云。SDK 测试在 HTTP 传输层注入合成响应，核对原始服务码、HTTP 状态、RequestId、凭据脱敏及拒绝判定，详见 [探针诊断](OIDC-ISSUER.md#探针脱敏诊断)。没有外网时请使用已安装下列依赖的测试环境或本地 wheel 缓存。
 
 ```bash
 env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml
+env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e route_test=true
 TEST_VENV=$(mktemp -d)
 python3 -m venv "$TEST_VENV"
 "$TEST_VENV"/bin/python -m pip install -r ansible/files/oidc/requirements.txt

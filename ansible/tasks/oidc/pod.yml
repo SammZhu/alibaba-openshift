@@ -69,28 +69,37 @@
       changed_when: false
       failed_when: false
 
-    - name: Accept only the exact success marker or a bounded diagnostic
+    - name: Validate the whole line before exposing any diagnostic
       ansible.builtin.set_fact:
         p1_outcome: >-
-          {{ 'ok' if p1_phase.stdout == 'Succeeded' and p1_result.rc == 0 and
-             p1_result.stdout == ('VERIFIED' if subject == 'probe' else 'DENIED')
-             else (p1_result.stdout if p1_result.rc == 0 and p1_result.stdout is match(safe_pattern)
-             else 'P1_FAILED stage=pod code=NoSafeResult RequestId=unavailable') }}
+          {{ p1_result.stdout if p1_result.rc == 0 and
+             ((p1_phase.stdout == 'Succeeded' and
+               ((subject == 'probe' and p1_result.stdout == 'VERIFIED') or
+                (subject == 'denied' and p1_result.stdout is match(denial_pattern)))) or
+              (p1_phase.stdout == 'Failed' and p1_result.stdout is match(failure_pattern)))
+             else 'P1_FAILED stage=pod code=NoSafeResult http_status=unavailable RequestId=unavailable' }}
       vars:
-        safe_pattern: >-
-          ^P1_FAILED stage=(AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|sdk_import|sts_client|token|unexpected_grant)
-          code=(AccessDenied|AttributeError|ConnectionError|EntityNotExist[.]OIDCProvider|EntityNotExist[.]Role|FileNotFoundError|Forbidden|Forbidden[.]RAM|ImportError|InternalError|InternalServerError|InvalidAccessKeyId[.]NotFound|InvalidIdentityToken|InvalidOIDCToken|InvalidOIDCToken[.]Audience|InvalidOIDCToken[.]Expired|InvalidOIDCToken[.]Issuer|InvalidOIDCToken[.]Signature|InvalidParameter|InvalidParameter[.]DurationSeconds|InvalidParameter[.]DurationSecondsRange|InvalidParameter[.]OIDCProviderArn|InvalidParameter[.]OIDCToken|InvalidParameter[.]RoleArn|InvalidParameter[.]RoleSessionName|InvalidRoleArn|InvalidSecurityToken[.]Expired|InvalidSecurityToken[.]Malformed|KeyError|MissingParameter|NoPermission|NoPermission[.]ResourceAccess|OSError|OtherServiceError|PermissionError|ServiceUnavailable|SignatureDoesNotMatch|SystemBusy|Throttling|TimeoutError|TypeError|Unknown|ValueError)
+        response_pattern: >-
+          http_status=([1-5][0-9]{2}|unavailable)
           RequestId=(unavailable|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z
+        denial_pattern: >-
+          ^DENIED stage=AssumeRoleWithOIDC code=(AccessDenied|NoPermission|Forbidden[.]RAM) {{ response_pattern }}
+        stage_pattern: >-
+          (AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|sdk_import|sts_client|token|unexpected_grant)
+        code_pattern: >-
+          (?=[A-Za-z0-9._-]{1,96} )(?!([A-Za-z0-9._-]*[._-])?(?i:eyJ|e30|LTAI|STS[.]|CAIS|AKIA|ASIA|Bearer))[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*
+        failure_pattern: >-
+          ^P1_FAILED stage={{ stage_pattern }} code={{ code_pattern }} {{ response_pattern }}
       no_log: true
 
     - name: Fail closed with only the validated result
       ansible.builtin.fail:
         msg: "{{ subject }} {{ p1_outcome }}"
-      when: p1_outcome != 'ok'
+      when: p1_outcome.startswith('P1_FAILED ')
 
     - name: Report verified outcome
       ansible.builtin.debug:
-        msg: "{{ subject }} {{ 'VERIFIED' if subject == 'probe' else 'DENIED' }}"
+        msg: "{{ subject }} {{ p1_outcome }}"
   always:
     - name: Remove only this run's probe
       ansible.builtin.command:
