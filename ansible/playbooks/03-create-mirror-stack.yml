@@ -22,6 +22,7 @@
   # cloud: cloud_env is {} — a no-op.
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Check pilot network inputs and refuse review material
       when: aevp_mode is defined or aevp_network is defined
       block:

@@ -1,0 +1,49 @@
+---
+# Keep the source key and STS response inside the Alibaba CLI.
+- name: Verify the requested public installer identity
+  when: installer_role_arn | default('') != ''
+  tags: [always]
+  block:
+    - name: Require native CLI role configuration
+      ansible.builtin.assert:
+        that:
+          - cloud_platform | default('public') == 'public'
+          - not (aevp_read_lease | default(false) | bool)
+          - lookup('env', 'AEVP_LEASE_BINDING') == ''
+          - cloud_env | default({}) | length == 0
+          - cloud_cli | default('aliyun') == 'aliyun'
+          - oss_cli | default('aliyun oss') == 'aliyun oss'
+          - oss_cli_argv | default(['aliyun','oss']) == ['aliyun','oss']
+          - aliyun_profile is match('^[A-Za-z0-9_][A-Za-z0-9_-]*$')
+          - installer_role_arn is match('^acs:ram::[0-9]+:role/[A-Za-z0-9_-]+$')
+    - name: Require one RamRoleArn profile
+      ansible.builtin.command:
+        argv:
+          - jq
+          - -e
+          - --arg
+          - profile
+          - "{{ aliyun_profile }}"
+          - '[.profiles[] | select(.name == $profile) | .mode] == ["RamRoleArn"]'
+          - "{{ lookup('env','HOME') }}/.aliyun/config.json"
+      changed_when: false
+      check_mode: false
+    - name: Ask STS for the effective caller
+      ansible.builtin.command:
+        argv: [aliyun, sts, GetCallerIdentity, --profile, "{{ aliyun_profile }}"]
+      register: _installer_identity
+      changed_when: false
+      check_mode: false
+      no_log: true
+    - name: Match the actual account and role before cloud operations
+      ansible.builtin.assert:
+        that:
+          - _caller.IdentityType == 'AssumedRoleUser'
+          - _caller.Arn.split('/')[0] in ['acs:ram::' ~ _account ~ ':assumed-role', 'acs:sts::' ~ _account ~ ':assumed-role']
+          - _caller.Arn.split('/') | length == 3
+          - _caller.Arn.split('/')[1] | lower == installer_role_arn.split('/')[1] | lower
+          - _caller.Arn.split('/')[2] | length > 0
+        fail_msg: STS caller does not match installer_role_arn
+      vars:
+        _caller: "{{ _installer_identity.stdout | from_json }}"
+        _account: "{{ installer_role_arn.split(':')[3] }}"

@@ -22,6 +22,7 @@
   # apsara: dispatch every {{ cloud_cli }} call to apsara-rpc (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
     - ansible.builtin.include_tasks: ../tasks/mirror_defaults.yml

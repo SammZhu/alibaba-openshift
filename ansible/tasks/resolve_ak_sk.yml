@@ -4,7 +4,7 @@
 #   apsara -> cloud_env.AK / cloud_env.SK — the aliyun CLI credential store
 #             (~/.aliyun/config.json) does not exist on the Apsara operator host;
 #             creds come from cloud_env (the same pair apsara-rpc signs with).
-#   public -> ~/.aliyun/config.json for {{ aliyun_profile }} (aliyun CLI's store).
+#   public -> ~/.aliyun/config.json for the component AK profile (aliyun CLI's store).
 #
 # no_log throughout: these facts are the raw secret.
 
@@ -15,12 +15,40 @@
   no_log: true
   when: (cloud_platform | default('public')) == 'apsara'
 
-- name: "resolve_ak_sk — read from ~/.aliyun/config.json (public)"
+- name: Require a separate persistent component profile for STS installations
+  ansible.builtin.assert:
+    that:
+      - component_ak_profile | default('') | length > 0
+      - component_ak_profile != aliyun_profile
+    fail_msg: Set component_ak_profile to a dedicated AK profile for CAPA, CSI and CCM.
+  when: installer_role_arn | default('') != ''
+
+- name: "resolve_ak_sk — read only a static AK profile (public)"
   ansible.builtin.command:
     argv:
       - jq
-      - -r
-      - '.profiles[] | select(.name=="{{ aliyun_profile }}") | .access_key_id + " " + .access_key_secret'
+      - -er
+      - --arg
+      - profile
+      - "{{ component_ak_profile | default(aliyun_profile, true) }}"
+      - --arg
+      - installer
+      - "{{ aliyun_profile }}"
+      - --arg
+      - role
+      - "{{ installer_role_arn | default('') }}"
+      - >-
+        [.profiles[] | select(.name == $installer)] as $source |
+        [.profiles[] | select(.name == $profile)] |
+        select(length == 1) | .[0] |
+        select(.mode == "AK" and (.sts_token // "") == "") |
+        select((.access_key_id // "") != "" and (.access_key_secret // "") != "") |
+        select($role == "" or
+          (($source | length) == 1 and
+           $source[0].mode == "RamRoleArn" and
+           ($source[0].access_key_id // "") != "" and
+           $source[0].access_key_id != .access_key_id)) |
+        .access_key_id + " " + .access_key_secret
       - "{{ lookup('env', 'HOME') }}/.aliyun/config.json"
   register: _aksk_raw
   changed_when: false
@@ -42,6 +70,6 @@
     fail_msg: >-
       Could not resolve AK/SK from
       {{ 'cloud_env.AK/SK (apsara)' if (cloud_platform | default('public')) == 'apsara'
-         else 'profile ' + aliyun_profile + ' in ~/.aliyun/config.json' }}.
+         else 'profile ' + (component_ak_profile | default(aliyun_profile, true)) + ' in ~/.aliyun/config.json' }}.
     quiet: true
   no_log: true

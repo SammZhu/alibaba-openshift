@@ -21,6 +21,7 @@
   vars:
     min_cores: 0
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
 
     - name: Zones to query

@@ -6,6 +6,7 @@
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Require the scoped read adapter when a job binding is present
       ansible.builtin.import_tasks: ../tasks/lease_guard.yml
       tags: [always]

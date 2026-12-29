@@ -6,6 +6,7 @@
   vars:
     _disk_driver: diskplugin.csi.alibabacloud.com
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Load registered state
       ansible.builtin.include_tasks: ../tasks/load_state.yml
       args:
