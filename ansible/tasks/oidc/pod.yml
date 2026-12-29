@@ -1,0 +1,78 @@
+---
+- name: Run a short-lived restricted probe
+  vars:
+    pod:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        generateName: "oidc-p1-{{ subject }}-"
+        labels:
+          oidc-p1-cluster: "{{ oidc_cluster_id }}"
+      spec:
+        serviceAccountName: "{{ subject }}"
+        automountServiceAccountToken: false
+        enableServiceLinks: false
+        restartPolicy: Never
+        activeDeadlineSeconds: 150
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: probe
+            image: "{{ oidc_image }}"
+            command: [python, -IB, -c, "{{ lookup('file', playbook_dir + '/../files/oidc/probe.py') }}"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            env:
+              - {name: PROBE_SA, value: "{{ subject }}"}
+              - {name: ALIBABA_CLOUD_ROLE_ARN, value: "{{ p1_role }}"}
+              - {name: ALIBABA_CLOUD_OIDC_PROVIDER_ARN, value: "{{ p1_provider }}"}
+              - {name: ALIBABA_CLOUD_OIDC_TOKEN_FILE, value: /var/run/oidc/token}
+            volumeMounts:
+              - {name: jwt, mountPath: /var/run/oidc, readOnly: true}
+        volumes:
+          - name: jwt
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: sts.aliyuncs.com
+                    expirationSeconds: 3600
+                    path: token
+    ns_oc: "{{ p1_oc + ['-n', p1_ns] }}"
+  block:
+    - name: Create a unique Pod with no static cloud credentials
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['create', '-f', '-', '-o', 'name'] }}"
+        stdin: "{{ pod | to_json }}"
+      register: p1_created
+      changed_when: true
+
+    - name: Wait for completion
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get', p1_created.stdout, '-o', 'jsonpath={.status.phase}'] }}"
+      register: p1_phase
+      changed_when: false
+      until: p1_phase.stdout in ['Succeeded','Failed']
+      failed_when: p1_phase.rc != 0 or p1_phase.stdout == 'Failed'
+      retries: 36
+      delay: 5
+
+    - name: Require the exact identity result
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['logs', p1_created.stdout, '-c', 'probe'] }}"
+      register: p1_result
+      no_log: true
+      changed_when: false
+      failed_when: p1_result.rc != 0 or p1_result.stdout != ('VERIFIED' if subject == 'probe' else 'DENIED')
+
+    - name: Report verified outcome
+      ansible.builtin.debug:
+        msg: "{{ subject }} {{ 'VERIFIED' if subject == 'probe' else 'DENIED' }}"
+  always:
+    - name: Remove only this run's probe
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['delete', p1_created.stdout, '--wait=false'] }}"
+      changed_when: true
+      when: p1_created.rc | default(1) == 0 and p1_created.stdout is match('^pod/oidc-p1-(probe|denied)-[a-z0-9]+$')

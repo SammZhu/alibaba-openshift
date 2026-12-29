@@ -1,0 +1,15 @@
+---
+- name: Reserve lab namespace and two unprivileged identities
+  ansible.builtin.include_tasks: reserve.yml
+  loop:
+    - {kind: Namespace, name: "{{ p1_ns }}"}
+    - {kind: ServiceAccount, name: probe}
+    - {kind: ServiceAccount, name: denied}
+  loop_control:
+    loop_var: target
+
+- name: Exercise both subjects
+  ansible.builtin.include_tasks: pod.yml
+  loop: [probe, denied]
+  loop_control:
+    loop_var: subject

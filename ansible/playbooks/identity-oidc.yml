@@ -1,0 +1,159 @@
+---
+- name: P1 public OpenShift workload identity
+  hosts: local
+  gather_facts: false
+  vars:
+    p1_mode: "{{ oidc_action | default('plan') }}"
+    p1_name: "ocp-{{ oidc_cluster_id }}"
+    p1_ns: ocp-oidc-p1
+    p1_issuer: "https://{{ oidc_host }}/{{ p1_name }}"
+    p1_provider: "acs:ram::{{ oidc_account }}:oidc-provider/{{ p1_name }}"
+    p1_role: "acs:ram::{{ oidc_account }}:role/{{ p1_name }}-p1"
+    p1_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}"]
+    p1_profile: [--profile, "{{ oidc_profile }}"]
+    p1_trust:
+      Version: '1'
+      Statement:
+        - Effect: Allow
+          Principal:
+            Federated: ["{{ p1_provider }}"]
+          Action: sts:AssumeRoleWithOIDC
+          Condition:
+            StringEquals:
+              oidc:iss: "{{ p1_issuer }}"
+              oidc:aud: sts.aliyuncs.com
+              oidc:sub: "system:serviceaccount:{{ p1_ns }}:probe"
+  tasks:
+    - name: Check isolated public target and mode
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - p1_mode in ['plan', 'apply', 'verify']
+          - cloud_platform == 'public'
+          - not (aevp_read_lease | default(false) | bool)
+          - lookup('env','AEVP_LEASE_BINDING') == ''
+          - oidc_account is match('^[0-9]{16}$')
+          - oidc_profile is match('^[a-zA-Z0-9_][a-zA-Z0-9_-]*$')
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+          - oidc_kubeconfig is match('^/')
+          - oidc_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
+          - oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+          - oidc_region is match('^[a-z][a-z0-9-]+$')
+          - oidc_ca_sha1 is match('^[a-fA-F0-9]{40}$')
+          - oidc_ca_sha1 != '0' * 40
+          - oidc_image is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
+          - p1_mode == 'plan' or oidc_confirm | default('') == oidc_cluster_id
+        fail_msg: Use the P1 input file and plan first. Writes require the cluster UUID.
+    - name: Identify OpenShift cluster
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+      register: p1_cluster
+      changed_when: false
+    - name: Identify provisioning caller
+      ansible.builtin.command:
+        argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_profile }}"
+      register: p1_identity
+      changed_when: false
+    - name: Reject another cluster or cloud account
+      ansible.builtin.assert:
+        that:
+          - p1_cluster.stdout == oidc_cluster_id
+          - (p1_identity.stdout | from_json).AccountId == oidc_account
+    - name: Read current issuer configuration
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+      register: p1_auth
+      changed_when: false
+    - name: Read active discovery
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+      register: p1_active
+      changed_when: false
+    - name: Read ServiceAccount public keys
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', '--raw', '/openid/v1/jwks'] }}"
+      register: p1_keys
+      changed_when: false
+    - name: Build the two public documents
+      ansible.builtin.set_fact:
+        p1_current: "{{ (p1_auth.stdout | from_json).spec.serviceAccountIssuer | default('') }}"
+        p1_jwks: "{{ p1_keys.stdout | from_json }}"
+        p1_discovery:
+          issuer: "{{ p1_issuer }}"
+          jwks_uri: "{{ p1_issuer }}/openid/v1/jwks"
+          response_types_supported: [id_token]
+          subject_types_supported: [public]
+          id_token_signing_alg_values_supported: [RS256]
+    - name: Reject a different custom issuer or missing keys
+      ansible.builtin.assert:
+        that:
+          - p1_current in ['', 'https://kubernetes.default.svc', p1_issuer]
+          - (p1_active.stdout | from_json).issuer in ['https://kubernetes.default.svc', p1_issuer]
+          - p1_jwks.keys() | list == ['keys']
+          - p1_jwks['keys'] | length > 0
+    - name: Publish only public RSA signing keys
+      ansible.builtin.assert:
+        that:
+          - item.kty == 'RSA'
+          - item.alg == 'RS256'
+          - item.kid | length > 0 and item.n | length > 0 and item.e | length > 0
+          - item.keys() | difference(['kid','kty','alg','use','n','e']) | length == 0
+      loop: "{{ p1_jwks['keys'] }}"
+      no_log: true
+    - name: Show target and planned trust
+      ansible.builtin.debug:
+        msg:
+          current: "{{ p1_current }}"
+          issuer: "{{ p1_issuer }}"
+          role: "{{ p1_role }}"
+          trust: "{{ p1_trust }}"
+          bucket: "{{ oidc_bucket }}"
+    - name: Require explicit issuer migration consent
+      ansible.builtin.assert:
+        that: p1_current == p1_issuer or (p1_mode == 'apply' and oidc_change_issuer | default(false) | bool)
+      when: p1_mode != 'plan'
+    - name: Check and provision the lab
+      when: p1_mode != 'plan'
+      block:
+        - name: Publish and compare public documents
+          ansible.builtin.include_tasks: ../tasks/oidc/document.yml
+          loop:
+            - {path: openid/v1/jwks, body: "{{ p1_jwks }}"}
+            - {path: .well-known/openid-configuration, body: "{{ p1_discovery }}"}
+          loop_control:
+            loop_var: document
+            label: "{{ document.path }}"
+        - name: Validate the dedicated provider and role
+          ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
+        - name: Configure issuer using resource version to detect concurrent edits
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['patch', 'authentication.config.openshift.io', 'cluster', '--type=merge', '-p', patch | to_json] }}"
+          vars:
+            patch:
+              metadata:
+                resourceVersion: "{{ (p1_auth.stdout | from_json).metadata.resourceVersion }}"
+              spec:
+                serviceAccountIssuer: "{{ p1_issuer }}"
+          changed_when: true
+          when: p1_mode == 'apply' and p1_current != p1_issuer
+        - name: Wait for the live issuer
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+          register: p1_live
+          changed_when: false
+          until: p1_live.rc == 0 and (p1_live.stdout | from_json).issuer == p1_issuer
+          retries: 90
+          delay: 10
+        - name: Wait for kube-apiserver rollout health
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['wait', 'clusteroperator/kube-apiserver', '--for=condition=' + item, '--timeout=15m'] }}"
+          loop: [Progressing=False, Degraded=False, Available=True]
+          changed_when: false
+        - name: Check for signing key changes during rollout
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['get', '--raw', '/openid/v1/jwks'] }}"
+          register: p1_after
+          changed_when: false
+          failed_when: p1_after.rc != 0 or p1_after.stdout | from_json != p1_jwks
+        - name: Test the exact trust boundary
+          ansible.builtin.include_tasks: ../tasks/oidc/probe.yml

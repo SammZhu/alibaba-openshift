@@ -21,6 +21,22 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  oidc-p1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19' -r ansible/files/oidc/requirements.txt
+      - run: python3 -B ansible/tests/oidc/test_probe.py
+      - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml
+
   native-playbooks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

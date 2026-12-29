@@ -1,0 +1,36 @@
+---
+- name: Create only absent P1 resource
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + resource.item.create + p1_profile }}"
+  changed_when: true
+  when: p1_mode == 'apply' and resource.rc != 0
+
+- name: Read back RAM configuration
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + resource.item.read_args + p1_profile }}"
+  register: p1_readback
+  changed_when: false
+  until: p1_readback.rc == 0
+  retries: 5
+  delay: 2
+
+- name: Refuse provider drift
+  ansible.builtin.assert:
+    that:
+      - provider.Arn == p1_provider
+      - provider.IssuerUrl == p1_issuer
+      - provider.ClientIds == 'sts.aliyuncs.com'
+      - provider.Fingerprints | lower == oidc_ca_sha1 | lower
+  vars:
+    provider: "{{ (p1_readback.stdout | from_json).OIDCProvider }}"
+  when: resource.item.read_args[0] == 'ims'
+
+- name: Refuse different trust including wildcards or extra subjects
+  ansible.builtin.assert:
+    that:
+      - role.Arn | lower == p1_role
+      - policy == p1_trust
+  vars:
+    role: "{{ (p1_readback.stdout | from_json).Role }}"
+    policy: "{{ role.AssumeRolePolicyDocument if role.AssumeRolePolicyDocument is mapping else role.AssumeRolePolicyDocument | from_json }}"
+  when: resource.item.read_args[0] == 'ram'

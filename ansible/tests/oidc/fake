@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Stateful, strictly local CLI doubles for the P1 playbook."""
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path(os.environ['P1_FIXTURES'])
+cmd = Path(sys.argv[0]).name
+args = sys.argv[1:]
+uid = '11111111-1111-1111-1111-111111111111'
+account = '1234567890123456'
+base = 'acs:ram::' + account + ':'
+issuer = root / 'issuer'
+def option(key):
+    return args[args.index(key)+1]
+def output(value):
+    print(json.dumps(value))
+    sys.exit()
+def write(path, value):
+    assert not path.exists()
+    path.write_text(json.dumps(value))
+    sys.exit()
+if cmd == 'curl':
+    assert args[-1].startswith('https://oidc.example.com/ocp-' + uid + '/')
+    print((root / args[-1].split('/')[-1]).read_text())
+    print('200')
+    sys.exit()
+if cmd == 'aliyun':
+    assert args[-2:] == ['--profile', 'ocp-identity-admin']
+    op = args[1]
+    if op == 'GetCallerIdentity':
+        output({'AccountId':account})
+    if args[:3] == ['ossutil','api','get-object'] or args[:3] == ['ossutil','api','put-object']:
+        path = root / option('--key').split('/')[-1]
+        if args[2] == 'get-object':
+            if not path.exists():
+                sys.exit('NoSuchKey')
+            print(path.read_text())
+            sys.exit()
+        assert '--forbid-overwrite' in args
+        write(path, json.loads(option('--body')))
+    if op == 'CreateOIDCProvider':
+        assert args[0] == 'ims'
+        write(root/'provider', {'OIDCProvider':dict(Arn=base+'oidc-provider/'+option('--OIDCProviderName'),
+              IssuerUrl=option('--IssuerUrl'), ClientIds=option('--ClientIds'), Fingerprints=option('--Fingerprints'))})
+    if op == 'CreateRole':
+        trust = option('--AssumeRolePolicyDocument')
+        assert json.loads(trust)['Statement'][0]['Condition']['StringEquals']['oidc:sub'] == 'system:serviceaccount:ocp-oidc-p1:probe'
+        write(root/'role', {'Role':dict(Arn=base+'role/'+option('--RoleName'), AssumeRolePolicyDocument=trust)})
+    if op in ('GetOIDCProvider','GetRole'):
+        path = root / ('role' if op == 'GetRole' else 'provider')
+        if not path.exists():
+            sys.exit('EntityNotExist.' + op[3:])
+        print(path.read_text())
+        sys.exit()
+    if op == 'ListPoliciesForRole':
+        output({'Policies':{'Policy':[]}})
+if cmd == 'oc':
+    assert args[:2] == ['--kubeconfig','/absolute/path/to/auth/kubeconfig']
+    args = args[2:]
+    if args[0] == '-n':
+        assert args[1] == 'ocp-oidc-p1'
+        args = args[2:]
+    if args[0] == 'wait':
+        sys.exit()
+    if args[0] == 'patch':
+        write(issuer, json.loads(option('-p'))['spec']['serviceAccountIssuer'])
+    if args[0] == 'get':
+        if args[1] == 'clusterversion':
+            print(uid)
+            sys.exit()
+        current = json.loads(issuer.read_text()) if issuer.exists() else 'https://kubernetes.default.svc'
+        if args[1].startswith('authentication'):
+            output({'spec':{'serviceAccountIssuer':current},'metadata':{'resourceVersion':'1'}})
+        if args[1] == '--raw':
+            if args[2].endswith('jwks'):
+                output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})
+            output({'issuer':current})
+        if args[1].startswith('pod/'):
+            print('Succeeded')
+            sys.exit()
+        if args[1] in ['Namespace','ServiceAccount']:
+            path = root / args[2]
+            if path.exists():
+                print(path.read_text())
+            sys.exit()
+    if args[0] == 'create':
+        data = json.load(sys.stdin)
+        if data['kind'] != 'Pod':
+            write(root/data['metadata']['name'],data)
+        spec = data['spec']
+        sa = spec['serviceAccountName']
+        assert spec['automountServiceAccountToken'] is False
+        assert spec['volumes'][0]['projected']['sources'][0]['serviceAccountToken']['audience'] == 'sts.aliyuncs.com'
+        assert not any('ACCESS_KEY' in e['name'] for e in spec['containers'][0]['env'])
+        print('pod/oidc-p1-'+sa+'-12345')
+        sys.exit()
+    if args[0] == 'logs':
+        print('VERIFIED' if '-probe-' in args[1] else 'DENIED')
+        sys.exit()
+    if args[0] == 'delete' and args[1].startswith('pod/oidc-p1-'):
+        sys.exit()
+sys.exit('Unexpected call '+repr(args))

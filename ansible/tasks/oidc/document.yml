@@ -1,0 +1,31 @@
+---
+- name: Address the exact OSS object using the provisioning profile
+  ansible.builtin.set_fact:
+    p1_object: "{{ ['--bucket', oidc_bucket, '--key', p1_name + '/' + document.path, '--region', oidc_region] + p1_profile }}"
+
+- name: Read existing document with signed OSS GetObject
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-object'] + p1_object }}"
+  register: p1_stat
+  changed_when: false
+  failed_when: p1_stat.rc != 0 and (p1_mode != 'apply' or 'NoSuchKey' not in p1_stat.stdout + p1_stat.stderr)
+
+- name: Publish missing JSON with server-side overwrite protection
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'ossutil', 'api', 'put-object', '--body', document.body | to_json,
+          '--content-type', 'application/json', '--forbid-overwrite'] + p1_object }}
+  changed_when: true
+  when: p1_mode == 'apply' and p1_stat.rc != 0
+
+- name: Verify anonymous HTTPS discovery without redirects
+  ansible.builtin.command:
+    argv: [curl, --disable, --proto, '=https', --max-time, '15', --fail, --silent, --show-error,
+           --write-out, '\n%{http_code}', "{{ p1_issuer }}/{{ document.path }}"]
+  register: p1_public
+  changed_when: false
+  until: >-
+    p1_public.rc == 0 and p1_public.stdout_lines[-1] == '200' and
+    (p1_public.stdout_lines[:-1] | join('') | from_json) == document.body
+  retries: 5
+  delay: 3

@@ -1,0 +1,38 @@
+---
+- name: Check for the provider and role without treating permission errors as absence
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + item.read_args + p1_profile }}"
+  loop:
+    - read_args: [ims, GetOIDCProvider, --OIDCProviderName, "{{ p1_name }}"]
+      create: [ims, CreateOIDCProvider, --OIDCProviderName, "{{ p1_name }}", --IssuerUrl, "{{ p1_issuer }}",
+               --ClientIds, sts.aliyuncs.com, --Fingerprints, "{{ oidc_ca_sha1 | lower }}"]
+      missing: EntityNotExist.OIDCProvider
+    - read_args: [ram, GetRole, --RoleName, "{{ p1_name }}-p1"]
+      create: [ram, CreateRole, --RoleName, "{{ p1_name }}-p1", --AssumeRolePolicyDocument, "{{ p1_trust | to_json }}"]
+      missing: EntityNotExist.Role
+  register: p1_inventory
+  changed_when: false
+  failed_when: p1_inventory.rc != 0 and (p1_mode != 'apply' or item.missing not in p1_inventory.stdout + p1_inventory.stderr)
+
+- name: Reject orphaned role before creating its trusted provider
+  ansible.builtin.assert:
+    that: p1_inventory.results[0].rc == 0 or p1_inventory.results[1].rc != 0
+
+- name: Create missing resources and validate before continuing
+  ansible.builtin.include_tasks: ram_resource.yml
+  loop: "{{ p1_inventory.results }}"
+  loop_control:
+    loop_var: resource
+    label: "{{ resource.item.read_args[1] }}"
+
+- name: Inspect permissions of the identity-only role
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram', 'ListPoliciesForRole', '--RoleName', p1_name + '-p1'] + p1_profile }}"
+  register: p1_permissions
+  changed_when: false
+
+- name: Require zero attached business policies
+  ansible.builtin.assert:
+    that:
+      - (p1_permissions.stdout | from_json).Policies.Policy == []
+      - not ((p1_permissions.stdout | from_json).IsTruncated | default(false) | bool)

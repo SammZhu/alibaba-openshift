@@ -1,0 +1,31 @@
+---
+- name: Check reserved object
+  ansible.builtin.command:
+    argv: "{{ p1_oc + scope + ['get', target.kind, target.name, '--ignore-not-found', '-o', 'json'] }}"
+  vars:
+    scope: "{{ [] if target.kind == 'Namespace' else ['-n', p1_ns] }}"
+  register: p1_reserved
+  changed_when: false
+
+- name: Fail on name collision or missing objects during verification
+  ansible.builtin.assert:
+    that: >-
+      (not p1_reserved.stdout and p1_mode == 'apply') or
+      (p1_reserved.stdout and
+      (p1_reserved.stdout | from_json).metadata.labels['oidc-p1-cluster'] == oidc_cluster_id)
+
+- name: Create only new lab objects
+  ansible.builtin.command:
+    argv: "{{ p1_oc + scope + ['create', '-f', '-'] }}"
+    stdin: "{{ manifest | to_json }}"
+  vars:
+    scope: "{{ [] if target.kind == 'Namespace' else ['-n', p1_ns] }}"
+    manifest:
+      apiVersion: v1
+      kind: "{{ target.kind }}"
+      metadata:
+        name: "{{ target.name }}"
+        labels:
+          oidc-p1-cluster: "{{ oidc_cluster_id }}"
+  changed_when: true
+  when: p1_mode == 'apply' and not p1_reserved.stdout

@@ -8,6 +8,8 @@
 
 AEVP 试点交付包请先按[离线预检](docs/PLATFORM-OPERATIONS.md#aevp-worker)核对三仓 Git 版本、公有云跳板机或 Apsara Helper / Peering 路径。首装按 10 → 创建专用身份 → 12 登记 → 巡检的顺序执行。保留 [Worker 峰值检查](docs/PLATFORM-OPERATIONS.md#aevp-worker)。不改变正式镜像版本。
 
+[可选 P1 身份实验](docs/OIDC-P1.md)仅用于公有云独立测试集群，07 后单独运行。默认安装不改 Issuer。
+
 > **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](docs/ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。

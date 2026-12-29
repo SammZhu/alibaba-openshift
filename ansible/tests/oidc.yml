@@ -1,0 +1,60 @@
+---
+- name: Isolate P1 commands from real credentials
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Allocate mock API state
+      ansible.builtin.tempfile:
+        state: directory
+      register: fixture
+    - name: Exercise P1 without a cluster or Alibaba account
+      block:
+        - name: Install only local CLI doubles
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/oidc/fake"
+            dest: "{{ fixture.path }}/{{ item }}"
+            mode: '0700'
+          loop: [oc, aliyun, curl]
+        - name: Exercise guards, setup, rerun and verify
+          ansible.builtin.command:
+            chdir: "{{ playbook_dir }}/.."
+            argv:
+              - ansible-playbook
+              - -i
+              - inventory.yml
+              - playbooks/identity-oidc.yml
+              - -e
+              - '@oidc-p1.example.yml'
+              - -e
+              - "{{ settings | combine(item.vars) | to_json }}"
+          environment:
+            HOME: "{{ fixture.path }}"
+            PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
+            P1_FIXTURES: "{{ fixture.path }}"
+            ANSIBLE_REMOTE_TEMP: "{{ fixture.path }}/tmp"
+          vars:
+            uuid: 11111111-1111-1111-1111-111111111111
+            settings:
+              oidc_cluster_id: "{{ uuid }}"
+              oidc_confirm: "{{ uuid }}"
+              oidc_ca_sha1: "{{ 'a' * 40 }}"
+              oidc_image: "registry.test/probe@sha256:{{ 'b' * 64 }}"
+          loop:
+            - {vars: {}, expect: 'changed=0'}
+            - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
+            - {vars: {oidc_account: '1234567890123457'}, reject: Reject another cluster}
+            - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
+            - {vars: {oidc_action: apply}, expect: probe VERIFIED}
+            - {vars: {oidc_action: verify}, expect: denied DENIED}
+            - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Refuse provider drift}
+          register: attempt
+          changed_when: false
+          failed_when: >-
+            (attempt.rc != 0) != ('reject' in item) or
+            item.get('expect', item.get('reject')) not in attempt.stdout
+      always:
+        - name: Discard isolated state
+          ansible.builtin.file:
+            path: "{{ fixture.path }}"
+            state: absent
