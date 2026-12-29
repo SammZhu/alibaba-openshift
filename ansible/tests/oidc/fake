@@ -45,6 +45,15 @@ if cmd == 'curl':
 if cmd == 'aliyun':
     assert args[-2:] == ['--profile', 'ocp-identity-admin']
     op = args[1]
+    route = bool(os.environ.get('ROUTE_TEST'))
+    if args[0] in ('ims', 'sts'):
+        assert '--secure' in args
+        assert option('--region') == ('cn-hangzhou' if args[0] == 'ims' else 'cn-wulanchabu')
+        expected = ('ims.vpc-proxy.aliyuncs.com' if route else 'ims.aliyuncs.com') if args[0] == 'ims' else (
+            'sts-vpc.cn-wulanchabu.aliyuncs.com' if route else 'sts.cn-wulanchabu.aliyuncs.com')
+        assert option('--endpoint') == expected
+    if args[0] == 'ram':
+        assert '--endpoint' not in args and '--region' not in args
     if os.environ.get('ROUTE_TEST'):
         assert args[0] != 'ossutil'
         if os.environ.get('ONLY_PUBLISH'):
@@ -148,6 +157,9 @@ if cmd == 'oc':
             write(root/data['metadata']['name'],data)
         spec = data['spec']
         sa = spec['serviceAccountName']
+        env = {v['name']: v['value'] for v in spec['containers'][0]['env']}
+        assert env['PROBE_STS_REGION'] == 'cn-wulanchabu'
+        assert env['PROBE_STS_ENDPOINT'] == ('sts-vpc.' if os.environ.get('ROUTE_TEST') else 'sts.') + 'cn-wulanchabu.aliyuncs.com'
         assert spec['automountServiceAccountToken'] is False
         assert spec['volumes'][0]['projected']['sources'][0]['serviceAccountToken']['audience'] == 'sts.aliyuncs.com'
         assert not any('ACCESS_KEY' in e['name'] for e in spec['containers'][0]['env'])

@@ -2,6 +2,11 @@
 # Copy to oidc-p1.yml and replace every placeholder.
 oidc_account: "1234567890123456"
 oidc_profile: ocp-identity-admin
+# Independent of the OSS bucket region. Use a reachable regional STS endpoint.
+oidc_ims_region: cn-hangzhou
+oidc_ims_endpoint: ims.aliyuncs.com
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
 oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
 oidc_cluster_id: "00000000-0000-0000-0000-000000000000"
 oidc_host: oidc.example.com

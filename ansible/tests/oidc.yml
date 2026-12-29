@@ -47,8 +47,13 @@
               oidc_ca_sha1: "{{ 'a' * 40 }}"
               oidc_image: "registry.test/probe@sha256:{{ 'b' * 64 }}"
             route_settings:
+              oidc_ims_endpoint: ims.vpc-proxy.aliyuncs.com
+              oidc_sts_endpoint: sts-vpc.cn-wulanchabu.aliyuncs.com
               oidc_publisher_image: "registry.test/nginx@sha256:{{ 'c' * 64 }}"
             route_cases:
+              - {vars: {oidc_ims_region: cn-wulanchabu}, reject: Check isolated public target}
+              - {vars: {oidc_ims_endpoint: example.org}, reject: Check isolated public target}
+              - {vars: {oidc_sts_region: cn-hangzhou}, reject: Check isolated public target}
               - {vars: {}, expect: 'changed=0'}
               - {vars: {oidc_action: publish, oidc_change_issuer: true}, reject: Check isolated public target}
               - {vars: {oidc_action: publish}, collision: '1', reject: Refuse another Route}

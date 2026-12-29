@@ -2,7 +2,7 @@
 
 本页以默认 OSS 模式为例。使用 [OpenShift Route 和独立操作机](OIDC-ROUTE.md) 时请改用 Route 输入文件，无需 OSS。两种模式都可以只执行 plan。若 Discovery 和 JWKS 已发布，可按 [P1.7 独立 RAM 准备](OIDC-RAM.md) 运行 prepare_ram，不修改 Issuer。
 
-适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。
+适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
 **apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。OSS 及真实 STS 换票需分别验收。
 
@@ -30,7 +30,8 @@ cp -n oidc-p1.example.yml oidc-p1.yml
 oc --kubeconfig "$KUBECONFIG" get clusterversion version -o jsonpath='{.spec.clusterID}{"\n"}'
 oc --kubeconfig "$KUBECONFIG" get authentication.config.openshift.io cluster -o yaml
 oc --kubeconfig "$KUBECONFIG" get clusteroperator kube-apiserver
-aliyun sts GetCallerIdentity --profile ocp-identity-admin
+# 与输入文件中的 STS 地域、域名和 Profile 保持一致
+aliyun sts GetCallerIdentity --region cn-wulanchabu --endpoint sts.cn-wulanchabu.aliyuncs.com --secure --profile ocp-identity-admin
 ```
 
 若已有内部预构建镜像，核对 [依赖清单](../ansible/files/oidc/requirements.txt) 后直接使用摘要。否则在与节点架构一致的构建机使用下列镜像准备命令，将 IMAGE 改成有发布权限的实验仓库地址。镜像需要允许 OpenShift 任意非 root UID 运行 Python，命名空间需要能够拉取镜像。

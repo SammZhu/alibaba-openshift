@@ -2,6 +2,29 @@
 
 适用于已经发布的 [OpenShift Route](OIDC-ROUTE.md) 或预置好两个对象的 [OSS](OIDC-P1.md)。使用同一个 Ansible 入口，显式选择 `oidc_action=prepare_ram`。本阶段创建云端信任关系，不修改 OpenShift Issuer、Namespace、Route 或 OSS，不创建 SA、Pod，不触发换票。若发布资源缺失，先返回托管阶段。禁止用 apply 代替本步骤。
 
+<a id="endpoints"></a>
+## IMS 与 STS 接入点
+
+Route 和 OSS 共用以下设置。将四项写入同一个输入文件。旧文件省略时也使用下列默认值，STS 域名未设置时按所选地域生成公网地址。切换地域时同步更新显式填写的域名。先运行 plan 核对输出。plan 会通过 STS 核对账号，只显示 IMS 配置，不测试 IMS 连通性。
+
+```yaml
+oidc_ims_region: cn-hangzhou
+oidc_ims_endpoint: ims.aliyuncs.com
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
+```
+
+- [IMS](https://help.aliyun.com/zh/ram/developer-reference/api-ims-2019-08-15-endpoint) 固定杭州。控制机读写 OIDC Provider 时使用 HTTPS。仅在控制机能访问对应私网时选用 ims.vpc-proxy.aliyuncs.com。
+- [STS](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-endpoint) 用于控制机 GetCallerIdentity 及探针的换票和身份回查。按官方列表选择地域。乌兰察布私网地址为 sts-vpc.cn-wulanchabu.aliyuncs.com。控制机与探针共用该地址，两侧均需可达。RHDP 跨云实验优先使用公网。域名不带协议、端口或路径，私网失败不自动回退公网。
+- OSS 的 oidc_region 仅用于 Bucket。RAM Role 仍由 ram 命令管理。JWT audience、ClientIds 和角色信任条件始终使用 sts.aliyuncs.com。
+
+在控制机检查私网 DNS 和 HTTPS。NXDOMAIN 表示当前解析器找不到域名，应先核实 VPC 网络和 DNS。匿名请求收到 HTTP 400 只能说明 HTTP 服务有响应。不要跳过证书校验或写死解析地址。
+
+```bash
+getent ahosts ims.vpc-proxy.aliyuncs.com
+curl --noproxy '*' --connect-timeout 5 --max-time 10 -sS -o /dev/null -w '%{http_code}\n' https://ims.vpc-proxy.aliyuncs.com/
+```
+
 ## 资源范围和风险
 
 - 每个集群使用一个专用 Provider `ocp-<UUID>` 和一个角色 `ocp-<UUID>-p1`。操作机命名 Profile 需有 ram:GetOIDCProvider、ram:CreateOIDCProvider、ram:GetRole、ram:CreateRole、ram:ListPoliciesForRole。OSS 模式还要读对应对象。仅允许指定账号和 Issuer，限制 RAM 角色资源范围。
@@ -44,7 +67,9 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
 
 ```bash
 PROFILE=ocp-identity-admin
-aliyun ims GetOIDCProvider --OIDCProviderName "ocp-$CLUSTER_ID" --profile "$PROFILE"
+IMS_ENDPOINT=ims.aliyuncs.com  # 与输入文件保持一致
+aliyun ims GetOIDCProvider --OIDCProviderName "ocp-$CLUSTER_ID" \
+  --region cn-hangzhou --endpoint "$IMS_ENDPOINT" --secure --profile "$PROFILE"
 aliyun ram GetRole --RoleName "ocp-$CLUSTER_ID-p1" --profile "$PROFILE"
 aliyun ram ListPoliciesForRole --RoleName "ocp-$CLUSTER_ID-p1" --profile "$PROFILE"
 oc get --raw /.well-known/openid-configuration | jq -r .issuer

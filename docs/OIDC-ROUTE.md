@@ -1,6 +1,6 @@
 # P1.4 / P1.5 · 用 OpenShift Route 托管 OIDC 文档
 
-适用于独占、允许公开两个只读端点的公有云实验集群。CNV SNO 可用于验证身份链。不要在共享租户、已有其他自定义 Issuer 的集群或生产集群试验。RHDP 到期前必须解除 RAM 信任。Route 依赖本集群的 Ingress，控制面或路由故障会影响新会话。
+适用于独占、允许公开两个只读端点的公有云实验集群。CNV SNO 可用于验证身份链。不要在共享租户、已有其他自定义 Issuer 的集群或生产集群试验。RHDP 到期前必须解除 RAM 信任。Route 依赖本集群的 Ingress，控制面或路由故障会影响新会话。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
 | 阶段 | 入口 | 实际影响 |
 |---|---|---|

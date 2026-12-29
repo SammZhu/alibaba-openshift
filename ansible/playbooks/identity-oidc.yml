@@ -12,6 +12,12 @@
     p1_role: "acs:ram::{{ oidc_account }}:role/{{ p1_name }}-p1"
     p1_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}"]
     p1_profile: [--profile, "{{ oidc_profile }}"]
+    oidc_ims_region: cn-hangzhou
+    oidc_ims_endpoint: ims.aliyuncs.com
+    oidc_sts_region: cn-wulanchabu
+    oidc_sts_endpoint: "sts.{{ oidc_sts_region }}.aliyuncs.com"
+    p1_ims_args: [--region, "{{ oidc_ims_region }}", --endpoint, "{{ oidc_ims_endpoint }}", --secure]
+    p1_sts_args: [--region, "{{ oidc_sts_region }}", --endpoint, "{{ oidc_sts_endpoint }}", --secure]
     p1_trust:
       Version: '1'
       Statement:
@@ -32,6 +38,10 @@
           - p1_hosting in ['oss', 'openshift_route']
           - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
           - p1_mode == 'apply' or not (oidc_change_issuer | default(false) | bool)
+          - oidc_ims_region == 'cn-hangzhou'
+          - oidc_ims_endpoint in ['ims.aliyuncs.com', 'ims.vpc-proxy.aliyuncs.com']
+          - oidc_sts_region is match('^[a-z][a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
           - cloud_platform == 'public'
           - not (aevp_read_lease | default(false) | bool)
           - lookup('env','AEVP_LEASE_BINDING') == ''
@@ -55,7 +65,7 @@
       changed_when: false
     - name: Identify provisioning caller
       ansible.builtin.command:
-        argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_profile }}"
+        argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
       register: p1_identity
       changed_when: false
     - name: Reject another cluster or cloud account
@@ -115,6 +125,8 @@
           role: "{{ p1_role }}"
           trust: "{{ p1_trust }}"
           hosting: "{{ p1_hosting }}"
+          ims: "{{ oidc_ims_region }} / {{ oidc_ims_endpoint }}"
+          sts: "{{ oidc_sts_region }} / {{ oidc_sts_endpoint }}"
           bucket: "{{ oidc_bucket | default('not used') }}"
           action: "{{ p1_mode }}"
     - name: Require explicit issuer migration consent

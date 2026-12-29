@@ -1,13 +1,13 @@
 ---
 - name: Create only absent P1 resource
   ansible.builtin.command:
-    argv: "{{ ['aliyun'] + resource.item.create + p1_profile }}"
+    argv: "{{ ['aliyun'] + resource.item.create + resource.item.service_args + p1_profile }}"
   changed_when: true
   when: p1_mode in ['prepare_ram', 'apply'] and resource.rc != 0
 
 - name: Read back RAM configuration
   ansible.builtin.command:
-    argv: "{{ ['aliyun'] + resource.item.read_args + p1_profile }}"
+    argv: "{{ ['aliyun'] + resource.item.read_args + resource.item.service_args + p1_profile }}"
   register: p1_readback
   changed_when: false
   until: p1_readback.rc == 0
