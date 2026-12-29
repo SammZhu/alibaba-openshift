@@ -1,0 +1,79 @@
+---
+- name: Limit bootstrap to a dedicated cluster bucket and its exact public endpoint
+  ansible.builtin.assert:
+    that:
+      - oidc_bucket == 'ocp-p1-' ~ oidc_cluster_id
+      - oidc_host == oidc_bucket ~ '.oss-' ~ oidc_region ~ '.aliyuncs.com'
+
+- name: Build regional bucket arguments
+  ansible.builtin.set_fact:
+    p1_bucket_args: "{{ ['--bucket', oidc_bucket, '--region', oidc_region] + p1_profile }}"
+
+- name: Look up the dedicated bucket
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-bucket-info', '--output-format', 'json'] + p1_bucket_args }}"
+  register: p1_bucket_info
+  changed_when: false
+  failed_when: p1_bucket_info.rc != 0 and not (p1_bucket_info | p1_missing('NoSuchBucket'))
+
+- name: Create only a missing private bucket
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'put-bucket'] + p1_bucket_args }}"
+  when: p1_bucket_info.rc != 0
+  changed_when: true
+
+- name: Read back bucket ownership and ACL
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-bucket-info', '--output-format', 'json'] + p1_bucket_args }}"
+  register: p1_bucket_check
+  changed_when: false
+
+- name: Require owned private bucket in the selected region
+  ansible.builtin.assert:
+    that:
+      - info.Owner.ID == oidc_account
+      - info.Location == 'oss-' ~ oidc_region
+      - info.AccessControlList.Grant == 'private'
+  vars:
+    info: "{{ (p1_bucket_check.stdout | from_json).Bucket }}"
+
+- name: Inspect versioning before relying on overwrite protection
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-bucket-versioning'] + p1_bucket_args }}"
+  register: p1_versioning
+  changed_when: false
+  failed_when: p1_versioning.rc != 0 or 'VersioningConfiguration' not in p1_versioning.stdout or 'Status' in p1_versioning.stdout
+
+- name: Require absence of any bucket policy
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-bucket-policy'] + p1_bucket_args }}"
+  register: p1_policy
+  changed_when: false
+  failed_when: not (p1_policy | p1_missing('NoSuchBucketPolicy'))
+  no_log: true
+
+- name: Allow public object ACLs only on a new empty bucket
+  vars:
+    bucket: "{{ (p1_bucket_check.stdout | from_json).Bucket }}"
+  when: bucket.BlockPublicAccess | string | lower == 'true'
+  block:
+    - name: Reject a pre-existing blocked bucket unless explicitly pinned for interrupted setup
+      ansible.builtin.assert:
+        that: p1_bucket_info.rc != 0 or oidc_oss_resume_created | default('') == bucket.CreationDate
+
+    - name: Require an empty untruncated listing
+      ansible.builtin.command:
+        argv: "{{ ['aliyun', 'ossutil', 'api', 'list-objects-v2'] + p1_bucket_args }}"
+      register: p1_empty
+      changed_when: false
+      failed_when: >-
+        p1_empty.rc != 0 or '<KeyCount>0</KeyCount>' not in p1_empty.stdout
+        or '<IsTruncated>false</IsTruncated>' not in p1_empty.stdout
+      no_log: true
+
+    - name: Permit object ACLs without changing private bucket ACL or account settings
+      ansible.builtin.command:
+        argv: >-
+          {{ ['aliyun', 'ossutil', 'api', 'put-bucket-public-access-block',
+              '--public-access-block-configuration', {'BlockPublicAccess': false} | to_json] + p1_bucket_args }}
+      changed_when: true

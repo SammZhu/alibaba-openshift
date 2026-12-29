@@ -1,6 +1,6 @@
 # P1.7 · 单独准备 RAM OIDC 信任
 
-适用于已经发布的 [OpenShift Route](OIDC-ROUTE.md) 或预置好两个对象的 [OSS](OIDC-P1.md)。使用同一个 Ansible 入口，显式选择 `oidc_action=prepare_ram`。本阶段创建云端信任关系，不修改 OpenShift Issuer、Namespace、Route 或 OSS，不创建 SA、Pod，不触发换票。若发布资源缺失，先返回托管阶段。禁止用 apply 代替本步骤。
+适用于已经发布的 [OpenShift Route](OIDC-ROUTE.md) 或已发布两个对象的 [OSS](OIDC-OSS.md)。使用同一个 Ansible 入口，显式选择 `oidc_action=prepare_ram`。本阶段创建云端信任关系，不修改 OpenShift Issuer、Namespace、Route 或 OSS，不创建 SA、Pod，不触发换票。若发布资源缺失，先返回托管阶段。禁止用 apply 代替本步骤。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 

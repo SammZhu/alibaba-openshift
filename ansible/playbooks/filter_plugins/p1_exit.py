@@ -19,7 +19,8 @@ def missing(result, code):
     if text == code:
         return True
     codes = re.findall(r"(?im)^\s*(?:ErrorCode|Error Code|Code)\s*:\s*([\w.-]+)\s*$", text)
-    return codes == [code]
+    # ossutil 2 terminates the structured Error Code line with a period.
+    return codes == [code] or (code in ("NoSuchBucket", "NoSuchBucketPolicy", "NoSuchKey") and codes == [code + "."])
 
 
 def removal_set(results, pods, namespace, cluster, issuer, image):

@@ -14,7 +14,7 @@
           - oidc_exit is not defined and not (oidc_rollback_issuer | default(false) | bool)
           - p1_mode == oidc_action | default('plan')
           - p1_hosting in ['oss', 'openshift_route']
-          - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram', 'preflight', 'switch'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
+          - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram', 'preflight', 'switch', 'publish']
           - p1_mode in ['apply', 'switch'] or not (oidc_change_issuer | default(false) | bool)
           - oidc_ims_region == 'cn-hangzhou'
           - oidc_ims_endpoint in ['ims.aliyuncs.com', 'ims.vpc-proxy.aliyuncs.com']
@@ -151,6 +151,9 @@
     - name: Prepare and validate hosting
       when: p1_mode != 'plan'
       block:
+        - name: Bootstrap an explicitly requested private OSS bucket for standalone publishing
+          ansible.builtin.include_tasks: ../tasks/oidc/oss_bucket.yml
+          when: p1_hosting == 'oss' and p1_mode == 'publish' and oidc_oss_bootstrap | default(false) | bool
         - name: Serve public documents through a dedicated Route
           ansible.builtin.include_tasks: ../tasks/oidc/route.yml
           when: p1_hosting == 'openshift_route'
@@ -168,8 +171,8 @@
     - name: Prepare or verify dedicated RAM trust without changing the cluster
       ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
       when: p1_mode in ['prepare_ram', 'apply', 'preflight', 'switch', 'verify']
-    - name: Confirm unchanged Issuer after standalone RAM preparation
-      when: p1_mode in ['prepare_ram', 'preflight']
+    - name: Confirm unchanged Issuer after standalone checks or publication
+      when: p1_mode in ['prepare_ram', 'preflight', 'publish']
       block:
         - name: Recheck Authentication generation and configured Issuer
           ansible.builtin.command:
@@ -188,7 +191,7 @@
               - (p1_after_auth.stdout | from_json).metadata.generation == (p1_auth.stdout | from_json).metadata.generation
               - (p1_after_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_current
               - (p1_after_discovery.stdout | from_json).issuer == (p1_active.stdout | from_json).issuer
-            success_msg: RAM trust verified, zero attached policies, Issuer unchanged
+            success_msg: "{{ 'Public documents verified, Issuer unchanged' if p1_mode == 'publish' else 'RAM trust verified, zero attached policies, Issuer unchanged' }}"
     - name: Reserve identities before changing the issuer
       ansible.builtin.include_tasks: ../tasks/oidc/subjects.yml
       when: p1_mode in ['apply', 'switch']

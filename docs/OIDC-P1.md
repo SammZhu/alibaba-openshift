@@ -6,12 +6,12 @@
 
 适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
-**switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。OSS 及真实 STS 换票需分别验收。
+**switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。杭州 OSS 已完成独立发布实测，真实 STS 换票仍待验收。
 
 ## 1. 准备实验资源
 
 - 使用 ansible-core 2.18、oc、curl、OpenSSL 和支持 [ossutil 2.0](https://help.aliyun.com/zh/cli/use-alibaba-cloud-cli-to-manage-oss-data) 的阿里云 CLI（至少 3.0.304）。操作机配置独立命名 Profile，设置默认地域并使用 JSON 输出。确认 ims、ram、sts 和 ossutil 均使用同一账号。操作机需要能读取集群状态、修补 Authentication、创建专用命名空间与 SA、创建和删除 Pod 并读取日志。
-- 在专用测试账号中为操作机准备 RAM 权限，按需允许 GetOIDCProvider、CreateOIDCProvider、GetRole、CreateRole、ListPoliciesForRole。将 OSS GetObject、PutObject 限制到下文的两个对象。对象不存在时需能区分 NoSuchKey 和 AccessDenied。配套资源由管理员预置，Playbook 不创建 Bucket、不修改 DNS、ACL、证书、账号权限或现有角色。
+- 在专用测试账号中为操作机准备 RAM 权限，按需允许 GetOIDCProvider、CreateOIDCProvider、GetRole、CreateRole、ListPoliciesForRole。将 OSS GetObject、PutObject 限制到下文的两个对象。对象不存在时需能区分 NoSuchKey 和 AccessDenied。以下为预置桶模式。若需新建专用桶请改用 [P1.10](OIDC-OSS.md)。预置模式的配套资源由管理员预置，Playbook 不创建 Bucket、不修改 DNS、ACL、证书、账号权限或现有角色。
 - 准备独立的非版本化 OSS Bucket、专属 HTTPS 域名和有效证书。域名直接映射到 Bucket 根目录。只允许匿名 GET 下列两个路径，禁止公共写入、目录列举、重定向和内容改写。避免缓存旧密钥。确认阿里云 STS 能访问该域名。按 [RAM OIDC 文档](https://help.aliyun.com/zh/ram/manage-an-oidc-idp) 独立核对 CA 证书指纹，填写 40 位十六进制 SHA-1。不要填叶证书指纹或 JWT 公钥。
 - API Server 需使用 RS256。每个实验集群独占一个前缀，禁止复用已销毁集群的发布路径。能写入 JWKS 的主体可以影响身份信任，禁止向探针授权写入。
 
@@ -49,7 +49,7 @@ cat /tmp/oidc-p1.digest
 
 ## 3. 分阶段执行
 
-OSS 模式不支持 publish。若仅授权 prepare_ram，必须先由托管方预置上述两个对象。JWKS 的 JSON 内容须与该集群 `oc --kubeconfig "$KUBECONFIG" get --raw /openid/v1/jwks` 的结果一致。Discovery 按以下模板替换主机名和 UUID，不要直接复制仍使用默认 Issuer 的集群 Discovery。Playbook 对两份公网 JSON 做全量比较，额外字段也会导致失败。预置后按 [独立 RAM 指南](OIDC-RAM.md) 执行 prepare_ram。
+OSS 支持 [独立 publish 与杭州专用桶](OIDC-OSS.md)。若仅授权 prepare_ram，必须先由托管方预置上述两个对象。JWKS 的 JSON 内容须与该集群 `oc --kubeconfig "$KUBECONFIG" get --raw /openid/v1/jwks` 的结果一致。Discovery 按以下模板替换主机名和 UUID，不要直接复制仍使用默认 Issuer 的集群 Discovery。Playbook 对两份公网 JSON 做全量比较，额外字段也会导致失败。预置后按 [独立 RAM 指南](OIDC-RAM.md) 执行 prepare_ram。
 
 ```json
 {

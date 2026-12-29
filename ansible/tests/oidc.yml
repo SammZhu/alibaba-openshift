@@ -147,6 +147,10 @@
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: 'changed=0'}
             oss_cases:
+              - {vars: {oidc_action: publish, oidc_oss_bootstrap: true}, reject: Limit bootstrap}
+              - {vars: {oidc_action: publish, oidc_change_issuer: true}, reject: Check isolated public target}
+              - {vars: {oidc_action: publish}, expect: 'changed=2'}
+              - {vars: {oidc_action: publish}, expect: 'changed=0'}
               - {vars: {}, expect: 'changed=0'}
               - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
               - {vars: {oidc_action: apply, oidc_change_issuer: true}, foreign_sa: '1', reject: Fail on name collision}

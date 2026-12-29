@@ -10,6 +10,9 @@ oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
 oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
 oidc_cluster_id: "00000000-0000-0000-0000-000000000000"
 oidc_host: oidc.example.com
+# See docs/OIDC-OSS.md for dedicated bucket naming and public object ACLs.
+oidc_hosting_mode: oss
+oidc_oss_bootstrap: false
 oidc_bucket: replace-me
 oidc_region: cn-hangzhou
 oidc_ca_sha1: "0000000000000000000000000000000000000000"

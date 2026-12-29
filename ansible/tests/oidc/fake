@@ -70,6 +70,8 @@ if cmd == 'aliyun':
         assert args[0] != 'ossutil'
         if os.environ.get('ONLY_PUBLISH'):
             assert op == 'GetCallerIdentity'
+    if os.environ.get('ONLY_PUBLISH'):
+        assert op == 'GetCallerIdentity' or args[0] == 'ossutil'
     if op in ('DeleteRole', 'DeleteOIDCProvider'):
         assert os.environ['ACTION'] == 'revoke'
         if op == 'DeleteRole':
@@ -101,7 +103,7 @@ if cmd == 'aliyun':
         path = root / option('--key').split('/')[-1]
         if args[2] == 'get-object':
             if not path.exists():
-                sys.exit('NoSuchKey')
+                sys.exit('Error Code: NoSuchKey.')
             print(path.read_text())
             sys.exit()
         assert '--forbid-overwrite' in args
