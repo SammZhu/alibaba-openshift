@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**三次切换均已回滚。第三次正例换票返回 HTTP 401 AuthenticationFail.NoPermission，反例未执行。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**第四次切换正例 VERIFIED，反例被拒但原因未确认，已回滚。详见[第四次窗口](#window-4)。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 
@@ -196,3 +196,21 @@ Srv-Down 独立副本 442e7c7，RHDP 4.20.51 单节点，杭州 OSS 托管，乌
 新版探针实际记录 stage=AssumeRoleWithOIDC、code=AuthenticationFail.NoPermission、http_status=401 和完整 RequestId。RequestId 只保存在私有窗口报告。没有进入 GetCallerIdentity，未运行 denied。此错误不能作为反例通过依据。[STS 错误码表](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-errorcodes) 将其列为无权限，未指明哪项条件未满足。审计未发现配置漂移，仍需按 RequestId 核对服务端拒绝环节。没有扩大授权或更改拒绝判定。
 
 代次 6 → 7 → 8。回滚后 Authentication UID 和完整 spec、实时 JWKS 与窗口前一致。默认 Issuer 恢复，/readyz 正常，全部 34 个 ClusterOperator 健康，ClusterVersion Failing=False，无残留探针 Pod。保留专用 SA、OSS 和 RAM 信任。下一窗口需另存新快照。
+
+<a id="window-4"></a>
+## 第四次窗口 · 2026-12-29
+
+Srv-Down 独立环境使用 010593c，RHDP CNV 单节点 4.20.51，杭州 OSS，STS 仍为 sts.cn-wulanchabu.aliyuncs.com。工作负载运行在 OpenShift，操作机通过 Ansible 编排。没有为角色附加任何权限。
+
+| 步骤 | ok / changed / failed | 观测 |
+| --- | --- | --- |
+| migrate_role 两次 | 56 / 1 / 0 和 55 / 0 / 0 | 只更新专用角色信任 Action，Provider 和 iss、aud、sub 不变 |
+| RRSA 对照 | 8 / 0 / 0 | matches_ack 和 conditions_match 均为 true |
+| preflight | 53 / 0 / 0 | 通过后在新目录创建 0600 快照，异机副本 SHA-256 相同 |
+| switch | 102 / 6 / 1 | generation 8 → 9，杭州 OSS 生效，控制平面检查通过，正例 VERIFIED，反例未通过严格判定 |
+
+正例通过 AssumeRoleWithOIDC 和 GetCallerIdentity 身份校验。紧接着使用同一端点、Provider、Role 和受众的 denied Pod 在 AssumeRoleWithOIDC 阶段收到 HTTP 401 AuthenticationFail.NoPermission。未获取反例临时凭据。两个 Pod 都已移除。RequestId 仅留私有记录。
+
+第三次是正例收到该 401，第四次是反例。先成功后拒绝符合精确主体限制的预期，但此码也可能指向 Provider 查找问题。保留失败判定，不能仅凭 401 证明命中了 oidc:sub 条件。建议请阿里云用本次反例 RequestId 确认匹配失败项。不要放宽主体、增加业务策略或把通用 401 加入成功名单。
+
+独立回滚 ok=22 changed=1 failed=0，generation 9 → 10。Authentication UID 和 spec 与第 8 代一致，字段存在且为空，实时 Issuer 为 https://kubernetes.default.svc。JWKS 未变，readyz 返回 ok，34 个 ClusterOperator 均可用、无升级或降级状态。ClusterVersion 的 Failing 可能滞后，需另行等待 `oc wait clusterversion/version --for=condition=Failing=False --timeout=5m`。保留已修正的专用角色，未执行撤信或资源清理。
