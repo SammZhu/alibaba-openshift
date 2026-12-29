@@ -37,6 +37,8 @@ jobs:
       - run: python3 -B ansible/tests/oidc/test_probe.py
       - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml
 
+      - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e route_test=true
+
   native-playbooks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

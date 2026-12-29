@@ -4,7 +4,7 @@
 
 [断网 CLI、OSS 与短期凭据三小时验证](docs/STS-OFFLINE.md)仅使用模拟服务。
 
-[可选 P1 身份实验](docs/OIDC-P1.md)仅用于公有云独立测试集群，07 后单独运行。默认安装不改 Issuer。
+[可选 P1 身份实验](docs/OIDC-P1.md)仅用于公有云独立测试集群，07 后单独运行。默认安装不改 Issuer。另见[Route 托管与独立操作机](docs/OIDC-ROUTE.md)。
 
 > **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](docs/ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
 

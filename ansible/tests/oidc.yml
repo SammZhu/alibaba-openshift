@@ -25,10 +25,13 @@
               - inventory.yml
               - playbooks/identity-oidc.yml
               - -e
-              - '@oidc-p1.example.yml'
+              - "{{ '@oidc-route.example.yml' if route_test | default(false) | bool else '@oidc-p1.example.yml' }}"
               - -e
-              - "{{ settings | combine(item.vars) | to_json }}"
+              - "{{ settings | combine(route_settings if route_test | default(false) | bool else {}) | combine(item.vars) | to_json }}"
           environment:
+            ROUTE_TEST: "{{ '1' if route_test | default(false) | bool else '' }}"
+            ONLY_PUBLISH: "{{ '1' if item.vars.oidc_action | default('plan') in ['plan', 'publish'] else '' }}"
+            COLLISION: "{{ item.collision | default('') }}"
             HOME: "{{ fixture.path }}"
             PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
             P1_FIXTURES: "{{ fixture.path }}"
@@ -40,14 +43,30 @@
               oidc_confirm: "{{ uuid }}"
               oidc_ca_sha1: "{{ 'a' * 40 }}"
               oidc_image: "registry.test/probe@sha256:{{ 'b' * 64 }}"
-          loop:
-            - {vars: {}, expect: 'changed=0'}
-            - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
-            - {vars: {oidc_account: '1234567890123457'}, reject: Reject another cluster}
-            - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
-            - {vars: {oidc_action: apply}, expect: probe VERIFIED}
-            - {vars: {oidc_action: verify}, expect: denied DENIED}
-            - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Refuse provider drift}
+            route_settings:
+              oidc_publisher_image: "registry.test/nginx@sha256:{{ 'c' * 64 }}"
+            route_cases:
+              - {vars: {}, expect: 'changed=0'}
+              - {vars: {oidc_action: publish, oidc_change_issuer: true}, reject: Check isolated public target}
+              - {vars: {oidc_action: publish}, collision: '1', reject: Refuse another Route}
+              - {vars: {oidc_action: publish}, expect: 'failed=0'}
+              - {vars: {oidc_action: publish}, expect: 'changed=0'}
+              - vars:
+                  oidc_action: publish
+                  oidc_publisher_image: "registry.test/nginx@sha256:{{ 'a' * 64 }}"
+                reject: Reject foreign resources
+              - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
+              - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
+              - {vars: {oidc_action: verify}, expect: probe VERIFIED}
+            oss_cases:
+              - {vars: {}, expect: 'changed=0'}
+              - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
+              - {vars: {oidc_account: '1234567890123457'}, reject: Reject another cluster}
+              - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
+              - {vars: {oidc_action: apply}, expect: probe VERIFIED}
+              - {vars: {oidc_action: verify}, expect: denied DENIED}
+              - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Refuse provider drift}
+          loop: "{{ route_cases if route_test | default(false) | bool else oss_cases }}"
           register: attempt
           changed_when: false
           failed_when: >-

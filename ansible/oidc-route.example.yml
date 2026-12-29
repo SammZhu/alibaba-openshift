@@ -1,0 +1,12 @@
+---
+oidc_hosting_mode: openshift_route
+oidc_account: "1234567890123456"
+oidc_profile: ocp-identity-admin
+oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
+oidc_cluster_id: "00000000-0000-0000-0000-000000000000"
+oidc_host: oidc-p1.apps.cluster.example.org
+# Required for publish, apply and verify. Use an nginx image supporting random UIDs.
+oidc_publisher_image: docker.io/nginxinc/nginx-unprivileged@sha256:REPLACE
+# Required for apply and verify only.
+oidc_ca_sha1: "0000000000000000000000000000000000000000"
+oidc_image: registry.example.com/lab/oidc-probe@sha256:REPLACE

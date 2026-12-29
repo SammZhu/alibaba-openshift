@@ -1,6 +1,6 @@
 # 原生安装、维护与凭据选择
 
-[可选 P1 身份实验](OIDC-P1.md)仅用于公有云独立测试集群，07 后单独运行。默认安装不改 Issuer。
+[可选 P1 身份实验](OIDC-P1.md)仅用于公有云独立测试集群，07 后单独运行。默认安装不改 Issuer。另见[Route 托管与独立操作机](OIDC-ROUTE.md)。
 
 按 [QUICKSTART](../QUICKSTART.md) 在操作机准备工具、inventory、group_vars/all.yml 和安装输入。从仓库根目录进入 ansible。下面四个命令分别用于预检、安装、安装后配置和已登记集群的安全审计。请按阶段选择，安装会变更资源。
 

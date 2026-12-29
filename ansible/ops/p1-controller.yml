@@ -1,0 +1,77 @@
+---
+- name: Prepare an isolated P1 control directory on RHEL
+  hosts: p1_controller
+  gather_facts: false
+  become: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3.12
+    p1_root: "{{ operator_home.stdout }}/work/alibabacloud/oidc-p1"
+    p1_checkout: "{{ p1_root }}/alibaba-openshift"
+  tasks:
+    - name: Locate the SSH user's home
+      ansible.builtin.command:
+        argv: [printenv, HOME]
+      register: operator_home
+      changed_when: false
+    - name: Inspect destination without following symlinks
+      ansible.builtin.stat:
+        path: "{{ p1_root }}"
+        follow: false
+      register: destination
+    - name: Identify a prior P1 environment
+      ansible.builtin.stat:
+        path: "{{ p1_root }}/.p1-controller"
+        follow: false
+      register: marker
+    - name: Reject unrelated destinations
+      ansible.builtin.assert:
+        that:
+          - operator_home.stdout is match('^/home/[^/]+$')
+          - not destination.stat.exists or (destination.stat.isdir and marker.stat.isreg | default(false))
+          - p1_revision is match('^[a-f0-9]{40}$')
+    - name: Create private root
+      ansible.builtin.file:
+        path: "{{ p1_root }}"
+        state: directory
+        mode: '0700'
+    - name: Mark this installation
+      ansible.builtin.copy:
+        content: "P1 controller\n"
+        dest: "{{ p1_root }}/.p1-controller"
+        mode: '0600'
+    - name: Reserve private paths
+      ansible.builtin.file:
+        path: "{{ p1_root }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: [auth, state, tmp]
+    - name: Install Ansible into the dedicated Python environment
+      ansible.builtin.pip:
+        name: ansible-core==2.18.12
+        virtualenv: "{{ p1_root }}/venv"
+        virtualenv_command: /usr/bin/python3.12 -m venv
+        extra_args: --no-cache-dir
+      environment:
+        TMPDIR: "{{ p1_root }}/tmp"
+        PIP_DISABLE_PIP_VERSION_CHECK: '1'
+        PYTHONNOUSERSITE: '1'
+    - name: Check out the reviewed revision without forcing local changes
+      ansible.builtin.git:
+        repo: https://github.com/SammZhu/alibaba-openshift.git
+        dest: "{{ p1_checkout }}"
+        refspec: '+refs/heads/feat/oidc-infra-poc:refs/remotes/origin/feat/oidc-infra-poc'
+        version: "{{ p1_revision }}"
+        force: false
+    - name: Provide session-only paths without editing shell profiles
+      ansible.builtin.copy:
+        dest: "{{ p1_root }}/activate"
+        mode: '0600'
+        content: |
+          export P1_HOME="{{ p1_root }}"
+          export PATH="$P1_HOME/venv/bin:/usr/local/bin:/usr/bin:/bin"
+          export KUBECONFIG="$P1_HOME/auth/kubeconfig"
+          export ANSIBLE_HOME="$P1_HOME/state/ansible"
+          export ANSIBLE_LOCAL_TEMP="$P1_HOME/tmp/local"
+          export ANSIBLE_REMOTE_TEMP="$P1_HOME/tmp/remote"
+          export PYTHONNOUSERSITE=1
+          export TMPDIR="$P1_HOME/tmp"

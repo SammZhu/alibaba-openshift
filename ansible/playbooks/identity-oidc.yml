@@ -3,6 +3,7 @@
   hosts: local
   gather_facts: false
   vars:
+    p1_hosting: "{{ oidc_hosting_mode | default('oss') }}"
     p1_mode: "{{ oidc_action | default('plan') }}"
     p1_name: "ocp-{{ oidc_cluster_id }}"
     p1_ns: ocp-oidc-p1
@@ -28,7 +29,9 @@
       ansible.builtin.assert:
         that:
           - not ansible_check_mode
-          - p1_mode in ['plan', 'apply', 'verify']
+          - p1_hosting in ['oss', 'openshift_route']
+          - p1_mode in ['plan', 'apply', 'verify'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
+          - p1_mode == 'apply' or not (oidc_change_issuer | default(false) | bool)
           - cloud_platform == 'public'
           - not (aevp_read_lease | default(false) | bool)
           - lookup('env','AEVP_LEASE_BINDING') == ''
@@ -37,11 +40,12 @@
           - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
           - oidc_kubeconfig is match('^/')
           - oidc_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
-          - oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
-          - oidc_region is match('^[a-z][a-z0-9-]+$')
-          - oidc_ca_sha1 is match('^[a-fA-F0-9]{40}$')
-          - oidc_ca_sha1 != '0' * 40
-          - oidc_image is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
+          - p1_hosting != 'oss' or oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+          - p1_hosting != 'oss' or oidc_region is match('^[a-z][a-z0-9-]+$')
+          - p1_mode in ['plan', 'publish'] or oidc_ca_sha1 is match('^[a-fA-F0-9]{40}$')
+          - p1_mode in ['plan', 'publish'] or oidc_ca_sha1 != '0' * 40
+          - p1_mode in ['plan', 'publish'] or oidc_image is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
+          - p1_hosting == 'oss' or p1_mode == 'plan' or oidc_publisher_image | default('') is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
           - p1_mode == 'plan' or oidc_confirm | default('') == oidc_cluster_id
         fail_msg: Use the P1 input file and plan first. Writes require the cluster UUID.
     - name: Identify OpenShift cluster
@@ -100,6 +104,9 @@
           - item.keys() | difference(['kid','kty','alg','use','n','e']) | length == 0
       loop: "{{ p1_jwks['keys'] }}"
       no_log: true
+    - name: Check Route domain and conflicting hosts
+      ansible.builtin.include_tasks: ../tasks/oidc/route_plan.yml
+      when: p1_hosting == 'openshift_route'
     - name: Show target and planned trust
       ansible.builtin.debug:
         msg:
@@ -107,14 +114,19 @@
           issuer: "{{ p1_issuer }}"
           role: "{{ p1_role }}"
           trust: "{{ p1_trust }}"
-          bucket: "{{ oidc_bucket }}"
+          hosting: "{{ p1_hosting }}"
+          bucket: "{{ oidc_bucket | default('not used') }}"
+          action: "{{ p1_mode }}"
     - name: Require explicit issuer migration consent
       ansible.builtin.assert:
         that: p1_current == p1_issuer or (p1_mode == 'apply' and oidc_change_issuer | default(false) | bool)
-      when: p1_mode != 'plan'
-    - name: Check and provision the lab
+      when: p1_mode in ['apply', 'verify']
+    - name: Prepare and validate hosting
       when: p1_mode != 'plan'
       block:
+        - name: Serve public documents through a dedicated Route
+          ansible.builtin.include_tasks: ../tasks/oidc/route.yml
+          when: p1_hosting == 'openshift_route'
         - name: Publish and compare public documents
           ansible.builtin.include_tasks: ../tasks/oidc/document.yml
           loop:
@@ -123,6 +135,9 @@
           loop_control:
             loop_var: document
             label: "{{ document.path }}"
+    - name: Provision or test workload identity only after hosting checks
+      when: p1_mode in ['apply', 'verify']
+      block:
         - name: Validate the dedicated provider and role
           ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
         - name: Configure issuer using resource version to detect concurrent edits
