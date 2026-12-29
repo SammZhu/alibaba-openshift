@@ -21,6 +21,14 @@ def write(path, value):
     assert not path.exists()
     path.write_text(json.dumps(value))
     sys.exit()
+if cmd == 'openssl':
+    if args[0] == 's_client':
+        assert '-verify_return_error' in args and '-verify_hostname' in args
+        print('-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----')
+    else:
+        assert args[0] == 'x509' and 'CA' in sys.stdin.read()
+        print('SHA1 Fingerprint=' + ':'.join(['AA'] * 20))
+    sys.exit()
 if cmd == 'curl':
     if 'oidc-p1.apps.cluster.example.org' in args[-1]:
         assert (root/'Route').exists()
@@ -64,9 +72,14 @@ if cmd == 'aliyun':
         path = root / ('role' if op == 'GetRole' else 'provider')
         if not path.exists():
             sys.exit('EntityNotExist.' + op[3:])
-        print(path.read_text())
+        if op == 'GetRole' and os.environ.get('WRONG_SUB'):
+            print(path.read_text().replace(':probe', ':*'))
+        else:
+            print(path.read_text())
         sys.exit()
     if op == 'ListPoliciesForRole':
+        if os.environ.get('EXCESS'):
+            output({'Policies':{'Policy':[{'PolicyName':'Unexpected'}]}})
         output({'Policies':{'Policy':[]}})
 if cmd == 'oc':
     assert args[:2] == ['--kubeconfig','/absolute/path/to/auth/kubeconfig']
@@ -74,6 +87,8 @@ if cmd == 'oc':
     if args[0] == '-n':
         assert args[1] == 'ocp-oidc-p1'
         args = args[2:]
+    if os.environ.get('RAM_ONLY'):
+        assert args[0] in ('get', 'rollout')
     if args[0] == 'wait':
         sys.exit()
     if args[0] == 'rollout':
@@ -101,7 +116,7 @@ if cmd == 'oc':
             sys.exit()
         current = json.loads(issuer.read_text()) if issuer.exists() else 'https://kubernetes.default.svc'
         if args[1].startswith('authentication'):
-            output({'spec':{'serviceAccountIssuer':current},'metadata':{'resourceVersion':'1'}})
+            output({'spec':{'serviceAccountIssuer':current},'metadata':{'resourceVersion':'1','generation':2}})
         if args[1] == '--raw':
             if args[2].endswith('jwks'):
                 output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})

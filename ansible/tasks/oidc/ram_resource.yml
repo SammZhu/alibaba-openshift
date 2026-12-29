@@ -3,7 +3,7 @@
   ansible.builtin.command:
     argv: "{{ ['aliyun'] + resource.item.create + p1_profile }}"
   changed_when: true
-  when: p1_mode == 'apply' and resource.rc != 0
+  when: p1_mode in ['prepare_ram', 'apply'] and resource.rc != 0
 
 - name: Read back RAM configuration
   ansible.builtin.command:

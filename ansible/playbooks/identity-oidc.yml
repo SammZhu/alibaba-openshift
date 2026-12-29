@@ -30,7 +30,7 @@
         that:
           - not ansible_check_mode
           - p1_hosting in ['oss', 'openshift_route']
-          - p1_mode in ['plan', 'apply', 'verify'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
+          - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
           - p1_mode == 'apply' or not (oidc_change_issuer | default(false) | bool)
           - cloud_platform == 'public'
           - not (aevp_read_lease | default(false) | bool)
@@ -44,7 +44,7 @@
           - p1_hosting != 'oss' or oidc_region is match('^[a-z][a-z0-9-]+$')
           - p1_mode in ['plan', 'publish'] or oidc_ca_sha1 is match('^[a-fA-F0-9]{40}$')
           - p1_mode in ['plan', 'publish'] or oidc_ca_sha1 != '0' * 40
-          - p1_mode in ['plan', 'publish'] or oidc_image is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
+          - p1_mode in ['plan', 'publish', 'prepare_ram'] or oidc_image is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
           - p1_hosting == 'oss' or p1_mode == 'plan' or oidc_publisher_image | default('') is match('^[a-zA-Z0-9.:/_-]+@sha256:[0-9a-f]{64}$')
           - p1_mode == 'plan' or oidc_confirm | default('') == oidc_cluster_id
         fail_msg: Use the P1 input file and plan first. Writes require the cluster UUID.
@@ -135,11 +135,35 @@
           loop_control:
             loop_var: document
             label: "{{ document.path }}"
-    - name: Provision or test workload identity only after hosting checks
+    - name: Match the reviewed CA before provisioning a new trust
+      ansible.builtin.include_tasks: ../tasks/oidc/ca.yml
+      when: p1_mode in ['prepare_ram', 'apply']
+    - name: Prepare or verify dedicated RAM trust without changing the cluster
+      ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
+      when: p1_mode in ['prepare_ram', 'apply', 'verify']
+    - name: Confirm unchanged Issuer after standalone RAM preparation
+      when: p1_mode == 'prepare_ram'
+      block:
+        - name: Recheck Authentication generation and configured Issuer
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+          register: p1_after_auth
+          changed_when: false
+        - name: Recheck active Issuer
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+          register: p1_after_discovery
+          changed_when: false
+        - name: Require unchanged Issuer and Authentication generation
+          ansible.builtin.assert:
+            that:
+              - (p1_after_auth.stdout | from_json).metadata.generation == (p1_auth.stdout | from_json).metadata.generation
+              - (p1_after_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_current
+              - (p1_after_discovery.stdout | from_json).issuer == (p1_active.stdout | from_json).issuer
+            success_msg: RAM trust verified, zero attached policies, Issuer unchanged
+    - name: Switch or test workload identity only in the cluster phases
       when: p1_mode in ['apply', 'verify']
       block:
-        - name: Validate the dedicated provider and role
-          ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
         - name: Configure issuer using resource version to detect concurrent edits
           ansible.builtin.command:
             argv: "{{ p1_oc + ['patch', 'authentication.config.openshift.io', 'cluster', '--type=merge', '-p', patch | to_json] }}"

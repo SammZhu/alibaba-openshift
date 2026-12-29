@@ -7,6 +7,7 @@
 | P1.5 准备 | p1-controller.yml | 仅在操作机创建独立目录、venv 和 Git 副本 |
 | 只读预检 | identity-oidc.yml，默认 plan | 读取云账号、集群 UUID、Issuer、JWKS、Ingress 域名和 Route 名称 |
 | 后续发布 | publish | 创建专用 Namespace、不可变 ConfigMap、Deployment、Service、HTTPS Route，并匿名回读两个文件。仅查询云身份，不改 RAM 或 Issuer |
+| [P1.7 云端信任](OIDC-RAM.md) | prepare_ram | 只读检查已发布文档，核对证书，创建和验证 RAM Provider 与无业务权限的角色。无需切换 Issuer |
 | 后续身份实验 | apply | 先复查托管，再创建 RAM 身份、按显式授权切换 Issuer 并测试 |
 | 后续复验 | verify | 已切换的集群上检查托管及 RAM，创建并清理两个短期探针 |
 
@@ -14,7 +15,7 @@ P1.4 和 P1.5 的停止点是 **plan**。安装、site-post、99 和原 OSS 默�
 
 ## 准备独立操作机
 
-从已检出 PR 分支的控制端仓库根目录执行。RHEL 需要 Git、Python 3.12（含 venv 和 ensurepip）、oc、curl、可用的命名 aliyun Profile，以及访问 GitHub 和 Python 包镜像的网络。示例使用已核对主机指纹的 SSH 别名 srvdown。使用其他设备时更换别名。先核对当前提交属于远端 feat/oidc-infra-poc。
+从已检出 PR 分支的控制端仓库根目录执行。RHEL 需要 Git、Python 3.12（含 venv 和 ensurepip）、oc、curl、OpenSSL、可用的命名 aliyun Profile，以及访问 GitHub 和 Python 包镜像的网络。示例使用已核对主机指纹的 SSH 别名 srvdown。使用其他设备时更换别名。先核对当前提交属于远端 feat/oidc-infra-poc。
 
 ```bash
 INVENTORY=$(mktemp)
@@ -77,6 +78,10 @@ https://<oidc_host>/ocp-<ClusterID>/openid/v1/jwks
 ```
 
 同名异主资源或配置漂移会阻止执行，不自动覆盖。发现签名密钥变化应先评估新旧 Token 过渡及缓存。禁止直接删除仍被信任的发布端点。publish 通过不代表阿里云已接受该证书或能访问 Route。
+
+## 独立 RAM 准备
+
+发布验收后按 [P1.7 指南](OIDC-RAM.md) 使用 prepare_ram。在本阶段不要运行 apply 或 verify。
 
 ## 后续换票和退出
 

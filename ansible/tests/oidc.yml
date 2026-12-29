@@ -15,7 +15,7 @@
             src: "{{ playbook_dir }}/oidc/fake"
             dest: "{{ fixture.path }}/{{ item }}"
             mode: '0700'
-          loop: [oc, aliyun, curl]
+          loop: [oc, aliyun, curl, openssl]
         - name: Exercise guards, setup, rerun and verify
           ansible.builtin.command:
             chdir: "{{ playbook_dir }}/.."
@@ -31,6 +31,9 @@
           environment:
             ROUTE_TEST: "{{ '1' if route_test | default(false) | bool else '' }}"
             ONLY_PUBLISH: "{{ '1' if item.vars.oidc_action | default('plan') in ['plan', 'publish'] else '' }}"
+            RAM_ONLY: "{{ '1' if item.vars.oidc_action | default('') == 'prepare_ram' else '' }}"
+            WRONG_SUB: "{{ item.wrong_sub | default('') }}"
+            EXCESS: "{{ item.excess | default('') }}"
             COLLISION: "{{ item.collision | default('') }}"
             HOME: "{{ fixture.path }}"
             PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
@@ -55,6 +58,12 @@
                   oidc_action: publish
                   oidc_publisher_image: "registry.test/nginx@sha256:{{ 'a' * 64 }}"
                 reject: Reject foreign resources
+              - {vars: {oidc_action: prepare_ram, oidc_change_issuer: true}, reject: Check isolated public target}
+              - {vars: {oidc_action: prepare_ram, oidc_ca_sha1: "{{ 'b' * 40 }}"}, reject: Match the HTTPS CA fingerprint}
+              - {vars: {oidc_action: prepare_ram, oidc_image: ''}, expect: 'changed=2'}
+              - {vars: {oidc_action: prepare_ram}, expect: 'changed=0'}
+              - {vars: {oidc_action: prepare_ram}, wrong_sub: '1', reject: Refuse different trust}
+              - {vars: {oidc_action: prepare_ram}, excess: '1', reject: Require zero attached}
               - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
               - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
               - {vars: {oidc_action: verify}, expect: probe VERIFIED}
@@ -64,6 +73,7 @@
               - {vars: {oidc_account: '1234567890123457'}, reject: Reject another cluster}
               - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
               - {vars: {oidc_action: apply}, expect: probe VERIFIED}
+              - {vars: {oidc_action: prepare_ram}, expect: "changed=0"}
               - {vars: {oidc_action: verify}, expect: denied DENIED}
               - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Refuse provider drift}
           loop: "{{ route_cases if route_test | default(false) | bool else oss_cases }}"
