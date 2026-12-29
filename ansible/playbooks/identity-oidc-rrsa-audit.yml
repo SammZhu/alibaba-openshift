@@ -1,0 +1,133 @@
+---
+- name: Compare P1 OSS inputs and current trust with ACK RRSA without requesting tokens
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml]
+  tasks:
+    - name: Require the dedicated OSS endpoint and a read-only invocation
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode and cloud_platform == 'public'
+          - oidc_action is not defined and oidc_exit is not defined
+          - not (oidc_change_issuer | default(false) | bool or oidc_rollback_issuer | default(false) | bool)
+          - not (aevp_read_lease | default(false) | bool) and lookup('env', 'AEVP_LEASE_BINDING') == ''
+          - oidc_hosting_mode == 'oss'
+          - oidc_account is match('^[0-9]{16}\Z')
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
+          - oidc_profile is match('^[a-zA-Z0-9_][a-zA-Z0-9_-]*\Z')
+          - oidc_kubeconfig is match('^/')
+          - oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z')
+          - oidc_region == 'cn-hangzhou'
+          - oidc_host == oidc_bucket ~ '.oss-cn-hangzhou.aliyuncs.com'
+          - oidc_ims_region == 'cn-hangzhou' and oidc_ims_endpoint in ['ims.aliyuncs.com', 'ims.vpc-proxy.aliyuncs.com']
+          - oidc_sts_region is match('^[a-z][a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+
+    - name: Confirm cluster and cloud account
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+          expected: "{{ oidc_cluster_id }}"
+        - argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+          expected: "{{ oidc_account }}"
+      register: identity
+      changed_when: false
+      failed_when: >-
+        identity.rc != 0 or (identity.stdout if item.argv[0] == 'oc' else
+        (identity.stdout | from_json).AccountId) != item.expected
+      no_log: true
+
+    - name: Read only public discovery, authentication configuration and named trust resources
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+        - "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+        - "{{ ['curl', '--disable', '--max-time', '15', '--fail', '--silent', p1_issuer + '/.well-known/openid-configuration'] }}"
+        - "{{ ['aliyun', 'ims', 'GetOIDCProvider', '--OIDCProviderName', p1_name] + p1_ims_args + p1_profile }}"
+        - "{{ ['aliyun', 'ram', 'GetRole', '--RoleName', p1_name + '-p1'] + p1_profile }}"
+      changed_when: false
+      register: reads
+      no_log: true
+
+    - name: Read only the expected ServiceAccount names and ownership labels
+      ansible.builtin.command:
+        argv: >-
+          {{ p1_oc + ['-n', p1_ns, 'get', 'sa', item, '-o',
+             'jsonpath={.metadata.namespace}:{.metadata.name}:{.metadata.labels.oidc-p1-cluster}'] }}
+      loop: [probe, denied]
+      register: accounts
+      changed_when: false
+      failed_when: accounts.rc != 0 or accounts.stdout != p1_ns ~ ':' ~ item ~ ':' ~ oidc_cluster_id
+
+    - name: Extract comparison inputs without executing the probe task or reading any token
+      ansible.builtin.set_fact:
+        auth: "{{ (reads.results[0].stdout | from_json) }}"
+        active: "{{ (reads.results[1].stdout | from_json).issuer }}"
+        discovery: "{{ reads.results[2].stdout | from_json }}"
+        provider: "{{ (reads.results[3].stdout | from_json).OIDCProvider }}"
+        role: "{{ (reads.results[4].stdout | from_json).Role }}"
+        template_subject: "{{ spec.serviceAccountName }}"
+        template_role: "{{ (spec.containers[0].env | selectattr('name', 'equalto', 'ALIBABA_CLOUD_ROLE_ARN') | first).value }}"
+        template_provider: "{{ (spec.containers[0].env | selectattr('name', 'equalto', 'ALIBABA_CLOUD_OIDC_PROVIDER_ARN') | first).value }}"
+        audience: "{{ spec.volumes[0].projected.sources[0].serviceAccountToken.audience }}"
+      vars:
+        spec: "{{ (lookup('file', playbook_dir + '/../tasks/oidc/pod.yml') | from_yaml)[0].vars.pod.spec }}"
+      no_log: true
+
+    - name: Parse the service response without using the P1 trust template as the reference
+      ansible.builtin.set_fact:
+        policy: "{{ role.AssumeRolePolicyDocument if role.AssumeRolePolicyDocument is mapping else role.AssumeRolePolicyDocument | from_json }}"
+      no_log: true
+
+    - name: Require a single statement and known action values before reporting
+      ansible.builtin.assert:
+        that:
+          - policy.Version == '1' and policy.Statement | length == 1
+          - policy.Statement[0].Action in ['sts:AssumeRole', 'sts:AssumeRoleWithOIDC']
+          - audience == 'sts.aliyuncs.com'
+          - template_subject is match('^[{]{2} subject [}]{2}$')
+          - template_role is match('^[{]{2} p1_role [}]{2}$')
+          - template_provider is match('^[{]{2} p1_provider [}]{2}$')
+          - policy.Statement[0].Condition.keys() | list == ['StringEquals']
+      no_log: true
+
+    - name: Report expected claims and differences against the exact-subject ACK generator
+      ansible.builtin.debug:
+        msg:
+          identity_endpoint: "{{ oidc_sts_endpoint }}"
+          generation: "{{ auth.metadata.generation }}"
+          active_is_default: "{{ active == 'https://kubernetes.default.svc' }}"
+          active_matches_provider: "{{ active == provider.IssuerUrl }}"
+          configured_matches_active: "{{ (auth.spec.serviceAccountIssuer | default('') or 'https://kubernetes.default.svc') == active }}"
+          role_arn_matches: "{{ role.Arn | lower == p1_role }}"
+          provider_arn_matches: "{{ provider.Arn == p1_provider }}"
+          same_account: "{{ role.Arn.split(':')[3] == provider.Arn.split(':')[3] == oidc_account }}"
+          principal_matches: "{{ statement.Principal == reference.Principal }}"
+          issuer_matches_oss: "{{ provider.IssuerUrl == discovery.issuer == p1_issuer }}"
+          client_matches_projection: "{{ provider.ClientIds == audience }}"
+          conditions_match: "{{ statement.Condition == reference.Condition }}"
+          expected_audience: "{{ audience }}"
+          probe_subject_matches: "{{ trusted_sub == 'system:serviceaccount:' ~ accounts.results[0].stdout.rsplit(':', 1)[0] }}"
+          denied_subject_matches: "{{ trusted_sub == 'system:serviceaccount:' ~ accounts.results[1].stdout.rsplit(':', 1)[0] }}"
+          expected_subject: "{{ reference.Condition.StringEquals['oidc:sub'] }}"
+          actual_action: "{{ statement.Action }}"
+          ack_action: "{{ reference.Action }}"
+          matches_ack: "{{ statement == reference }}"
+          matches_except_action: "{{ statement | combine({'Action': reference.Action}) == reference }}"
+          historical_token_claims: unavailable
+      vars:
+        statement: "{{ policy.Statement[0] }}"
+        trusted_sub: "{{ statement.Condition.StringEquals['oidc:sub'] }}"
+        # ack-ram-tool e1845d6, pkg/types/ram.go, exact ServiceAccount branch.
+        reference:
+          Action: sts:AssumeRole
+          Effect: Allow
+          Principal:
+            Federated: ["{{ provider.Arn }}"]
+          Condition:
+            StringEquals:
+              oidc:iss: "{{ discovery.issuer }}"
+              oidc:aud: "{{ audience }}"
+              oidc:sub: "system:serviceaccount:{{ p1_ns }}:probe"

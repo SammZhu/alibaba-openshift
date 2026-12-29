@@ -2,6 +2,8 @@
 
 仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**三次切换均已回滚。第三次正例换票返回 HTTP 401 AuthenticationFail.NoPermission，反例未执行。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
+**已知阻塞**　[ACK RRSA 只读对照](OIDC-RRSA-AUDIT.md)发现 P1 角色的 Action 与 ACK 策略生成器不一致。现有 audit 和 preflight 通过仅表示符合当前模板。未修正前不建议重复切换。
+
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
 | 操作 | 执行范围 |
