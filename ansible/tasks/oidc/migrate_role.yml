@@ -1,0 +1,31 @@
+---
+- name: Verify zero permissions before role migration
+  ansible.builtin.include_tasks: permissions.yml
+
+- name: Refresh the role immediately before comparing trust
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + resource.item.read_args + p1_profile }}"
+  register: p1_latest
+  changed_when: false
+
+- name: Restrict migration to one legacy Action
+  vars:
+    current_role: "{{ (p1_latest.stdout | from_json).Role }}"
+    raw_policy: "{{ current_role.AssumeRolePolicyDocument }}"
+    current_policy: "{{ raw_policy if raw_policy is mapping else raw_policy | from_json }}"
+  block:
+    - name: Require exact dedicated role and unchanged trust
+      ansible.builtin.assert:
+        that:
+          - current_role.Arn | lower == p1_role
+          - current_role == (resource.stdout | from_json).Role
+          - current_policy in [p1_legacy_trust, p1_trust]
+          - p1_trust.Statement[0].Action == 'sts:AssumeRole'
+    - name: Replace the legacy Action without attaching policies
+      ansible.builtin.command:
+        argv: >-
+          {{ ['aliyun', 'ram', 'UpdateRole', '--RoleName', p1_name + '-p1',
+              '--NewAssumeRolePolicyDocument', p1_trust | to_json] + p1_profile }}
+      when: current_policy == p1_legacy_trust
+      changed_when: true
+      no_log: true

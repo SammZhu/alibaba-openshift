@@ -2,7 +2,7 @@
 
 适用于已经发布的 [OpenShift Route](OIDC-ROUTE.md) 或已发布两个对象的 [OSS](OIDC-OSS.md)。使用同一个 Ansible 入口，显式选择 `oidc_action=prepare_ram`。本阶段创建云端信任关系，不修改 OpenShift Issuer、Namespace、Route 或 OSS，不创建 SA、Pod，不触发换票。若发布资源缺失，先返回托管阶段。禁止用 apply 代替本步骤。
 
-**已知阻塞**　[ACK RRSA 只读对照](OIDC-RRSA-AUDIT.md)发现 P1 角色的 Action 与 ACK 策略生成器不一致。现有 audit 和 preflight 通过仅表示符合当前模板。未修正前不建议重复切换。
+**升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -32,7 +32,7 @@ curl --noproxy '*' --connect-timeout 5 --max-time 10 -sS -o /dev/null -w '%{http
 ## 资源范围和风险
 
 - 每个集群使用一个专用 Provider `ocp-<UUID>` 和一个角色 `ocp-<UUID>-p1`。操作机命名 Profile 需有 ram:GetOIDCProvider、ram:CreateOIDCProvider、ram:GetRole、ram:CreateRole、ram:ListPoliciesForRole。OSS 模式还要读对应对象。仅允许指定账号和 Issuer，限制 RAM 角色资源范围。
-- Provider 只接受该集群 HTTPS 地址和 sts.aliyuncs.com。角色只信任此 Provider，以 StringEquals 同时限制 oidc:iss、oidc:aud 和 oidc:sub。唯一主体为 system:serviceaccount:ocp-oidc-p1:probe，当前 P1 模板记录的动作为 sts:AssumeRoleWithOIDC，与 ACK 信任策略中的 sts:AssumeRole 不一致。角色不得附加任何业务策略。
+- Provider 只接受该集群 HTTPS 地址和 sts.aliyuncs.com。角色只信任此 Provider，以 StringEquals 同时限制 oidc:iss、oidc:aud 和 oidc:sub。唯一主体为 system:serviceaccount:ocp-oidc-p1:probe，信任动作仅为 sts:AssumeRole，客户端调用 AssumeRoleWithOIDC。角色不得附加任何业务策略。
 - 发布路径的写权限是信任边界。限制修改 Route、后端 Service、工作负载、ConfigMap、DNS、证书及专用 SA 的权限。在使用临时域名前明确回收人和到期时间。RAM 信任不会随 RHDP 自动到期。**到期或释放域名前须先解除 RAM 信任。**
 
 ## 先核对集群身份
@@ -89,6 +89,20 @@ oc get --raw /.well-known/openid-configuration | jq -r .issuer
 
 Srv-Down 在 e1e03f6 上使用 [P1.10](OIDC-OSS.md) 发布的杭州 OSS 域名、同一集群前缀和独立的 OSS CA 文件，走 cn-hangzhou 的 ims.aliyuncs.com 公网入口。原 Route 的 CA 不能复用。两次执行上面的 prepare_ram，将两个输入分别换为 OSS 配置、审核后的 OSS CA 文件。首次 ok=50、changed=2，第二次 ok=48、changed=0。用相同输入执行 [P1.9 audit](OIDC-EXIT.md) 得到 ok=7、changed=0，三次 failed、unreachable 均为 0。
 
-Provider 的 IssuerUrl 与 OSS Discovery 一致，ClientIds 只有 sts.aliyuncs.com，指纹与 OSS 链末端的交叉签名 GlobalSign Root R46 一致。角色只信任该 Provider，动作仅 sts:AssumeRoleWithOIDC。StringEquals 同时限制 oidc:iss 为该 OSS URL、oidc:aud 为 sts.aliyuncs.com、oidc:sub 为 system:serviceaccount:ocp-oidc-p1:probe。完整策略匹配，无附加策略。Authentication UID、spec 与代次 2 保持不变，生效值仍为 https://kubernetes.default.svc。未实测换票。
+Provider 的 IssuerUrl 与 OSS Discovery 一致，ClientIds 只有 sts.aliyuncs.com，指纹与 OSS 链末端的交叉签名 GlobalSign Root R46 一致。角色只信任该 Provider，迁移前动作仅 sts:AssumeRoleWithOIDC。StringEquals 同时限制 oidc:iss 为该 OSS URL、oidc:aud 为 sts.aliyuncs.com、oidc:sub 为 system:serviceaccount:ocp-oidc-p1:probe。完整策略匹配，无附加策略。Authentication UID、spec 与代次 2 保持不变，生效值仍为 https://kubernetes.default.svc。未实测换票。
 
 本次创建成功不能单独定位此前 Route 的 HTTP 500。域名、网络路径和证书链都发生了变化。两种托管模式按集群 UUID 共用 RAM 资源名，信任存在期间请使用 OSS 配置做审计和撤信，勿拿 Route 配置重建同名资源。RHDP 到期前先撤信，再处理托管对象。
+
+<a id="migrate-role"></a>
+## 旧版 P1 专用角色迁移
+
+在 ansible 目录使用原配置、已复核的 CA 文件和集群 UUID。先核对 [RRSA 审计](OIDC-RRSA-AUDIT.md) 的 matches_except_action。确认没有其他操作者同时编辑角色。操作身份需能对这一角色调用 ram:UpdateRole，禁止给被扮演的角色附加权限。要求原 Provider、专用 Namespace 和两个带标签的 SA 已存在。首次部署仍用 prepare_ram。
+
+```bash
+ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
+  -e @oidc-p1.yml -e @"$P1_HOME/state/ram-ca.yml" \
+  -e oidc_action=migrate_role -e oidc_change_issuer=false \
+  -e "oidc_confirm=${CLUSTER_ID:?set reviewed cluster UUID}"
+```
+
+使用 OSS 时指定 OSS 对应的 CA 文件。Route 按上文替换配置文件。仅完整旧策略允许将 sts:AssumeRoleWithOIDC 改为 sts:AssumeRole。迁移前后检查附加策略为空，更新前二次读取角色，更新后回读完整信任。首次迁移 changed=1，重复执行 changed=0。若漂移或回读失败，停止并重新审计。迁移不创建资源，不切换 Issuer。通过后重新运行 [P1.8 preflight](OIDC-ISSUER.md)。Issuer 回滚不撤销角色变更，退出时按 [P1.9](OIDC-EXIT.md) 单独撤信。

@@ -143,6 +143,10 @@ class ProbeTest(unittest.TestCase):
         for status, code, subject, expected in (
                 (401, "Vendor.NewFailure_2-x", "probe", "P1_FAILED"),
                 (503, "ServiceUnavailable.New", "probe", "P1_FAILED"),
+                (403, "NoPermission.NotTrusted", "denied", "DENIED"),
+                (401, "NoPermission.NotTrusted", "denied", "P1_FAILED"),
+                (401, "AuthenticationFail.NoPermission", "denied", "P1_FAILED"),
+                (403, "NoPermission.NotTrusted", "probe", "P1_FAILED"),
                 (403, "Unexpected.Deny", "denied", "P1_FAILED"),
                 (403, "AccessDenied", "denied", "DENIED")):
             os.environ["PROBE_SA"] = subject

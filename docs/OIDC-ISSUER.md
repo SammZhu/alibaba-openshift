@@ -2,7 +2,7 @@
 
 仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**三次切换均已回滚。第三次正例换票返回 HTTP 401 AuthenticationFail.NoPermission，反例未执行。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
-**已知阻塞**　[ACK RRSA 只读对照](OIDC-RRSA-AUDIT.md)发现 P1 角色的 Action 与 ACK 策略生成器不一致。现有 audit 和 preflight 通过仅表示符合当前模板。未修正前不建议重复切换。
+**升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -172,7 +172,7 @@ denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 Request
 | http_status | 优先使用 SDK 的 status_code，兼容 statusCode、StatusCode。仅接受 100 至 599 的整数或三位数字字符串。缺失或非法时显示 unavailable。收到成功响应后若本地断言失败，可以显示 200 |
 | RequestId | 只接受当前调用的 request_id、RequestId 或 requestId 中符合 UUID 格式的值，缺失或异常时显示 unavailable。进入身份查询前清除换票调用的元数据 |
 
-探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。反例仍要求在 AssumeRoleWithOIDC 阶段得到 AccessDenied、NoPermission 或 Forbidden.RAM，任意其他 403 都不能单凭 HTTP 状态通过。
+探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。反例仍要求在 AssumeRoleWithOIDC 阶段得到 AccessDenied、NoPermission、Forbidden.RAM 或 HTTP 403 的 NoPermission.NotTrusted，任意其他 403 都不能单凭 HTTP 状态通过。
 
 排查时在私有记录中保留调用时间、端点、阶段、错误码、HTTP 状态和 RequestId。缺少 RequestId 不能证明请求没有到达服务端。禁止根据历史 OtherServiceError 反推原始码或 HTTP 状态。下次实机前按 [离线回归](OIDC-P1.md#5-离线回归) 复核两层校验。增强代码提交前只做离线验证，第三次窗口再实测。9 项 SDK 单测、OSS 和 Route 两套模拟回归、ansible-lint 均通过。
 

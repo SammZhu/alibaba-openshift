@@ -2,7 +2,7 @@
 
 本页以默认 OSS 模式为例。使用 [OpenShift Route 和独立操作机](OIDC-ROUTE.md) 时请改用 Route 输入文件，无需 OSS。两种模式都可以只执行 plan。若 Discovery 和 JWKS 已发布，可按 [P1.7 独立 RAM 准备](OIDC-RAM.md) 运行 prepare_ram，不修改 Issuer。
 
-**已知阻塞**　[ACK RRSA 只读对照](OIDC-RRSA-AUDIT.md)发现 P1 角色的 Action 与 ACK 策略生成器不一致。现有 audit 和 preflight 通过仅表示符合当前模板。未修正前不建议重复切换。
+**升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 

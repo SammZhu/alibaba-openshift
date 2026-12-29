@@ -5,6 +5,10 @@
   changed_when: true
   when: p1_mode in ['prepare_ram', 'apply'] and resource.rc != 0
 
+- name: Migrate only a dedicated existing role after provider validation
+  ansible.builtin.include_tasks: migrate_role.yml
+  when: p1_mode == 'migrate_role' and resource.item.read_args[0] == 'ram'
+
 - name: Read back RAM configuration
   ansible.builtin.command:
     argv: "{{ ['aliyun'] + resource.item.read_args + resource.item.service_args + p1_profile }}"

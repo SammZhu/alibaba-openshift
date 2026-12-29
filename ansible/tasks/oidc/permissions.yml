@@ -1,0 +1,12 @@
+---
+- name: Inspect permissions of the identity-only role
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram', 'ListPoliciesForRole', '--RoleName', p1_name + '-p1'] + p1_profile }}"
+  register: p1_permissions
+  changed_when: false
+
+- name: Require zero attached business policies
+  ansible.builtin.assert:
+    that:
+      - (p1_permissions.stdout | from_json).Policies.Policy == []
+      - not ((p1_permissions.stdout | from_json).IsTruncated | default(false) | bool)

@@ -1,6 +1,6 @@
 # P1.8 · 杭州 OSS 与 ACK RRSA 只读对照
 
-**结论**　2026-12-29 在 Srv-Down 回读的 RAM 角色信任语句与 ACK 的单一 ServiceAccount 模板仅有一处差异。ACK 的信任策略 Action 是 `sts:AssumeRole`，当前 P1 和云端角色为 `sts:AssumeRoleWithOIDC`。客户端应继续调用 `AssumeRoleWithOIDC`。这是当前优先排查项，尚未通过变更后换票确认因果。本次没有修改信任、业务权限或 Issuer。
+**结论**　2026-12-29 在 Srv-Down 回读的 RAM 角色信任语句与 ACK 的单一 ServiceAccount 模板仅有一处差异。ACK 的信任策略 Action 是 `sts:AssumeRole`，迁移前 P1 和云端角色为 `sts:AssumeRoleWithOIDC`。客户端应继续调用 `AssumeRoleWithOIDC`。以下为变更前记录。本次没有修改信任、业务权限或 Issuer。
 
 [阿里云 ACK RRSA 指南](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services)与 [RAM 角色配置说明](https://help.aliyun.com/zh/ram/user-guide/create-a-ram-role-for-a-trusted-idp)区分了信任策略和客户端操作。对照 ack-ram-tool 提交 `e1845d6` 的 [角色关联入口](https://github.com/AliyunContainerService/ack-ram-tool/blob/e1845d680c711c6ed7643d53fba01576573f9b1b/pkg/ctl/rrsa/associaterole/associaterole.go#L82-L111)、[策略生成器](https://github.com/AliyunContainerService/ack-ram-tool/blob/e1845d680c711c6ed7643d53fba01576573f9b1b/pkg/types/ram.go#L88-L119) 和 [实际 STS 调用](https://github.com/AliyunContainerService/ack-ram-tool/blob/e1845d680c711c6ed7643d53fba01576573f9b1b/pkg/credentials/oidctoken/oidctoken.go#L140-L166)。此处使用精确主体分支，不使用通配符。
 
@@ -43,4 +43,4 @@ done
 
 [STS 错误码表](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-errorcodes)为 HTTP 401 AuthenticationFail.NoPermission 同时列出无权限和找不到对应 OIDC Provider 两种含义。当前 Provider 存在不能证明历史请求的解析结果。可向售后提供私有报告中的 RequestId，并请其确认 Provider 解析、实际授权动作及条件匹配结果。不要提交令牌、凭据、请求 URL 或原始响应。
 
-下一次单独授权后，建议仅替换专用角色信任语句的 Action，同步调整 P1 模板、模拟断言、审计及撤信的旧策略兼容处理。保留原 Principal、三项精确条件、零附加策略和乌兰察布端点，避免同时改变多个变量。不能直接更改共享模板后假设已有角色会自动更新。当前流程遇到策略漂移会停止。不得将该 401 当作反例验收通过。
+定向更新见 [RAM 迁移](OIDC-RAM.md#migrate-role)。退出流程只接受完整匹配的旧版或新版策略。预检只接受新版。不得将上述 401 当作反例通过。

@@ -98,7 +98,9 @@ def probe(state=None, protected=None):
     try:
         grant = sts.assume_role_with_oidc(request)
     except Exception as exc:
-        if env["PROBE_SA"] == "denied" and getattr(exc, "code", None) in DENIALS:
+        code = getattr(exc, "code", None)
+        not_trusted = code == "NoPermission.NotTrusted" and getattr(exc, "status_code", None) == 403
+        if env["PROBE_SA"] == "denied" and (code in DENIALS or not_trusted):
             state["denial"] = diagnostic(state, exc, protected)
             return "DENIED"
         raise

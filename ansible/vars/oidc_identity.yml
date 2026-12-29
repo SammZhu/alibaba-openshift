@@ -18,9 +18,11 @@ p1_trust:
     - Effect: Allow
       Principal:
         Federated: ["{{ p1_provider }}"]
-      Action: sts:AssumeRoleWithOIDC
+      Action: sts:AssumeRole
       Condition:
         StringEquals:
           oidc:iss: "{{ p1_issuer }}"
           oidc:aud: sts.aliyuncs.com
           oidc:sub: "system:serviceaccount:{{ p1_ns }}:probe"
+p1_legacy_trust: >-
+  {{ p1_trust | combine({'Statement': [p1_trust.Statement[0] | combine({'Action': 'sts:AssumeRoleWithOIDC'})]}) }}

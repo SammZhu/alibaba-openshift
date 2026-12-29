@@ -4,7 +4,7 @@
 
 [断网 CLI、OSS 与短期凭据三小时验证](../docs/STS-OFFLINE.md)仅使用模拟服务。
 
-[可选 P1 身份实验](../docs/OIDC-P1.md)仅用于独占的公有云测试集群，07 后从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。当前 P1 信任动作与 ACK 有差异，先看 [RRSA 只读对照](../docs/OIDC-RRSA-AUDIT.md) 并核对 [IMS 与 STS 接入点](../docs/OIDC-RAM.md#endpoints)。[杭州 OSS 独立发布与对照](../docs/OIDC-OSS.md) 和 [Route 指南](../docs/OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](../docs/OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [内置仓库探针构建](../docs/OIDC-IMAGE.md) 和 [P1.8 预检、切换与回滚](../docs/OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
+[可选 P1 身份实验](../docs/OIDC-P1.md)仅用于独占的公有云测试集群，07 后从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。已有旧角色先按 RAM 指南执行 `migrate_role`，再看 [RRSA 只读对照](../docs/OIDC-RRSA-AUDIT.md) 并核对 [IMS 与 STS 接入点](../docs/OIDC-RAM.md#endpoints)。[杭州 OSS 独立发布与对照](../docs/OIDC-OSS.md) 和 [Route 指南](../docs/OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](../docs/OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [内置仓库探针构建](../docs/OIDC-IMAGE.md) 和 [P1.8 预检、切换与回滚](../docs/OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
 
 **RHDP 退出**　到期前按 [P1.9 退出指南](../docs/OIDC-EXIT.md) 使用 `playbooks/identity-oidc-exit.yml`。默认 audit 只读。先撤信，切换过 Issuer 时独立回滚，确认会话到期后再清理。删除冲突时停止并重新盘点。99 不执行此步骤。
 

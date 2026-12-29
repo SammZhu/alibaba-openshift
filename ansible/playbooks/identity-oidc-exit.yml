@@ -68,7 +68,7 @@
           ansible.builtin.assert:
             that:
               - role.Arn | lower == p1_role
-              - policy == p1_trust
+              - policy in [p1_trust, p1_legacy_trust]
           vars:
             role: "{{ (cloud.results[0].stdout | from_json).Role }}"
             policy: "{{ role.AssumeRolePolicyDocument if role.AssumeRolePolicyDocument is mapping else role.AssumeRolePolicyDocument | from_json }}"

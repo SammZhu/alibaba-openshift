@@ -112,7 +112,19 @@ if cmd == 'aliyun':
         assert args[0] == 'ims'
         write(root/'provider', {'OIDCProvider':dict(Arn=base+'oidc-provider/'+option('--OIDCProviderName'),
               IssuerUrl=option('--IssuerUrl'), ClientIds=option('--ClientIds'), Fingerprints=option('--Fingerprints'))})
+    if op == 'UpdateRole':
+        assert os.environ['ACTION'] == 'migrate_role'
+        assert option('--RoleName') == 'ocp-'+uid+'-p1'
+        data = json.loads((root/'role').read_text())
+        policy = json.loads(data['Role']['AssumeRolePolicyDocument'])
+        assert policy['Statement'][0]['Action'] == 'sts:AssumeRoleWithOIDC'
+        policy['Statement'][0]['Action'] = 'sts:AssumeRole'
+        assert json.loads(option('--NewAssumeRolePolicyDocument')) == policy
+        data['Role']['AssumeRolePolicyDocument'] = json.dumps(policy)
+        (root/'role').write_text(json.dumps(data))
+        output({})
     if op == 'CreateRole':
+        assert json.loads(option('--AssumeRolePolicyDocument'))['Statement'][0]['Action'] == 'sts:AssumeRole'
         trust = option('--AssumeRolePolicyDocument')
         assert json.loads(trust)['Statement'][0]['Condition']['StringEquals']['oidc:sub'] == 'system:serviceaccount:ocp-oidc-p1:probe'
         write(root/'role', {'Role':dict(Arn=base+'role/'+option('--RoleName'), AssumeRolePolicyDocument=trust)})
@@ -128,6 +140,12 @@ if cmd == 'aliyun':
             data = json.loads(path.read_text())
             data['OIDCProvider']['Fingerprints'] = 'c' * 40
             output(data)
+        if op == 'GetRole' and os.environ.get('LEGACY'):
+            data = json.loads(path.read_text())
+            policy = json.loads(data['Role']['AssumeRolePolicyDocument'])
+            policy['Statement'][0]['Action'] = 'sts:AssumeRoleWithOIDC'
+            data['Role']['AssumeRolePolicyDocument'] = json.dumps(policy)
+            path.write_text(json.dumps(data))
         if op == 'GetRole' and os.environ.get('WRONG_SUB'):
             print(path.read_text().replace(':probe', ':*'))
         else:

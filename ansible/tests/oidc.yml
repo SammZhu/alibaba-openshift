@@ -50,6 +50,7 @@
             DRIFT_CA: "{{ item.drift_ca | default('') }}"
             FOREIGN_SA: "{{ item.foreign_sa | default('') }}"
             LEAF: "{{ item.leaf | default('') }}"
+            LEGACY: "{{ item.legacy | default('') }}"
             WRONG_SUB: "{{ item.wrong_sub | default('') }}"
             EXCESS: "{{ item.excess | default('') }}"
             COLLISION: "{{ item.collision | default('') }}"
@@ -169,6 +170,10 @@
               - {vars: {oidc_action: verify}, drift_ca: '1', reject: Refuse provider drift}
               - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Match the HTTPS CA fingerprint}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
+              - {vars: {oidc_action: migrate_role}, legacy: '1', wrong_sub: '1', reject: Require exact dedicated}
+              - {vars: {oidc_action: migrate_role}, excess: '1', reject: Require zero attached}
+              - {vars: {oidc_action: migrate_role}, expect: 'changed=1'}
+              - {vars: {oidc_action: migrate_role}, expect: 'changed=0'}
           loop: "{{ exit_cases if exit_test | default(false) | bool else route_cases if route_test | default(false) | bool else oss_cases }}"
           register: attempt
           changed_when: false

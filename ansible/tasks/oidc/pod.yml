@@ -83,7 +83,8 @@
           http_status=([1-5][0-9]{2}|unavailable)
           RequestId=(unavailable|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z
         denial_pattern: >-
-          ^DENIED stage=AssumeRoleWithOIDC code=(AccessDenied|NoPermission|Forbidden[.]RAM) {{ response_pattern }}
+          ^DENIED stage=AssumeRoleWithOIDC
+          code=(AccessDenied|NoPermission|Forbidden[.]RAM|NoPermission[.]NotTrusted(?= http_status=403 )) {{ response_pattern }}
         stage_pattern: >-
           (AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|sdk_import|sts_client|token|unexpected_grant)
         code_pattern: >-
