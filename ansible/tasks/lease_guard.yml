@@ -1,0 +1,18 @@
+- name: Bind public cloud reads to the private job channel
+  when: aevp_read_lease | default(false) | bool or lookup('env', 'AEVP_LEASE_BINDING') | length > 0
+  block:
+    - ansible.builtin.assert:
+        that:
+          - cloud_platform | default('public') == 'public'
+          - region == 'cn-wulanchabu'
+          - cloud_env | default({}) | length == 0
+          - lookup('env','AEVP_LEASE_BINDING') is match('^[0-9a-f]{64}$')
+          - "'00-preflight' in ansible_play_name or ansible_play_name == 'Preflight checks'"
+    - ansible.builtin.set_fact:
+        cloud_cli: /opt/lease/credential_cli.py
+        oss_cli: /opt/lease/credential_cli.py oss
+        oss_cli_argv: [/opt/lease/credential_cli.py, oss]
+    - ansible.builtin.assert:
+        that:
+          - cloud_cli == '/opt/lease/credential_cli.py'
+          - oss_cli_argv == ['/opt/lease/credential_cli.py', 'oss']

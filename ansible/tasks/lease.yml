@@ -1,0 +1,13 @@
+- name: Exercise public read credentials against isolated TLS services
+  ansible.builtin.command:
+    argv:
+      - /opt/ee/bin/python
+      - -B
+      - /opt/lease/soak.py
+      - "{{ lease_seconds | default(0) | int }}"
+  changed_when: false
+  register: lease_result
+- name: Show elapsed seconds and grant count only
+  ansible.builtin.debug:
+    msg: "{{ lease_result.stdout_lines | last }}"
+  when: not ansible_check_mode

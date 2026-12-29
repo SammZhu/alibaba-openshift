@@ -1,0 +1,39 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - tempfile: {state: directory}
+      register: ctx
+    - block:
+        - copy:
+            mode: '0644'
+            directory_mode: '0755'
+            src: "{{ item.src }}"
+            dest: "{{ ctx.path }}/{{ item.dest }}/"
+          loop:
+            - {src: files/lease/, dest: lease}
+            - {src: playbooks/00-preflight.yml, dest: playbooks}
+            - {src: playbooks/02-import-image.yml, dest: playbooks}
+            - {src: tasks/lease.yml, dest: tasks}
+            - {src: tasks/lease_guard.yml, dest: tasks}
+        - command: podman build --network=none --pull=never -t localhost/lease-test:dev -f lease/Containerfile .
+          changed_when: true
+          args: {chdir: "{{ ctx.path }}"}
+        - command: >-
+            podman run --rm --network=none --read-only --cap-drop=all --sysctl net.ipv4.ip_unprivileged_port_start=443
+            --add-host fixture.oss-cn-wulanchabu.aliyuncs.com:127.0.0.1
+            -e HOME=/tmp --entrypoint /opt/ee/bin/python localhost/lease-test:dev
+            -B /opt/lease/{{ item }}
+          changed_when: false
+          loop: ["soak.py 0", "resume_test.py"]
+      always:
+        - file: {path: "{{ ctx.path }}", state: absent}
+    - name: Start isolated upstream long job
+      changed_when: true
+      when: lease_long | default(true) | bool
+      command: >-
+        podman run -d --name aevp-upstream-soak2 --network=none --read-only --cap-drop=all
+        --sysctl net.ipv4.ip_unprivileged_port_start=443
+        --add-host fixture.oss-cn-wulanchabu.aliyuncs.com:127.0.0.1
+        -e HOME=/tmp --entrypoint /opt/ee/bin/ansible-playbook localhost/lease-test:dev
+        -i local, -c local /opt/playbooks/00-preflight.yml --tags offline-lease -e lease_seconds=10800

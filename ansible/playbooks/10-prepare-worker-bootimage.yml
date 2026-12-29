@@ -38,6 +38,9 @@
     rhcos_qcow: ""
     skip_upload_until_gate: false
   tasks:
+    - name: Require the scoped read adapter when a job binding is present
+      ansible.builtin.import_tasks: ../tasks/lease_guard.yml
+      tags: [always]
     # State + OSS endpoint + cloud prereqs are only needed for the upload/import
     # half — the CI bake (re-stamp only) runs cluster-less on the runner.
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
@@ -140,10 +143,6 @@
         # reruns reuse it.  Lives under mirror-tarballs/ (a PERSISTENT reuse
         # artifact like the mirror tarball — NOT a transit object), so teardown
         # keeps it; delete manually if you want to reclaim the ~1.4 GB.
-        - name: Resolve AK/SK for OSS (cloud_env on apsara, aliyun config on public)
-          ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
-          when: not (skip_upload_until_gate | bool)
-
         - name: Resolve the raw-qcow OSS object key
           ansible.builtin.set_fact:
             _qcow_src_object: "mirror-tarballs/{{ (_qcow_url.stdout | trim) | basename }}"
