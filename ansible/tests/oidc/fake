@@ -217,7 +217,7 @@ if cmd == 'oc':
                 output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})
             output({'issuer':current})
         if args[1].startswith('pod/'):
-            print('Succeeded')
+            print('Failed' if os.getenv('BAD_PROBE') else 'Succeeded')
             sys.exit()
         if args[1] in ['Namespace','ServiceAccount']:
             if args[2] == 'probe' and os.environ.get('FOREIGN_SA'):
@@ -261,6 +261,11 @@ if cmd == 'oc':
         print('pod/oidc-p1-'+sa+'-12345')
         sys.exit()
     if args[0] == 'logs':
+        if os.getenv('BAD_PROBE'):
+            print('P1_FAILED stage=AssumeRoleWithOIDC code=InvalidOIDCToken RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB')
+            if os.getenv('BAD_PROBE') == 'unsafe':
+                print('NEVER_DISPLAY_MARKER')
+            sys.exit()
         print('VERIFIED' if '-probe-' in args[1] else 'DENIED')
         sys.exit()
     if args[0] == 'delete' and args[1].startswith('pod/oidc-p1-'):

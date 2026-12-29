@@ -57,17 +57,36 @@
       register: p1_phase
       changed_when: false
       until: p1_phase.stdout in ['Succeeded','Failed']
-      failed_when: p1_phase.rc != 0 or p1_phase.stdout == 'Failed'
+      failed_when: p1_phase.rc != 0
       retries: 36
       delay: 5
 
-    - name: Require the exact identity result
+    - name: Capture a terminal result privately before cleanup
       ansible.builtin.command:
         argv: "{{ ns_oc + ['logs', p1_created.stdout, '-c', 'probe'] }}"
       register: p1_result
       no_log: true
       changed_when: false
-      failed_when: p1_result.rc != 0 or p1_result.stdout != ('VERIFIED' if subject == 'probe' else 'DENIED')
+      failed_when: false
+
+    - name: Accept only the exact success marker or a bounded diagnostic
+      ansible.builtin.set_fact:
+        p1_outcome: >-
+          {{ 'ok' if p1_phase.stdout == 'Succeeded' and p1_result.rc == 0 and
+             p1_result.stdout == ('VERIFIED' if subject == 'probe' else 'DENIED')
+             else (p1_result.stdout if p1_result.rc == 0 and p1_result.stdout is match(safe_pattern)
+             else 'P1_FAILED stage=pod code=NoSafeResult RequestId=unavailable') }}
+      vars:
+        safe_pattern: >-
+          ^P1_FAILED stage=(AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|sdk_import|sts_client|token|unexpected_grant)
+          code=(AccessDenied|AttributeError|ConnectionError|EntityNotExist[.]OIDCProvider|EntityNotExist[.]Role|FileNotFoundError|Forbidden|Forbidden[.]RAM|ImportError|InternalError|InternalServerError|InvalidAccessKeyId[.]NotFound|InvalidIdentityToken|InvalidOIDCToken|InvalidOIDCToken[.]Audience|InvalidOIDCToken[.]Expired|InvalidOIDCToken[.]Issuer|InvalidOIDCToken[.]Signature|InvalidParameter|InvalidParameter[.]DurationSeconds|InvalidParameter[.]DurationSecondsRange|InvalidParameter[.]OIDCProviderArn|InvalidParameter[.]OIDCToken|InvalidParameter[.]RoleArn|InvalidParameter[.]RoleSessionName|InvalidRoleArn|InvalidSecurityToken[.]Expired|InvalidSecurityToken[.]Malformed|KeyError|MissingParameter|NoPermission|NoPermission[.]ResourceAccess|OSError|OtherServiceError|PermissionError|ServiceUnavailable|SignatureDoesNotMatch|SystemBusy|Throttling|TimeoutError|TypeError|Unknown|ValueError)
+          RequestId=(unavailable|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z
+      no_log: true
+
+    - name: Fail closed with only the validated result
+      ansible.builtin.fail:
+        msg: "{{ subject }} {{ p1_outcome }}"
+      when: p1_outcome != 'ok'
 
     - name: Report verified outcome
       ansible.builtin.debug:

@@ -52,6 +52,27 @@ class ProbeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.probe()
 
+    def test_no_raw_diagnostics(self):
+        secret = "eyJ.TEST.signature STS.TEST-AK TEST-SK TEST-TOKEN"
+        exc = Exception(secret)
+        exc.code = secret
+        exc.data = {"RequestId": secret, "Credentials": secret}
+        self.assertEqual(probe.diagnostic({"stage": "credentials"}, exc),
+                         "P1_FAILED stage=credentials code=OtherServiceError RequestId=unavailable")
+
+    @patch.object(probe.Client, 'do_rpcrequest')
+    def test_approved_diagnostic(self, rpc):
+        exc = Exception("SECRET")
+        exc.code = "InvalidOIDCToken"
+        exc.data = {"RequestId": "ABCDEF12-1234-5678-9ABC-0123456789AB"}
+        rpc.side_effect = exc
+        state = {}
+        with self.assertRaises(Exception):
+            probe.probe(state)
+        self.assertEqual(probe.diagnostic(state, exc),
+                         "P1_FAILED stage=AssumeRoleWithOIDC code=InvalidOIDCToken "
+                         "RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB")
+
     @patch.object(probe.Client, 'do_rpcrequest')
     def test_negative_requires_denial(self, rpc):
         os.environ['PROBE_SA'] = 'denied'

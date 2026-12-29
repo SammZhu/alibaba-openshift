@@ -37,6 +37,7 @@
               - "{{ settings | combine(route_settings if route_test | default(false) | bool else {}) | combine(item.vars) | to_json }}"
           environment:
             ACTION: "{{ item.vars.oidc_exit | default(item.vars.oidc_action | default('plan')) }}"
+            BAD_PROBE: "{{ item.bad_probe | default('') }}"
             EXIT_FAULT: "{{ item.exit_fault | default('') }}"
             UNKNOWN_ERROR: "{{ item.unknown_error | default('') }}"
             INTERRUPT: "{{ item.interrupt | default('') }}"
@@ -159,6 +160,8 @@
               - {vars: {oidc_action: apply}, expect: probe VERIFIED}
               - {vars: {oidc_action: prepare_ram}, expect: "changed=0"}
               - {vars: {oidc_action: verify}, expect: denied DENIED}
+              - {vars: {oidc_action: verify}, bad_probe: safe, reject: 'stage=AssumeRoleWithOIDC code=InvalidOIDCToken RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB'}
+              - {vars: {oidc_action: verify}, bad_probe: unsafe, reject: 'code=NoSafeResult'}
               - {vars: {oidc_action: verify}, drift_ca: '1', reject: Refuse provider drift}
               - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Match the HTTPS CA fingerprint}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
@@ -166,6 +169,7 @@
           register: attempt
           changed_when: false
           failed_when: >-
+            'NEVER_DISPLAY_MARKER' in (attempt.stdout ~ attempt.stderr) or
             (attempt.rc != 0) != ('reject' in item) or
             item.get('expect', item.get('reject')) not in attempt.stdout
         - name: Check every simulated target and confirm namespace retention
