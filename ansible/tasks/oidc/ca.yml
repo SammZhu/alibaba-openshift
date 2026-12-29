@@ -10,12 +10,14 @@
 
 - name: Inspect the last PEM certificate sent by the issuer
   ansible.builtin.command:
-    argv: [openssl, x509, -noout, -fingerprint, -sha1]
+    argv: [openssl, x509, -noout, -ext, basicConstraints, -fingerprint, -sha1]
     stdin: "{{ p1_tls.stdout | regex_findall('(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----') | last }}"
   register: p1_fingerprint
   changed_when: false
 
 - name: Match the HTTPS CA fingerprint to the independently reviewed value
   ansible.builtin.assert:
-    that: p1_fingerprint.stdout.split('=')[-1] | replace(':', '') | lower == oidc_ca_sha1 | lower
+    that:
+      - "'CA:TRUE' in p1_fingerprint.stdout"
+      - p1_fingerprint.stdout.split('=')[-1] | replace(':', '') | lower == oidc_ca_sha1 | lower
     fail_msg: Recheck the issuer certificate chain before provisioning RAM. No RAM changes were attempted.

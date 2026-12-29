@@ -47,6 +47,18 @@ cat /tmp/oidc-p1.digest
 
 ## 3. 分阶段执行
 
+OSS 模式不支持 publish。若仅授权 prepare_ram，必须先由托管方预置上述两个对象。JWKS 的 JSON 内容须与该集群 `oc --kubeconfig "$KUBECONFIG" get --raw /openid/v1/jwks` 的结果一致。Discovery 按以下模板替换主机名和 UUID，不要直接复制仍使用默认 Issuer 的集群 Discovery。Playbook 对两份公网 JSON 做全量比较，额外字段也会导致失败。预置后按 [独立 RAM 指南](OIDC-RAM.md) 执行 prepare_ram。
+
+```json
+{
+  "issuer": "https://<oidc_host>/ocp-<CLUSTER_ID>",
+  "jwks_uri": "https://<oidc_host>/ocp-<CLUSTER_ID>/openid/v1/jwks",
+  "response_types_supported": ["id_token"],
+  "subject_types_supported": ["public"],
+  "id_token_signing_alg_values_supported": ["RS256"]
+}
+```
+
 默认 plan 读取集群 UUID、操作机账号、当前 Issuer、Discovery 和 JWKS，展示目标信任。不会写资源，也不会预先验证所有写权限。不要使用 --check、--start-at-task 或跳过前置任务。
 
 ```bash
@@ -61,9 +73,9 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
   -e oidc_action=apply -e oidc_confirm="$CLUSTER_ID" -e oidc_change_issuer=true
 ```
 
-apply 顺序为发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、变更 Issuer、检查 kube-apiserver 状态和公钥、创建专用 SA 并执行双探针。已有对象不会被覆盖。遇到信任漂移、错配或部分失败时，保留已创建资源，先排查再重跑。重跑时若 Issuer 已切换，省略 oidc_change_issuer。禁止并发变更密钥或角色。
+apply 先检查专用 Namespace 和两个 SA 的归属（需有读取权限），再依次发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、变更 Issuer、检查 kube-apiserver 状态和公钥、创建专用 SA 并执行双探针。已有对象不会被覆盖。遇到信任漂移、错配或部分失败时，保留已创建资源，先排查再重跑。重跑时若 Issuer 已切换，省略 oidc_change_issuer。禁止并发变更密钥或角色。
 
-独立复验不会修改 Issuer、OSS、RAM 或 SA，会创建并删除两个短期 Pod。
+独立复验需要已配置目标 Issuer、已有专用 Namespace 和两个 SA。复验重新检查线上 CA 标记及指纹，不会修改 Issuer、OSS、RAM 或 SA，会创建并删除两个短期 Pod。
 
 ```bash
 ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
@@ -83,7 +95,8 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
 
 ```bash
 env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml
-python3 -m venv /tmp/ocp-oidc-p1-venv
-/tmp/ocp-oidc-p1-venv/bin/python -m pip install -r ansible/files/oidc/requirements.txt
-/tmp/ocp-oidc-p1-venv/bin/python -B ansible/tests/oidc/test_probe.py
+TEST_VENV=$(mktemp -d)
+python3 -m venv "$TEST_VENV"
+"$TEST_VENV"/bin/python -m pip install -r ansible/files/oidc/requirements.txt
+"$TEST_VENV"/bin/python -B ansible/tests/oidc/test_probe.py
 ```

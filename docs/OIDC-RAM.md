@@ -31,9 +31,13 @@ curl --noproxy '*' --connect-timeout 5 --max-time 10 -sS -o /dev/null -w '%{http
 - Provider 只接受该集群 HTTPS 地址和 sts.aliyuncs.com。角色只信任此 Provider，以 StringEquals 同时限制 oidc:iss、oidc:aud 和 oidc:sub。唯一主体为 system:serviceaccount:ocp-oidc-p1:probe，唯一操作为 sts:AssumeRoleWithOIDC。角色不得附加任何业务策略。
 - 发布路径的写权限是信任边界。限制修改 Route、后端 Service、工作负载、ConfigMap、DNS、证书及专用 SA 的权限。在使用临时域名前明确回收人和到期时间。RAM 信任不会随 RHDP 自动到期。**到期或释放域名前须先解除 RAM 信任。**
 
+## 先核对集群身份
+
+prepare_ram、apply 和 verify 均需要读取专用 Namespace 和 probe、denied 两个 ServiceAccount 的权限。已有对象必须带有与集群 UUID 匹配的 oidc-p1-cluster 标签，且未在删除中。prepare_ram 允许 SA 缺失，OSS 路径也允许命名空间缺失。此阶段不会创建它们。verify 要求三者已存在。不要通过给未知资源补标签来绕过检查。
+
 ## 准备 CA 文件
 
-按 [阿里云 OpenSSL 指南](https://help.aliyun.com/zh/ram/obtain-oidc-idp-fingerprints-through-openssl) 核对 HTTPS 证书链及末张 CA 证书，在可信渠道独立复核指纹。不要把叶证书、JWT 公钥或未核对的网络结果直接作为信任输入。工具使用 OpenSSL 的 SNI、系统信任根和主机名校验，比较返回链中最后一张 PEM 的 SHA-1 指纹。证书链变更时停下复核，不自动更新云端配置。
+按 [阿里云 OpenSSL 指南](https://help.aliyun.com/zh/ram/obtain-oidc-idp-fingerprints-through-openssl) 核对 HTTPS 证书链及末张 CA 证书，在可信渠道独立复核指纹。不要把叶证书、JWT 公钥或未核对的网络结果直接作为信任输入。工具使用 OpenSSL 的 SNI、系统信任根和主机名校验，要求最后一张 PEM 的 Basic Constraints 包含 CA:TRUE 并核对 SHA-1 指纹。prepare_ram、apply 和 verify 均执行此检查。操作机的 OpenSSL 需支持 x509 -ext basicConstraints。证书链变更时停下复核，不自动更新云端配置。
 
 在 Srv-Down 的新会话中进入独立环境，先从 route.yml 确认主机和 UUID，设置 OIDC_HOST 和 CLUSTER_ID。替换下面示例值。
 
@@ -50,7 +54,7 @@ openssl s_client -connect "$OIDC_HOST:443" -servername "$OIDC_HOST" \
   -verify_hostname "$OIDC_HOST" -verify_return_error -showcerts </dev/null
 ```
 
-在 `$P1_HOME/state/ram-ca.yml` 保存一项 `oidc_ca_sha1`，值为带引号的 40 位十六进制字符串，不含冒号。不要写入凭据、变更许可或其他配置。保持 route.yml 的发布器镜像摘要与已部署值一致。本阶段无需探针镜像。OSS 模式将下面的 route.yml 参数替换成已核对的 OSS 输入文件。
+在 `$P1_HOME/state/ram-ca.yml` 保存一项 `oidc_ca_sha1`，值为带引号的 40 位十六进制字符串，不含冒号。不要写入凭据、变更许可或其他配置。保持 route.yml 的发布器镜像摘要与已部署值一致。本阶段无需探针镜像。OSS 模式使用同一独立操作机时，将下面的 `-e @"$P1_HOME/state/route.yml"` 替换为 `-e @oidc-p1.yml`。如果已在 oidc-p1.yml 中填入审核过的指纹，省略 ram-ca.yml 参数。OSS 也可在其他已配置好所需工具和命名 Profile 的控制机仓库 ansible 目录运行，确保 KUBECONFIG 和 oidc_kubeconfig 指向同一集群。
 
 ## 执行及验收
 
@@ -61,7 +65,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
   -e "oidc_confirm=${CLUSTER_ID:?set reviewed cluster UUID}"
 ```
 
-首次运行在两者均不存在时预期 changed=2。重复相同命令应为 changed=0。两次均须 failed=0、unreachable=0，且报告 RAM trust verified。Playbook 检查已发布文档、证书、账号和集群，再依次创建并回读 Provider 与角色，核对完整策略、零附加策略、集群认证配置代次和实际 Issuer。身份准备通过不表示外部 JWT 已经签发，也不表示 STS 端到端验证成功。
+首次运行时 Provider 和 Role 均不存在预期 changed=2。若已有配置完全匹配的 Provider，仅缺角色，预期 changed=1。重复相同命令应为 changed=0。两次均须 failed=0、unreachable=0，且报告 RAM trust verified。Playbook 检查已发布文档、证书、账号和集群，再依次创建并回读 Provider 与角色，核对完整策略、零附加策略、Authentication UID、配置代次、配置值及实际 Issuer。身份准备通过不表示外部 JWT 已经签发，也不表示 STS 端到端验证成功。
 
 只读复查可使用以下命令。将 PROFILE 设为与输入文件完全相同的 Profile 名称。输出含账号标识，仅保留在受限目录。
 

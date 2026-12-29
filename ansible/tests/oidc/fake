@@ -27,6 +27,8 @@ if cmd == 'openssl':
         print('-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----')
     else:
         assert args[0] == 'x509' and 'CA' in sys.stdin.read()
+        assert option('-ext') == 'basicConstraints'
+        print('CA:FALSE' if os.environ.get('LEAF') else 'CA:TRUE')
         print('SHA1 Fingerprint=' + ':'.join(['AA'] * 20))
     sys.exit()
 if cmd == 'curl':
@@ -81,6 +83,10 @@ if cmd == 'aliyun':
         path = root / ('role' if op == 'GetRole' else 'provider')
         if not path.exists():
             sys.exit('EntityNotExist.' + op[3:])
+        if op == 'GetOIDCProvider' and os.environ.get('DRIFT_CA'):
+            data = json.loads(path.read_text())
+            data['OIDCProvider']['Fingerprints'] = 'c' * 40
+            output(data)
         if op == 'GetRole' and os.environ.get('WRONG_SUB'):
             print(path.read_text().replace(':probe', ':*'))
         else:
@@ -125,7 +131,7 @@ if cmd == 'oc':
             sys.exit()
         current = json.loads(issuer.read_text()) if issuer.exists() else 'https://kubernetes.default.svc'
         if args[1].startswith('authentication'):
-            output({'spec':{'serviceAccountIssuer':current},'metadata':{'resourceVersion':'1','generation':2}})
+            output({'spec':{'serviceAccountIssuer':current},'metadata':{'uid':'auth-uid','resourceVersion':'1','generation':2}})
         if args[1] == '--raw':
             if args[2].endswith('jwks'):
                 output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})
@@ -134,6 +140,8 @@ if cmd == 'oc':
             print('Succeeded')
             sys.exit()
         if args[1] in ['Namespace','ServiceAccount']:
+            if args[2] == 'probe' and os.environ.get('FOREIGN_SA'):
+                output({'metadata': {'name': 'probe'}})
             path = root / args[2]
             if path.exists():
                 print(path.read_text())

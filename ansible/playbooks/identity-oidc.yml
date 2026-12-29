@@ -120,6 +120,9 @@
     - name: Show target and planned trust
       ansible.builtin.debug:
         msg:
+          cluster_id: "{{ p1_cluster.stdout }}"
+          account: "{{ (p1_identity.stdout | from_json).AccountId }}"
+          active_issuer: "{{ (p1_active.stdout | from_json).issuer }}"
           current: "{{ p1_current }}"
           issuer: "{{ p1_issuer }}"
           role: "{{ p1_role }}"
@@ -133,6 +136,17 @@
       ansible.builtin.assert:
         that: p1_current == p1_issuer or (p1_mode == 'apply' and oidc_change_issuer | default(false) | bool)
       when: p1_mode in ['apply', 'verify']
+    - name: Check ownership before publishing or granting trust to named subjects
+      ansible.builtin.include_tasks: ../tasks/oidc/reserve.yml
+      vars:
+        p1_inspect_only: true
+      loop:
+        - {kind: Namespace, name: "{{ p1_ns }}"}
+        - {kind: ServiceAccount, name: probe}
+        - {kind: ServiceAccount, name: denied}
+      loop_control:
+        loop_var: target
+      when: p1_mode in ['prepare_ram', 'apply', 'verify']
     - name: Prepare and validate hosting
       when: p1_mode != 'plan'
       block:
@@ -147,9 +161,9 @@
           loop_control:
             loop_var: document
             label: "{{ document.path }}"
-    - name: Match the reviewed CA before provisioning a new trust
+    - name: Match the reviewed CA before provisioning or testing trust
       ansible.builtin.include_tasks: ../tasks/oidc/ca.yml
-      when: p1_mode in ['prepare_ram', 'apply']
+      when: p1_mode in ['prepare_ram', 'apply', 'verify']
     - name: Prepare or verify dedicated RAM trust without changing the cluster
       ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
       when: p1_mode in ['prepare_ram', 'apply', 'verify']
@@ -169,6 +183,7 @@
         - name: Require unchanged Issuer and Authentication generation
           ansible.builtin.assert:
             that:
+              - (p1_after_auth.stdout | from_json).metadata.uid == (p1_auth.stdout | from_json).metadata.uid
               - (p1_after_auth.stdout | from_json).metadata.generation == (p1_auth.stdout | from_json).metadata.generation
               - (p1_after_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_current
               - (p1_after_discovery.stdout | from_json).issuer == (p1_active.stdout | from_json).issuer
