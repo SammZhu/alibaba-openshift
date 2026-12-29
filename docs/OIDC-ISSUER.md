@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**两次切换均已回滚。第二次定位到 AssumeRoleWithOIDC 阶段失败，STS 正反例尚未通过。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**三次切换均已回滚。第三次正例换票返回 HTTP 401 AuthenticationFail.NoPermission，反例未执行。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -172,10 +172,25 @@ denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 Request
 
 探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。反例仍要求在 AssumeRoleWithOIDC 阶段得到 AccessDenied、NoPermission 或 Forbidden.RAM，任意其他 403 都不能单凭 HTTP 状态通过。
 
-排查时在私有记录中保留调用时间、端点、阶段、错误码、HTTP 状态和 RequestId。缺少 RequestId 不能证明请求没有到达服务端。禁止根据历史 OtherServiceError 反推原始码或 HTTP 状态。下次实机前按 [离线回归](OIDC-P1.md#5-离线回归) 复核两层校验。此次增强只做离线验证，没有重新切换 Issuer。9 项 SDK 单测、OSS 和 Route 两套模拟回归、ansible-lint 均通过。
+排查时在私有记录中保留调用时间、端点、阶段、错误码、HTTP 状态和 RequestId。缺少 RequestId 不能证明请求没有到达服务端。禁止根据历史 OtherServiceError 反推原始码或 HTTP 状态。下次实机前按 [离线回归](OIDC-P1.md#5-离线回归) 复核两层校验。增强代码提交前只做离线验证，第三次窗口再实测。9 项 SDK 单测、OSS 和 Route 两套模拟回归、ansible-lint 均通过。
 
 ## 2026-12-29 第二次窗口
 
 Srv-Down 使用新的私有快照目录和原运行时镜像，探针代码对应 5ed9779。预检 ok=52 changed=0 failed=0。切换时 Authentication 从第 4 代变为第 5 代，杭州 OSS Issuer 生效，控制面及 JWKS 验收通过。正例在 AssumeRoleWithOIDC 调用阶段失败，未进入 GetCallerIdentity。错误码归为 OtherServiceError，完整 RequestId 仅保留在私有记录。该分类不是阿里云原始错误码，不能据此推断是信任策略、证书或 Token 问题。没有匹配的审计记录也不能作为反例证据。
 
 switch 为 ok=95 changed=4 failed=1。正例 Pod 已清理，未执行反例。操作机立即调用原窗口的独立回滚入口，ok=22 changed=1 failed=0。代次到 6，原字段存在且为空，实际 Issuer 恢复 https://kubernetes.default.svc，Authentication UID、spec、JWKS 与窗口前一致。下次窗口前先按 RequestId 核对服务端错误，历史日志无法补回当时丢弃的字段。不要为获得反例结果把通用服务错误认作权限拒绝。
+
+## 2026-12-29 第三次窗口
+
+Srv-Down 独立副本 442e7c7，RHDP 4.20.51 单节点，杭州 OSS 托管，乌兰察布 STS。操作机通过 Ansible 编排，换票请求来自集群内的正例 Pod。预检前独立 SDK 测试 9 项通过。新窗口保存并回读独立快照，异地副本 SHA256 一致。
+
+| 操作 | ok / changed / failed | 实测结果 |
+|---|---|---|
+| preflight | 52 / 0 / 0 | 通过 |
+| switch | 95 / 4 / 1 | 配置和实时 Discovery 切至 OSS。六个控制面组件收敛，JWKS 一致。正例失败，已清理该 Pod |
+| rollback | 22 / 1 / 0 | 窗口调度在失败后立即调用独立回滚入口，恢复原字段和值 |
+| audit | 7 / 0 / 0 | Provider、信任策略及零附加策略符合预期 |
+
+新版探针实际记录 stage=AssumeRoleWithOIDC、code=AuthenticationFail.NoPermission、http_status=401 和完整 RequestId。RequestId 只保存在私有窗口报告。没有进入 GetCallerIdentity，未运行 denied。此错误不能作为反例通过依据。[STS 错误码表](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-errorcodes) 将其列为无权限，未指明哪项条件未满足。审计未发现配置漂移，仍需按 RequestId 核对服务端拒绝环节。没有扩大授权或更改拒绝判定。
+
+代次 6 → 7 → 8。回滚后 Authentication UID 和完整 spec、实时 JWKS 与窗口前一致。默认 Issuer 恢复，/readyz 正常，全部 34 个 ClusterOperator 健康，ClusterVersion Failing=False，无残留探针 Pod。保留专用 SA、OSS 和 RAM 信任。下一窗口需另存新快照。
