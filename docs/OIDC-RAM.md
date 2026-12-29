@@ -82,3 +82,11 @@ oc get --raw /.well-known/openid-configuration | jq -r .issuer
 ```
 
 同名漂移、孤立角色、额外信任主体或权限、未知错误均会阻止继续。已创建的云资源不会自动删除。部分完成时，先检查实际资源和归属再重跑。P1.7 到此停止。切换 Issuer 按 [P1.8 指南](OIDC-ISSUER.md) 安排单独的变更窗口，不能仅为测试而切换。退出时先撤销专用角色信任并移除无其他依赖的 Provider，再释放发布端点。不要删除共享资源。
+
+## 2026-12-29 杭州 OSS 实机验收
+
+Srv-Down 在 e1e03f6 上使用 [P1.10](OIDC-OSS.md) 发布的杭州 OSS 域名、同一集群前缀和独立的 OSS CA 文件，走 cn-hangzhou 的 ims.aliyuncs.com 公网入口。原 Route 的 CA 不能复用。两次执行上面的 prepare_ram，将两个输入分别换为 OSS 配置、审核后的 OSS CA 文件。首次 ok=50、changed=2，第二次 ok=48、changed=0。用相同输入执行 [P1.9 audit](OIDC-EXIT.md) 得到 ok=7、changed=0，三次 failed、unreachable 均为 0。
+
+Provider 的 IssuerUrl 与 OSS Discovery 一致，ClientIds 只有 sts.aliyuncs.com，指纹与 OSS 链末端的交叉签名 GlobalSign Root R46 一致。角色只信任该 Provider，动作仅 sts:AssumeRoleWithOIDC。StringEquals 同时限制 oidc:iss 为该 OSS URL、oidc:aud 为 sts.aliyuncs.com、oidc:sub 为 system:serviceaccount:ocp-oidc-p1:probe。完整策略匹配，无附加策略。Authentication UID、spec 与代次 2 保持不变，生效值仍为 https://kubernetes.default.svc。未实测换票。
+
+本次创建成功不能单独定位此前 Route 的 HTTP 500。域名、网络路径和证书链都发生了变化。两种托管模式按集群 UUID 共用 RAM 资源名，信任存在期间请使用 OSS 配置做审计和撤信，勿拿 Route 配置重建同名资源。RHDP 到期前先撤信，再处理托管对象。
