@@ -6,6 +6,12 @@
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
   tasks:
+    - name: Require the scoped read adapter when a job binding is present
+      ansible.builtin.import_tasks: ../tasks/lease_guard.yml
+      tags: [always]
+    - name: Isolated CLI and OSS credential validation
+      ansible.builtin.import_tasks: ../tasks/lease.yml
+      tags: [never, offline-lease]
     - name: Check pilot network inputs and refuse review material
       when: aevp_mode is defined or aevp_network is defined
       block:
@@ -88,12 +94,12 @@
       failed_when: svc_check.rc != 0
       when: (cloud_platform | default('public')) != 'apsara'
       loop:
-        - [aliyun, vpc, DescribeVpcs,           --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
-        - [aliyun, slb, DescribeLoadBalancers,  --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
-        - [aliyun, nlb, ListLoadBalancers,      --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
-        - [aliyun, ram, ListRoles,              --profile, "{{ aliyun_profile }}"]
-        - [aliyun, ros, DescribeRegions,        --profile, "{{ aliyun_profile }}"]
-        - [aliyun, pvtz, DescribeZones,         --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", vpc, DescribeVpcs,           --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", slb, DescribeLoadBalancers,  --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", nlb, ListLoadBalancers,      --RegionId, "{{ region }}", --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", ram, ListRoles,              --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", ros, DescribeRegions,        --profile, "{{ aliyun_profile }}"]
+        - ["{{ cloud_cli }}", pvtz, DescribeZones,         --profile, "{{ aliyun_profile }}"]
       loop_control:
         label: "{{ item[1] }} {{ item[2] }}"
 
@@ -102,7 +108,7 @@
     # this check does not apply — skip it.
     - name: Verify NLB service-linked role exists (account-level, one-time)
       ansible.builtin.command:
-        argv: [aliyun, ram, GetRole, --RoleName, AliyunServiceRoleForNlb, --profile, "{{ aliyun_profile }}"]
+        argv: ["{{ cloud_cli }}", ram, GetRole, --RoleName, AliyunServiceRoleForNlb, --profile, "{{ aliyun_profile }}"]
       register: nlb_slr
       changed_when: false
       failed_when: false
@@ -237,11 +243,6 @@
       ansible.builtin.debug:
         msg: |
           ✓ ECS stock available for all {{ _stock_checks | length }} (zone, type) combinations.
-
-    # OSS uses ossutil under the hood, which does NOT support --profile.
-    # Read AK/SK directly from ~/.aliyun/config.json for the named profile.
-    - name: Resolve AK/SK for the OSS check (cloud_env on apsara, aliyun config on public)
-      ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
 
     # Resolve OSS endpoint (internal when on aliyun ECS, public otherwise).
     # See tasks/oss_endpoint.yml for cost rationale (~¥150-200/mo savings).

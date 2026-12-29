@@ -314,6 +314,9 @@ jobs:
       - name: Install ansible-lint (pinned)
         run: pip install "ansible-lint==26.6.0"     # 原来是 6.22.2
 
+      - name: Check offline lease boundaries
+        run: python3 -B tests/lease_contract.py
+
       - name: Run ansible-lint
         run: ansible-lint -q ansible/
 

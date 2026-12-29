@@ -1,0 +1,4 @@
+FROM localhost/aevp-field-ee:dev
+COPY lease/ /opt/lease/
+COPY playbooks/ /opt/playbooks/
+COPY tasks/ /opt/tasks/
