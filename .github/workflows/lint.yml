@@ -39,6 +39,29 @@ jobs:
 
       - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e route_test=true
 
+  oidc-exit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        route: ["true", "false"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
+      - name: Exercise exit against isolated CLI doubles only
+        run: >-
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True
+          ansible-playbook -i localhost, ansible/tests/oidc.yml
+          -e exit_test=true -e route_test=${{ matrix.route }}
+
   native-playbooks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -10,6 +10,8 @@ AEVP 试点交付包请先按[离线预检](docs/PLATFORM-OPERATIONS.md#aevp-wor
 
 [可选 P1 身份实验](docs/OIDC-P1.md)仅用于独占的公有云测试集群，07 后从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。先核对 [IMS 与 STS 接入点](docs/OIDC-RAM.md#endpoints)。[Route 指南](docs/OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](docs/OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [P1.8 预检、切换与回滚](docs/OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
 
+**RHDP 退出**　到期前按 [P1.9 退出指南](docs/OIDC-EXIT.md) 使用 `playbooks/identity-oidc-exit.yml`。默认 audit 只读，先撤信再回收。99 不执行此步骤。
+
 > **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](docs/ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。

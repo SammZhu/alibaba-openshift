@@ -1,0 +1,55 @@
+---
+- name: Read current public key set for comparison
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/openid/v1/jwks'] }}"
+  register: keys_now
+  changed_when: false
+
+- name: Inspect both exact OSS keys and reject unknown errors
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'cat', 'oss://' + oidc_bucket + '/' + p1_name + '/' + item, '--region', oidc_region] + p1_profile }}"
+  loop: [.well-known/openid-configuration, openid/v1/jwks]
+  register: documents
+  changed_when: false
+  failed_when: documents.rc != 0 and 'NoSuchKey' not in documents.stderr
+  no_log: true
+
+- name: Refuse altered OSS objects before any delete
+  ansible.builtin.assert:
+    that: (item.stdout | from_json) == (discovery if item.item == '.well-known/openid-configuration' else (keys_now.stdout | from_json))
+  vars:
+    discovery:
+      issuer: "{{ p1_issuer }}"
+      jwks_uri: "{{ p1_issuer }}/openid/v1/jwks"
+      response_types_supported: [id_token]
+      subject_types_supported: [public]
+      id_token_signing_alg_values_supported: [RS256]
+  loop: "{{ documents.results }}"
+  when: item.rc == 0
+  no_log: true
+
+- name: Report dedicated OSS keys still present
+  ansible.builtin.debug:
+    msg:
+      bucket: "{{ oidc_bucket }}"
+      prefix: "{{ p1_name }}"
+      keys: "{{ documents.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: Delete exact non-versioned OSS keys only
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'ossutil', 'api', 'delete-object', '--bucket', oidc_bucket, '--key',
+          p1_name + '/' + item, '--region', oidc_region] + p1_profile }}
+  loop: "{{ documents.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+  changed_when: true
+  when: phase == 'cleanup'
+
+- name: Verify absence of both exact OSS keys
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'cat', 'oss://' + oidc_bucket + '/' + p1_name + '/' + item, '--region', oidc_region] + p1_profile }}"
+  loop: [.well-known/openid-configuration, openid/v1/jwks]
+  register: reread
+  changed_when: false
+  no_log: true
+  failed_when: reread.rc == 0 or 'NoSuchKey' not in reread.stderr
+  when: phase == 'cleanup'

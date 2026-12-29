@@ -2,6 +2,8 @@
 
 适用于独占、允许公开两个只读端点的公有云实验集群。CNV SNO 可用于验证身份链。不要在共享租户、已有其他自定义 Issuer 的集群或生产集群试验。RHDP 到期前必须解除 RAM 信任。Route 依赖本集群的 Ingress，控制面或路由故障会影响新会话。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
+**退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
+
 | 阶段 | 入口 | 实际影响 |
 |---|---|---|
 | P1.5 准备 | p1-controller.yml | 仅在操作机创建独立目录、venv 和 Git 副本 |
@@ -89,7 +91,7 @@ https://<oidc_host>/ocp-<ClusterID>/openid/v1/jwks
 
 P1.7 通过后按 [P1.8 操作指南](OIDC-ISSUER.md) 准备探针镜像、运行只读 preflight。单独授权后才可运行 switch。使用原 route.yml 与 ram-ca.yml，保留每次窗口的独立快照。verify 会执行短期 Pod。需要恢复时使用独立的 identity-oidc-rollback.yml。SNO 的 API 可能短暂中断。
 
-RHDP 到期之前核对账号、UUID 和资源归属。先撤销专用 RAM 角色信任、移除不再使用的 Provider，等待旧会话过期。先恢复原 Issuer 并确认健康，或销毁实验集群，再回收无人依赖的发布端点。若仅做 publish 未建立信任，核对无外部依赖后，可按标签 oidc-p1-cluster 和名称 p1-issuer 核对并回收 Route、Service、Deployment、ConfigMap。不要整批删除共用命名空间。
+RHDP 到期前先按 P1.9 执行云端 audit，若有专用信任则经授权执行 revoke。切换过 Issuer 时另行回滚。确认旧会话到期后再运行 cleanup。仅做过 publish 时也要确认无外部依赖，勿直接删除命名空间。
 
 ## 隔离回归
 

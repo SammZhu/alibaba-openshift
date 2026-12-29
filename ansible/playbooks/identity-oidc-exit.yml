@@ -1,0 +1,110 @@
+---
+- name: Retire only the reviewed P1 trust and dedicated objects
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml]
+  vars:
+    phase: "{{ oidc_exit | default('audit') }}"
+    p1_hosting: "{{ oidc_hosting_mode | default('oss') }}"
+    targets:
+      - name: role
+        read: [ram, GetRole, --RoleName, "{{ p1_name }}-p1"]
+        remove: [ram, DeleteRole, --RoleName, "{{ p1_name }}-p1"]
+        flags: []
+        missing: EntityNotExist.Role
+      - name: provider
+        read: [ims, GetOIDCProvider, --OIDCProviderName, "{{ p1_name }}"]
+        remove: [ims, DeleteOIDCProvider, --OIDCProviderName, "{{ p1_name }}"]
+        flags: "{{ p1_ims_args }}"
+        missing: EntityNotExist.OIDCProvider
+  tasks:
+    - name: Require isolated public account and explicit exit scope
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode and cloud_platform == 'public'
+          - not (aevp_read_lease | default(false) | bool) and lookup('env','AEVP_LEASE_BINDING') == ''
+          - phase in ['audit', 'revoke', 'inventory', 'cleanup']
+          - oidc_action is not defined
+          - not (oidc_change_issuer | default(false) | bool or oidc_rollback_issuer | default(false) | bool)
+          - oidc_account is match('^[0-9]{16}$')
+          - oidc_profile is match('^[a-zA-Z0-9_][a-zA-Z0-9_-]*$')
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+          - oidc_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
+          - oidc_ims_region == 'cn-hangzhou'
+          - oidc_ims_endpoint in ['ims.aliyuncs.com', 'ims.vpc-proxy.aliyuncs.com']
+          - oidc_sts_region is match('^[a-z][a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+          - phase in ['audit', 'inventory'] or oidc_confirm | default('') == oidc_cluster_id
+          - phase in ['audit', 'inventory'] or oidc_exit_confirm | default('') == phase ~ '/' ~ oidc_account ~ '/' ~ p1_name
+          - phase != 'revoke' or oidc_exclusive_trust | default(false) | bool
+          - phase != 'cleanup' or oidc_sessions_expired | default(false) | bool
+          - phase != 'cleanup' or oidc_exclusive_hosting | default(false) | bool
+    - name: Verify cloud identity independently of the cluster and publisher
+      ansible.builtin.command:
+        argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+      register: caller
+      changed_when: false
+      failed_when: caller.rc != 0 or (caller.stdout | from_json).AccountId != oidc_account
+    - name: Read both named resources before any deletion
+      ansible.builtin.command:
+        argv: "{{ ['aliyun'] + item.read + item.flags + p1_profile }}"
+      loop: "{{ targets }}"
+      register: cloud
+      changed_when: false
+      failed_when: cloud.rc != 0 and item.missing not in cloud.stderr + cloud.stdout
+    - name: Report trust inventory including partial teardown
+      ansible.builtin.debug:
+        msg:
+          issuer: "{{ p1_issuer }}"
+          role: "{{ p1_role }}"
+          provider: "{{ p1_provider }}"
+          role_present: "{{ cloud.results[0].rc == 0 }}"
+          provider_present: "{{ cloud.results[1].rc == 0 }}"
+    - name: Verify the role is the exact unprivileged P1 role
+      when: cloud.results[0].rc == 0
+      block:
+        - name: Reject changed role or trust
+          ansible.builtin.assert:
+            that:
+              - role.Arn | lower == p1_role
+              - policy == p1_trust
+          vars:
+            role: "{{ (cloud.results[0].stdout | from_json).Role }}"
+            policy: "{{ role.AssumeRolePolicyDocument if role.AssumeRolePolicyDocument is mapping else role.AssumeRolePolicyDocument | from_json }}"
+        - name: Reject attached policies or incomplete policy listing
+          ansible.builtin.command:
+            argv: "{{ ['aliyun', 'ram', 'ListPoliciesForRole', '--RoleName', p1_name + '-p1'] + p1_profile }}"
+          register: permissions
+          changed_when: false
+          failed_when: >-
+            permissions.rc != 0 or (permissions.stdout | from_json).Policies.Policy != [] or
+            (permissions.stdout | from_json).IsTruncated | default(false) | bool
+    - name: Reject a foreign provider or changed audience and fingerprint
+      ansible.builtin.assert:
+        that:
+          - provider.Arn == p1_provider
+          - provider.IssuerUrl == p1_issuer
+          - provider.ClientIds == 'sts.aliyuncs.com'
+          - oidc_ca_sha1 is match('^[a-fA-F0-9]{40}$') and oidc_ca_sha1 != '0' * 40
+          - provider.Fingerprints | lower == oidc_ca_sha1 | lower
+      vars:
+        provider: "{{ (cloud.results[1].stdout | from_json).OIDCProvider }}"
+      when: cloud.results[1].rc == 0
+    - name: Remove role before provider and verify each absence
+      ansible.builtin.include_tasks: ../tasks/oidc/revoke.yml
+      loop: "{{ cloud.results }}"
+      loop_control:
+        loop_var: entry
+        label: "{{ entry.item.name }}"
+      when: phase == 'revoke' and entry.rc == 0
+    - name: Confirm both names are absent even on repeated revocation
+      ansible.builtin.command:
+        argv: "{{ ['aliyun'] + item.read + item.flags + p1_profile }}"
+      register: absent
+      changed_when: false
+      loop: "{{ targets }}"
+      failed_when: absent.rc == 0 or item.missing not in absent.stdout + absent.stderr
+      when: phase == 'revoke'
+    - name: Inspect or clean hosting only after the cloud phase
+      ansible.builtin.include_tasks: ../tasks/oidc/exit_cluster.yml
+      when: phase in ['inventory', 'cleanup']

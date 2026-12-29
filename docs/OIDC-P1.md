@@ -2,6 +2,8 @@
 
 本页以默认 OSS 模式为例。使用 [OpenShift Route 和独立操作机](OIDC-ROUTE.md) 时请改用 Route 输入文件，无需 OSS。两种模式都可以只执行 plan。若 Discovery 和 JWKS 已发布，可按 [P1.7 独立 RAM 准备](OIDC-RAM.md) 运行 prepare_ram，不修改 Issuer。
 
+**退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
+
 适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
 **switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。OSS 及真实 STS 换票需分别验收。
@@ -89,7 +91,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
 - 应同时看到 `probe VERIFIED` 和 `denied DENIED`，且 Play recap 无失败。两个 Pod 均禁用默认 API Token，只投射受众为 sts.aliyuncs.com 的 3600 秒 Token。仅允许 system:serviceaccount:ocp-oidc-p1:probe 担任 ocp-<CLUSTER_ID>-p1 角色。角色没有业务策略。
 - 正例匿名调用 [AssumeRoleWithOIDC](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，使用换得的 900 秒临时凭证调用 GetCallerIdentity，校验账号、角色和会话。反例使用同一命名空间的 denied SA，只有明确的权限拒绝才通过。超时、镜像失败或未知错误不算通过。通过 ActionTrail 核对换票记录。不要收集原始 JWT、STS 响应或带令牌的请求 URL。
 - 真实实验应另做一次错误账号和错误 CA 指纹复验，确认被阻止。签名密钥变化时停止实验，检查新旧公钥、缓存和信任关系，不要直接覆盖线上 JWKS。P1 不承担自动轮换、三小时续期或 ECS/OSS 业务访问验收。
-- Pod 在 always 阶段清理。实验后由管理员按账号、UUID、ARN 和标签核对归属，停止签发新会话、移除专用 RAM 角色及独占 Provider，等待已签发会话过期。检查残留的 Pod，再移除实验 SA 和独占命名空间。按原配置恢复 Issuer 并等控制平面稳定，或销毁实验集群。确认所有依赖方都不再使用旧地址后再回收两个 OSS 对象和域名。不要提前释放仍被信任的域名。P1 不自动回滚集群认证配置，99 也不会清理这些资源。
+- 探针在 always 阶段尝试清理。实验结束先 audit 和 revoke，按需单独回滚，核实旧会话到期后再执行 cleanup。仅回收专用对象，保留 Namespace、Bucket 和 DNS。安装卸载入口 99 不执行 P1.9。
 
 ## 5. 离线回归
 

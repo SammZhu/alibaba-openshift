@@ -2,6 +2,8 @@
 
 仅限独占的公有云 OpenShift 实验集群。**当前停在 P1.7**。真实 Provider 和 Role 尚未通过验收，以下变更命令留给获批窗口。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
+**退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
+
 | 操作 | 执行范围 |
 |---|---|
 | plan | 只读核对目标。无须先创建 Provider |
@@ -99,4 +101,4 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc-rollback.yml \\
 
 校验 UUID、目标 URL、Authentication UID。当前为目标时 generation 必须等于原值加一，否则停止排查，禁止修改快照绕过。原字段缺失时用 merge patch 的 null 删除，原来显式配置时恢复其值。已恢复时不重复写入。要求 Original issuer restored and healthy，复跑 changed=0。检查关键工作负载和残余授权。
 
-[OpenShift 4.20 Authentication API](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/pdf/config_apis/OpenShift_Container_Platform-4.20-Config_APIs-en-US.pdf#page=47) 指出集群对旧 Issuer 的信任有过渡期（当前为 24 小时）。回滚不会撤销云端信任或已发出的 STS 会话。按退出计划另行撤销专用角色信任、移除独占 Provider，等待旧会话过期，确认无依赖后再清理实验对象和域名。RHDP 到期前务必解除外部信任。
+[OpenShift 4.20 Authentication API](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/pdf/config_apis/OpenShift_Container_Platform-4.20-Config_APIs-en-US.pdf#page=47) 指出集群对旧 Issuer 的信任有过渡期（当前为 24 小时）。回滚不会撤销云端信任或已发出的 STS 会话。计划退出时优先按 P1.9 撤信，回滚后再确认会话过期、无外部依赖，最后清理专用对象。RHDP 到期前务必解除外部信任。

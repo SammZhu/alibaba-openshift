@@ -23,17 +23,22 @@
               - ansible-playbook
               - -i
               - inventory.yml
-              - "{{ 'playbooks/identity-oidc-rollback.yml' if item.vars.oidc_action | default('') == 'rollback' else 'playbooks/identity-oidc.yml' }}"
+              - >-
+                {{ 'playbooks/identity-oidc-exit.yml' if 'oidc_exit' in item.vars else
+                   'playbooks/identity-oidc-rollback.yml' if item.vars.oidc_action | default('') == 'rollback' else 'playbooks/identity-oidc.yml' }}
               - -e
               - "{{ '@oidc-route.example.yml' if route_test | default(false) | bool else '@oidc-p1.example.yml' }}"
               - -e
               - "{{ settings | combine(route_settings if route_test | default(false) | bool else {}) | combine(item.vars) | to_json }}"
           environment:
-            ACTION: "{{ item.vars.oidc_action | default('plan') }}"
+            ACTION: "{{ item.vars.oidc_exit | default(item.vars.oidc_action | default('plan')) }}"
+            UNKNOWN_ERROR: "{{ item.unknown_error | default('') }}"
+            INTERRUPT: "{{ item.interrupt | default('') }}"
+            EXIT_FIXTURE: "{{ '1' if exit_test | default(false) | bool else '' }}"
             DEGRADED: "{{ item.degraded | default('') }}"
             STALE: "{{ item.stale | default('') }}"
             ROUTE_TEST: "{{ '1' if route_test | default(false) | bool else '' }}"
-            ONLY_PUBLISH: "{{ '1' if item.vars.oidc_action | default('plan') in ['plan', 'publish'] else '' }}"
+            ONLY_PUBLISH: "{{ '1' if 'oidc_exit' not in item.vars and item.vars.oidc_action | default('plan') in ['plan', 'publish'] else '' }}"
             RAM_ONLY: "{{ '1' if item.vars.oidc_action | default('') == 'prepare_ram' else '' }}"
             DRIFT_CA: "{{ item.drift_ca | default('') }}"
             FOREIGN_SA: "{{ item.foreign_sa | default('') }}"
@@ -57,6 +62,40 @@
               oidc_ims_endpoint: ims.vpc-proxy.aliyuncs.com
               oidc_sts_endpoint: sts-vpc.cn-wulanchabu.aliyuncs.com
               oidc_publisher_image: "registry.test/nginx@sha256:{{ 'c' * 64 }}"
+            exit_cases:
+              - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
+              - {vars: {oidc_exit: audit}, expect: 'changed=0'}
+              - {vars: {oidc_exit: inventory}, expect: 'changed=0'}
+              - {vars: {oidc_exit: revoke}, reject: Require isolated public account}
+              - vars: &cleanup
+                  oidc_exit: cleanup
+                  oidc_exit_confirm: "cleanup/1234567890123456/ocp-{{ uuid }}"
+                  oidc_sessions_expired: true
+                  oidc_exclusive_hosting: true
+                reject: Check hosting inputs and require absent trust
+              - vars: &revoke
+                  oidc_exit: revoke
+                  oidc_exit_confirm: "revoke/1234567890123456/ocp-{{ uuid }}"
+                  oidc_exclusive_trust: true
+                wrong_sub: '1'
+                reject: Reject changed role
+              - {vars: *revoke, excess: '1', reject: Reject attached policies}
+              - {vars: *revoke, drift_ca: '1', reject: Reject a foreign provider}
+              - {vars: {oidc_exit: audit}, unknown_error: '1', reject: Read both named resources}
+              - {vars: *revoke, interrupt: '1', reject: Delete the reviewed dedicated resource}
+              - {vars: *revoke, expect: 'changed=1'}
+              - {vars: *revoke, expect: 'changed=0'}
+              - {vars: *cleanup, reject: Require restored configuration}
+              - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
+              - vars:
+                  oidc_exit: cleanup
+                  oidc_exit_confirm: "cleanup/1234567890123456/ocp-{{ uuid }}"
+                  oidc_exclusive_hosting: true
+                  oidc_sessions_expired: false
+                reject: Require isolated public account
+              - {vars: *cleanup, foreign_sa: '1', reject: Validate ownership}
+              - {vars: *cleanup, expect: "{{ 'changed=1' if route_test | default(false) | bool else 'changed=2' }}"}
+              - {vars: *cleanup, expect: 'changed=0'}
             route_cases:
               - {vars: {oidc_ims_region: cn-wulanchabu}, reject: Check isolated public target}
               - {vars: {oidc_ims_endpoint: example.org}, reject: Check isolated public target}
@@ -101,12 +140,19 @@
               - {vars: {oidc_action: verify}, drift_ca: '1', reject: Refuse provider drift}
               - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Match the HTTPS CA fingerprint}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
-          loop: "{{ route_cases if route_test | default(false) | bool else oss_cases }}"
+          loop: "{{ exit_cases if exit_test | default(false) | bool else route_cases if route_test | default(false) | bool else oss_cases }}"
           register: attempt
           changed_when: false
           failed_when: >-
             (attempt.rc != 0) != ('reject' in item) or
             item.get('expect', item.get('reject')) not in attempt.stdout
+        - name: Check every simulated target and confirm namespace retention
+          ansible.builtin.assert:
+            that:
+              - (fixture.path + '/ocp-oidc-p1') is file
+              - not ((fixture.path + '/' + item) is exists)
+          loop: [role, provider, Route, Service, Deployment, ConfigMap, probe, denied, oidc-p1-probe-old01, jwks, openid-configuration]
+          when: exit_test | default(false) | bool
       always:
         - name: Discard isolated state
           ansible.builtin.file:

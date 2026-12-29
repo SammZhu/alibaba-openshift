@@ -1,0 +1,128 @@
+---
+- name: Check hosting inputs and require absent trust before cleanup
+  ansible.builtin.assert:
+    that:
+      - phase == 'inventory' or cloud.results | selectattr('rc', 'equalto', 0) | list | length == 0
+      - p1_hosting in ['oss', 'openshift_route']
+      - oidc_kubeconfig is match('^/')
+      - p1_hosting != 'oss' or oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+      - p1_hosting != 'oss' or oidc_region is match('^[a-z][a-z0-9-]+$')
+
+- name: Validate the live cluster UUID
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+  register: actual_cluster
+  changed_when: false
+  failed_when: actual_cluster.rc != 0 or actual_cluster.stdout != oidc_cluster_id
+
+- name: Read configured issuer
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+  register: configured
+  changed_when: false
+
+- name: Read active issuer
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+  register: active
+  changed_when: false
+
+- name: Require restored configuration and discovery before removing hosting
+  ansible.builtin.assert:
+    that:
+      - (configured.stdout | from_json).spec.serviceAccountIssuer | default('') in ['', 'https://kubernetes.default.svc']
+      - (active.stdout | from_json).issuer == 'https://kubernetes.default.svc'
+  when: phase == 'cleanup'
+
+- name: Check control plane health before cleanup
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    p1_wait: false
+  when: phase == 'cleanup'
+
+- name: Inspect the namespace without scheduling its deletion
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'Namespace', p1_ns, '--ignore-not-found', '-o', 'json'] }}"
+  register: namespace_info
+  changed_when: false
+
+- name: Initialize empty removal set
+  ansible.builtin.set_fact:
+    removal: []
+
+- name: Inspect only the dedicated namespace
+  when: namespace_info.stdout | length > 0
+  block:
+    - name: Reject a foreign namespace
+      ansible.builtin.assert:
+        that:
+          - (namespace_info.stdout | from_json).metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+          - (namespace_info.stdout | from_json).metadata.deletionTimestamp is not defined
+    - name: Read Pod identities for ownership checks
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', p1_ns, 'get', 'pods', '-o', 'json'] }}"
+      register: pods
+      no_log: true
+      changed_when: false
+    - name: Read fixed names without exposing resource contents
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', p1_ns, 'get', item.kind, item.name, '--ignore-not-found', '-o', 'json'] }}"
+      register: objects
+      changed_when: false
+      no_log: true
+      vars:
+        publisher:
+          - {kind: Route, name: p1-issuer}
+          - {kind: Service, name: p1-issuer}
+          - {kind: Deployment, name: p1-issuer}
+          - {kind: ConfigMap, name: p1-issuer}
+        accounts:
+          - {kind: ServiceAccount, name: probe}
+          - {kind: ServiceAccount, name: denied}
+      loop: "{{ (publisher if p1_hosting == 'openshift_route' else []) + accounts }}"
+    - name: Validate ownership and freeze UID and resource version
+      ansible.builtin.set_fact:
+        removal: >-
+          {{ objects.results | p1_removal_set((pods.stdout | from_json)['items'], p1_ns,
+             oidc_cluster_id, p1_issuer, oidc_publisher_image | default('')) }}
+
+- name: Report exact targets and retained namespace
+  ansible.builtin.debug:
+    msg:
+      retained_namespace: "{{ p1_ns }}"
+      kubernetes_targets: "{{ removal | map(attribute='uri') | list }}"
+      active_issuer: "{{ (active.stdout | from_json).issuer }}"
+      hosting: "{{ p1_hosting }}"
+
+- name: Validate and retire dedicated OSS documents
+  ansible.builtin.include_tasks: exit_oss.yml
+  when: p1_hosting == 'oss'
+
+- name: Delete only the verified Kubernetes versions
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['delete', '--raw=' + item.uri, '-f', '-'] }}"
+    stdin: "{{ options | to_json }}"
+  vars:
+    options:
+      apiVersion: v1
+      kind: DeleteOptions
+      preconditions:
+        uid: "{{ item.uid }}"
+        resourceVersion: "{{ item.resourceVersion }}"
+      propagationPolicy: Foreground
+  changed_when: true
+  no_log: true
+  loop: "{{ removal }}"
+  when: phase == 'cleanup'
+
+- name: Confirm each Kubernetes object disappeared
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'get', item.kind, item.name, '--ignore-not-found', '-o', 'name'] }}"
+  register: remaining
+  changed_when: false
+  failed_when: remaining.rc != 0 or remaining.stdout | length > 0
+  until: remaining is succeeded
+  retries: 30
+  delay: 3
+  loop: "{{ removal }}"
+  when: phase == 'cleanup'

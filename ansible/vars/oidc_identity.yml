@@ -1,0 +1,26 @@
+---
+p1_name: "ocp-{{ oidc_cluster_id }}"
+p1_ns: ocp-oidc-p1
+p1_issuer: "https://{{ oidc_host }}/{{ p1_name }}"
+p1_provider: "acs:ram::{{ oidc_account }}:oidc-provider/{{ p1_name }}"
+p1_role: "acs:ram::{{ oidc_account }}:role/{{ p1_name }}-p1"
+p1_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}"]
+p1_profile: [--profile, "{{ oidc_profile }}"]
+oidc_ims_region: cn-hangzhou
+oidc_ims_endpoint: ims.aliyuncs.com
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: "sts.{{ oidc_sts_region }}.aliyuncs.com"
+p1_ims_args: [--region, "{{ oidc_ims_region }}", --endpoint, "{{ oidc_ims_endpoint }}", --secure]
+p1_sts_args: [--region, "{{ oidc_sts_region }}", --endpoint, "{{ oidc_sts_endpoint }}", --secure]
+p1_trust:
+  Version: '1'
+  Statement:
+    - Effect: Allow
+      Principal:
+        Federated: ["{{ p1_provider }}"]
+      Action: sts:AssumeRoleWithOIDC
+      Condition:
+        StringEquals:
+          oidc:iss: "{{ p1_issuer }}"
+          oidc:aud: sts.aliyuncs.com
+          oidc:sub: "system:serviceaccount:{{ p1_ns }}:probe"

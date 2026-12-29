@@ -15,3 +15,4 @@ oidc_region: cn-hangzhou
 oidc_ca_sha1: "0000000000000000000000000000000000000000"
 oidc_image: registry.example.com/lab/oidc-probe@sha256:REPLACE
 # P1.8: pass oidc_snapshot and change or rollback consent only at runtime. See docs/OIDC-ISSUER.md.
+# P1.9: retain reviewed inputs until exit. Never persist delete approvals. See docs/OIDC-EXIT.md.
