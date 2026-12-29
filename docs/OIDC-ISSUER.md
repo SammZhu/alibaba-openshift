@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。**当前停在 P1.7**。真实 Provider 和 Role 尚未通过验收，以下变更命令留给获批窗口。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。**P1.8 正式预检尚未通过，禁止切换。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -51,6 +51,12 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
 ```
 
 须满足 changed=0、failed=0、unreachable=0。核对 account、cluster_id、issuer、角色 ARN、地域与信任条件。首次变更前确认 current 为空或默认值，active_issuer 为 https://kubernetes.default.svc。若不一致，先查明是否已有滚动变更。不要与升级、证书轮换或另一位操作者的认证配置变更并行。
+
+### 2026-12-29 杭州 OSS 只读记录
+
+Srv-Down 原版 preflight 因缺少 oidc_image 在首项停止。只允许 preflight 的临时诊断副本将同一镜像检查移至末尾，得到 ok=52、changed=0、failed=1、unreachable=0。API、六个控制面 Operator、Namespace 和 SA 冲突检查、公开文档、CA、RAM 信任及零附加策略均通过。Authentication UID、spec、generation 2 未变，生效 Issuer 仍为默认值。未创建 SA 或 Pod。
+
+诊断不能替代正式预检。按 [镜像准备说明](OIDC-P1.md) 准备匹配 amd64 节点的探针，在 OSS 输入中填写完整的 oidc_image 摘要后重跑上面的原版命令。独立保存 OSS CA 时用 CA_ARGS=(-e @"$STATE/oss-ca.yml") 指向实际文件，勿使用 Route 指纹。摘要格式通过不等于镜像可拉取或 Pod 能访问 STS。
 
 ## 2. 仅在单独批准的切换窗口执行
 
