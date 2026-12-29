@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过，尚未切换。 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**首次切换生效后正例探针失败，已经回滚。STS 正反例尚未验收。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -108,3 +108,21 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc-rollback.yml \\
 校验 UUID、目标 URL、Authentication UID。当前为目标时 generation 必须等于原值加一，否则停止排查，禁止修改快照绕过。原字段缺失时用 merge patch 的 null 删除，原来显式配置时恢复其值。已恢复时不重复写入。要求 Original issuer restored and healthy，复跑 changed=0。检查关键工作负载和残余授权。
 
 [OpenShift 4.20 Authentication API](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/pdf/config_apis/OpenShift_Container_Platform-4.20-Config_APIs-en-US.pdf#page=47) 指出集群对旧 Issuer 的信任有过渡期（当前为 24 小时）。回滚不会撤销云端信任或已发出的 STS 会话。计划退出时优先按 P1.9 撤信，回滚后再确认会话过期、无外部依赖，最后清理专用对象。RHDP 到期前务必解除外部信任。
+
+## 2026-12-29 首次实际切换与恢复
+
+RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标为乌兰察布。此次窗口已授权异常回滚，操作机在 switch 失败后单独调用回滚 Playbook。仓库的 switch 本身没有自动回滚逻辑。
+
+| 操作 | ok / changed / failed | 结果 |
+|---|---|---|
+| preflight | 52 / 0 / 0 | 再次通过 |
+| switch | 94 / 6 / 1 | 快照保存并回读，配置和实时 Issuer 均指向 OSS，控制面收敛，JWKS 未变。正例 Pod 失败 |
+| rollback | 22 / 1 / 0 | 原字段存在性、值和实际 Issuer 已恢复，六个控制面组件健康 |
+
+三次 unreachable 均为 0。单节点重建 API Server 时实际发生短暂拒绝连接、超时和认证服务不可用。Authentication generation 经历 2 → 3 → 4。回滚后 UID、完整 spec 和 JWKS 与基线一致，实际 Issuer 为 https://kubernetes.default.svc。下次使用新目录和新快照。
+
+集群事件确认正例镜像已拉取，容器已启动。Pod 进入 Failed，未取得 probe VERIFIED。流程停止并删除正例 Pod，未运行 denied，不能判定反例通过。当前任务在 Pod Failed 时停止，未取得区分 SDK 初始化、令牌读取、换票、GetCallerIdentity 和身份断言的诊断信息。不要从 Pod 失败推断未签发临时凭据。下次切换前应增加仅输出阶段和允许列表错误码的诊断，禁止输出 Token、密钥或原始 SDK 响应。
+
+回滚后复查 /readyz、全部 ClusterOperator、ClusterVersion 的 Failing 条件及残留探针 Pod。版本控制器可能在六个组件健康后仍报告重启期间的错误。专用 probe、denied SA 和 RAM 信任保留，回滚不撤销已签发的会话。到期前执行 [退出流程](OIDC-EXIT.md)。
+
+本轮回滚任务在 13:19:14 UTC 结束。13:22:23 UTC 确认 ClusterVersion Failing=False，全部 34 个 ClusterOperator 健康，/readyz 正常，无残留探针 Pod。

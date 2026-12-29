@@ -43,4 +43,4 @@ RHDP 4.20.51，单节点 amd64，杭州 OSS。Build p1-sts-probe-21f26157afeb9dd
 image-registry.openshift-image-registry.svc:5000/ocp-oidc-p1/p1-sts-probe@sha256:36083df112020f351ec3dddda2ef848233124292924b91056f3b2222df526efc
 ```
 
-使用原版 preflight 得到 ok=52 changed=0 failed=0 unreachable=0。Authentication UID、spec、generation 2 保持不变，实际 Issuer 仍为 https://kubernetes.default.svc。未创建 probe 或 denied SA。预检不运行探针，运行时拉取、SDK 调用、Pod 到 STS 的出网及正反例换票仍需验证。
+使用原版 preflight 得到 ok=52 changed=0 failed=0 unreachable=0。Authentication UID、spec、generation 2 保持不变，实际 Issuer 仍为 https://kubernetes.default.svc。未创建 probe 或 denied SA。预检不运行探针。后续 [切换窗口](OIDC-ISSUER.md) 确认正例 Pod 拉取并启动镜像，但正例失败，STS 正反例尚未通过。
