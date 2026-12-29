@@ -7,7 +7,7 @@
 | 操作 | 执行范围 |
 |---|---|
 | plan | 只读核对目标。无须先创建 Provider |
-| preflight | 只读检查控制面、托管、CA、身份归属和已有 RAM 信任。缺少资源时失败，不补建 |
+| preflight | 只读检查控制面、托管、CA、身份归属和已有 RAM 信任。缺少托管文档或 RAM 信任时失败，允许探针 SA 尚未创建，不补建 |
 | switch | 复核 P1.7，首次切换保存恢复快照，按需创建专用 Namespace 和两个 SA，修改 Issuer，等待控制面并运行双探针。不创建云资源或发布文档 |
 | verify | 要求已有目标配置和专用 SA，检查托管、RAM、控制面和 JWKS，创建并清理两个短期 Pod |
 | rollback | 独立 Playbook，使用本地快照仅恢复 Issuer 字段并检查控制面，不访问阿里云 |
@@ -68,7 +68,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
   -e oidc_change_issuer=true
 ```
 
-首次切换前 Ansible 写入并回读 0600 快照，不覆盖旧文件。使用 resourceVersion 条件修改 serviceAccountIssuer。若发生并发冲突，停止并检查现场。目标已配置时不会再改 Issuer 或生成新基线。不要丢弃原始快照。SNO 可能短暂失去 API 连接。
+首次切换时在托管或云端写入之前，Ansible 检查路径并写入、回读 0600 快照，不覆盖已有文件。后续即使托管或 RAM 预检失败，快照也可能已保存。快照存在不能证明 Issuer 已切换。若失败后复跑，同一窗口只能复用与当前基线完全一致的快照。使用 resourceVersion 条件修改 serviceAccountIssuer。若发生并发冲突，停止并检查现场。目标已配置时不会再改 Issuer 或生成新基线。不要丢弃原始快照。SNO 可能短暂失去 API 连接。
 
 ## 3. 健康和换票验收
 
@@ -90,7 +90,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
 
 探针失败不会自动二次修改控制面。先查实际 Issuer、Operator、事件和 Pod 状态。若仅镜像或网络失败，修复后可 verify。若反例意外成功，立即按授权隔离云端角色信任并检查已有会话。若控制面长期异常、关键工作负载受影响或无法完成验收，按变更窗口决策回滚。API 不可达时使用平台恢复入口，不能依靠本 Playbook 离线修复集群。
 
-重新登录后恢复 INPUT、CLUSTER_ID 和**原窗口** SNAPSHOT 绝对路径，不要重新创建快照。回滚不依赖托管域名、RAM、STS 或探针可用。只使用正确目标的原始输入文件。核对当前集群和快照，得到单独回滚授权后执行。
+重新登录后恢复 INPUT、CLUSTER_ID 和**原窗口** SNAPSHOT 绝对路径，不要重新创建快照。回滚不依赖托管域名、RAM、STS 或探针可用。只使用正确目标的原始输入文件。切换与回滚均检查仓库外的规范路径、0700 目录、0600 普通文件、单一硬链接、文件和目录同属主及文件大小（1 至 16383 字节）。软链接、权限过宽、空文件或另一窗口的快照均不可用。保留受限的原始副本，不要把授权标记写入输入文件。核对当前集群和快照，得到单独回滚授权后执行。
 
 ```bash
 ansible-playbook -i inventory.yml playbooks/identity-oidc-rollback.yml \\

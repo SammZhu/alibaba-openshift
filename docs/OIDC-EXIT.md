@@ -1,6 +1,6 @@
 # P1.9 · RHDP 到期前撤信与退出
 
-[退出 Playbook](../ansible/playbooks/identity-oidc-exit.yml) 独立于安装、99 和 [P1.8 回滚](OIDC-ISSUER.md)。默认只读。它不会修改 Issuer、自动续租、安排定时任务或释放 RHDP。以下写操作仅供获批的退出窗口使用，当前阶段只做离线演练。
+[退出 Playbook](../ansible/playbooks/identity-oidc-exit.yml) 独立于安装、99 和 [P1.8 回滚](OIDC-ISSUER.md)。默认只读。它不会修改 Issuer、自动续租、安排定时任务或释放 RHDP。以下写操作仅供获批的退出窗口使用，删除路径仅做离线演练，实机只验证了 Route 模式的 audit 和 inventory。
 
 **首要验收是域名释放前云端信任已撤销。** 在建立信任前登记 RHDP 到期时间、时区、操作人和备份联系人。建议至少提前一天复核，短租期应在实验开始时就预留退出时间。根据最长会话、回滚和故障处理时间倒排，时间不足时先延期，不能把关停集群当作撤信。停止自动部署、发布、换票及并发写入，不要在退出期间重跑 prepare_ram、apply 或 switch。
 
@@ -56,7 +56,7 @@ CLUSTER_ID=11111111-1111-1111-1111-111111111111
 "${EX[@]}" -e oidc_exit=audit
 ```
 
-只有 role_present 和 provider_present 都为 false 才算云端退出。原本两者都在时首次预期 changed=2，只剩一个时 changed=1。复跑 revoke 应为 changed=0，均要求 failed=0、unreachable=0。若 Role 已删但 Provider 删除失败，停止后续清理，排障后重新 audit 和 revoke。不要恢复 Role 来重跑退出流程。账号不一致或无权限不能等同于资源不存在。
+只有 role_present 和 provider_present 都为 false 才算云端退出。原本两者都在时首次预期 changed=2，只剩一个时 changed=1。复跑 revoke 应为 changed=0，均要求 failed=0、unreachable=0。若 Role 已删但 Provider 删除失败，停止后续清理，排障后重新 audit 和 revoke。不要恢复 Role 来重跑退出流程。账号不一致或无权限不能等同于资源不存在。只有明确的缺失错误码才能作为资源不存在的依据。诊断信息提到缺失码、返回多个冲突码或未识别的 CLI 输出时停止，核查原始错误与 CLI 版本。
 
 ## 3. 恢复集群并等待旧会话结束
 
@@ -66,7 +66,7 @@ CLUSTER_ID=11111111-1111-1111-1111-111111111111
 
 ## 4. 清理专用对象（删除操作）
 
-重新 inventory，核对 ACCOUNT、CLUSTER_ID、托管方式和每个目标。使用支持带 DeleteOptions 请求体的 oc。仅在原集群健康、无活动探针、已停止并发写入且确认专用托管可回收时执行。
+重新 inventory，核对 ACCOUNT、CLUSTER_ID、托管方式和每个目标。使用支持带 DeleteOptions 请求体的 oc。盘点后、开始清理前会再次检查两个 RAM 名称、Authentication UID、generation、spec 和生效 Issuer。此检查不构成跨系统锁。仅在原集群健康、无活动探针、已停止并发写入且确认专用托管可回收时执行。
 
 ```bash
 "${EX[@]}" -e oidc_exit=inventory
@@ -77,8 +77,9 @@ CLUSTER_ID=11111111-1111-1111-1111-111111111111
 ```
 
 - 集群仅处理 ocp-oidc-p1 内匹配标签的残余探针 Pod、probe 和 denied SA。Route 模式另处理 p1-issuer 的 Route、Service、Deployment 和 ConfigMap。按 UID 和 resourceVersion 有条件删除。外来对象、异常引用或并发冲突需先调查。Deployment 的受控子资源由集群回收。
-- OSS 模式仅处理 ocp-UUID 下的 .well-known/openid-configuration 和 openid/v1/jwks。先对照目标 Discovery 与集群当前公钥。密钥已轮换或内容不符时停止。RAM 与 OSS 的按名操作不提供本流程的 Kubernetes 版本保护，窗口内禁止并发变更。
+- OSS 模式仅处理 ocp-UUID 下的 .well-known/openid-configuration 和 openid/v1/jwks。先对照目标 Discovery 与集群当前公钥，删除每个对象前还会重新读取其内容并与本轮盘点比较。密钥已轮换或内容不符时停止。RAM 与 OSS 的按名操作不提供本流程的 Kubernetes 版本保护，窗口内禁止并发变更。
 - 保留 Namespace、Bucket、DNS、证书、其他对象、操作机、凭据和恢复材料。不要批量删除命名空间、前缀或共用域名。输入文件和敏感材料按站点流程归档或销毁。
+- 每个对象单独删除并确认消失后才处理下一个。冲突或回读失败时停止，已完成的删除不会自动恢复。先重新 audit、inventory，核对仍存在的目标、排除并发写入后再继续。首次 changed 取决于实际残留数量。
 - 再执行相同 cleanup，要求 changed=0、failed=0、unreachable=0。最终 inventory 的云端标记均为 false，kubernetes_targets 为空，OSS 模式 keys 也为空。保存时间、账号、UUID、提交、结果和例外项，再交由 RHDP 管理员完成释放。
 
 ## 5. 离线演练

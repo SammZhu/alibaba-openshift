@@ -1,0 +1,38 @@
+---
+- name: Require an absolute snapshot path outside the repository
+  ansible.builtin.assert:
+    that:
+      - oidc_snapshot | default('') is match('^/[a-zA-Z0-9_./-]+[.]json$')
+      - not (oidc_snapshot | realpath).startswith((playbook_dir | dirname | dirname) + '/')
+      - oidc_snapshot == (oidc_snapshot | realpath)
+    fail_msg: Use a fresh absolute oidc_snapshot JSON path in a private directory and start from the live default issuer.
+
+- name: Inspect the recovery directory
+  ansible.builtin.stat:
+    path: "{{ oidc_snapshot | dirname }}"
+    follow: false
+  register: p1_recovery_dir
+
+- name: Require a private recovery directory
+  ansible.builtin.assert:
+    that:
+      - p1_recovery_dir.stat.isdir | default(false)
+      - p1_recovery_dir.stat.mode == '0700'
+
+- name: Inspect recovery file without reading an untrusted path
+  ansible.builtin.stat:
+    path: "{{ oidc_snapshot }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: recovery_file
+
+- name: Refuse unsafe recovery files
+  ansible.builtin.assert:
+    that:
+      - not require_snapshot or recovery_file.stat.exists
+      - >-
+        not recovery_file.stat.exists or
+        (recovery_file.stat.isreg | default(false) and recovery_file.stat.mode == '0600' and
+        recovery_file.stat.nlink == 1 and recovery_file.stat.uid == p1_recovery_dir.stat.uid and
+        recovery_file.stat.size > 0 and recovery_file.stat.size < 16384)

@@ -12,6 +12,13 @@ uid = '11111111-1111-1111-1111-111111111111'
 account = '1234567890123456'
 base = 'acs:ram::' + account + ':'
 issuer = root / 'issuer'
+fault = os.environ.get('EXIT_FAULT')
+def second_read(key):
+    marker = root / ('seen-' + key)
+    if marker.exists():
+        return True
+    marker.touch()
+    return False
 def option(key):
     return args[args.index(key)+1]
 def output(value):
@@ -84,6 +91,8 @@ if cmd == 'aliyun':
     if args[:3] == ['ossutil','api','delete-object']:
         assert os.environ['ACTION'] == 'cleanup' and not issuer.exists()
         assert option('--key').startswith('ocp-'+uid+'/') and option('--bucket') == 'replace-me'
+        if fault == 'conflict' and option('--key').endswith('openid-configuration'):
+            sys.exit('Conflict')
         (root/option('--key').split('/')[-1]).unlink()
         sys.exit()
     if op == 'GetCallerIdentity':
@@ -107,10 +116,12 @@ if cmd == 'aliyun':
         write(root/'role', {'Role':dict(Arn=base+'role/'+option('--RoleName'), AssumeRolePolicyDocument=trust)})
     if op in ('GetOIDCProvider','GetRole'):
         if os.environ.get('UNKNOWN_ERROR'):
-            sys.exit('AccessDenied')
+            sys.exit('ErrorCode: AccessDenied\nMessage: EntityNotExist.' + op[3:])
+        if fault == 'trust' and op == 'GetRole' and second_read('role'):
+            output({'Role': {}})
         path = root / ('role' if op == 'GetRole' else 'provider')
         if not path.exists():
-            sys.exit('EntityNotExist.' + op[3:])
+            sys.exit('\x1b[31mErrorCode: EntityNotExist.' + op[3:] + '\x1b[0m')
         if op == 'GetOIDCProvider' and os.environ.get('DRIFT_CA'):
             data = json.loads(path.read_text())
             data['OIDCProvider']['Fingerprints'] = 'c' * 40
@@ -143,6 +154,8 @@ if cmd == 'oc':
         path = root / dict(routes='Route',services='Service',deployments='Deployment',
                            configmaps='ConfigMap',serviceaccounts=name,pods=name)[kind]
         assert json.load(sys.stdin)['preconditions'] == {'uid':path.name,'resourceVersion':'rv1'}
+        if fault == 'conflict' and kind == 'pods':
+            sys.exit('Conflict')
         path.unlink()
         sys.exit()
     if args[0] == 'wait':
@@ -192,7 +205,7 @@ if cmd == 'oc':
             output({'items':[dict(metadata=dict(name=n),status=dict(conditions=conditions)) for n in args[2:args.index('-o')]]})
         if args[1].startswith('authentication'):
             spec = {'serviceAccountIssuer':current} if issuer.exists() or os.environ.get('ROUTE_TEST') else {}
-            generation = 4 if os.environ.get('STALE') else (3 if issuer.exists() else 2)
+            generation = 4 if os.environ.get('STALE') or (fault == 'auth' and second_read('auth')) else (3 if issuer.exists() else 2)
             output({'spec':spec,'metadata':{'uid':'auth-uid','resourceVersion':'1','generation':generation}})
         if args[1] == '--raw':
             if args[2] == '/readyz':

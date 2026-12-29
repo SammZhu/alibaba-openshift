@@ -11,6 +11,9 @@
       ansible.builtin.assert:
         that:
           - not ansible_check_mode and cloud_platform == 'public'
+          - oidc_exit is not defined
+          - not (aevp_read_lease | default(false) | bool) and lookup('env','AEVP_LEASE_BINDING') == ''
+          - oidc_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
           - oidc_action | default('') == 'rollback'
           - oidc_rollback_issuer | default(false) | bool
           - not (oidc_change_issuer | default(false) | bool)
@@ -19,6 +22,10 @@
           - oidc_kubeconfig is match('^/')
           - oidc_snapshot is match('^/[a-zA-Z0-9_./-]+[.]json$')
           - oidc_snapshot == (oidc_snapshot | realpath)
+    - name: Validate recovery path before reading any file
+      ansible.builtin.include_tasks: ../tasks/oidc/snapshot_guard.yml
+      vars:
+        require_snapshot: true
     - name: Load issuer recovery snapshot
       ansible.builtin.slurp:
         src: "{{ oidc_snapshot }}"
@@ -42,6 +49,7 @@
         that:
           - p1_cluster.stdout == oidc_cluster_id and baseline.cluster == oidc_cluster_id
           - baseline.uid == auth.metadata.uid and baseline.target == p1_target
+          - baseline.generation | string is match('^[1-9][0-9]*$')
           - baseline.original in ['', p1_default]
           - baseline.present is boolean and (baseline.present or baseline.original == '')
           - auth.spec.serviceAccountIssuer | default('') in [baseline.original, p1_target]

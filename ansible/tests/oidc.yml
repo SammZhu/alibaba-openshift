@@ -16,6 +16,11 @@
             dest: "{{ fixture.path }}/{{ item }}"
             mode: '0700'
           loop: [oc, aliyun, curl, openssl]
+        - name: Model an insecure snapshot in the private fixture
+          ansible.builtin.copy:
+            content: "{}"
+            dest: "{{ fixture.path }}/unsafe.json"
+            mode: '0644'
         - name: Exercise guards, setup, rerun and verify
           ansible.builtin.command:
             chdir: "{{ playbook_dir }}/.."
@@ -32,6 +37,7 @@
               - "{{ settings | combine(route_settings if route_test | default(false) | bool else {}) | combine(item.vars) | to_json }}"
           environment:
             ACTION: "{{ item.vars.oidc_exit | default(item.vars.oidc_action | default('plan')) }}"
+            EXIT_FAULT: "{{ item.exit_fault | default('') }}"
             UNKNOWN_ERROR: "{{ item.unknown_error | default('') }}"
             INTERRUPT: "{{ item.interrupt | default('') }}"
             EXIT_FIXTURE: "{{ '1' if exit_test | default(false) | bool else '' }}"
@@ -94,7 +100,12 @@
                   oidc_sessions_expired: false
                 reject: Require isolated public account
               - {vars: *cleanup, foreign_sa: '1', reject: Validate ownership}
-              - {vars: *cleanup, expect: "{{ 'changed=1' if route_test | default(false) | bool else 'changed=2' }}"}
+              - {vars: *cleanup, exit_fault: trust, reject: Refuse trust recreated during inventory}
+              - {vars: *cleanup, exit_fault: auth, reject: Reject Authentication drift}
+              - vars: *cleanup
+                exit_fault: conflict
+                reject: "{{ 'Delete only the verified Kubernetes versions' if route_test | default(false) | bool else 'Delete exact non-versioned OSS keys' }}"
+              - {vars: *cleanup, expect: "{{ 'changed=7' if route_test | default(false) | bool else 'changed=5' }}"}
               - {vars: *cleanup, expect: 'changed=0'}
             route_cases:
               - {vars: {oidc_ims_region: cn-wulanchabu}, reject: Check isolated public target}
@@ -120,10 +131,17 @@
               - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
               - {vars: {oidc_action: preflight}, degraded: '1', reject: Require healthy control plane operators}
               - {vars: {oidc_action: preflight}, expect: 'changed=0'}
+              - {vars: {oidc_action: switch, oidc_change_issuer: true, oidc_rollback_issuer: true}, reject: Check isolated public target}
+              - {vars: {oidc_action: switch, oidc_change_issuer: true, oidc_snapshot: relative.json}, reject: Require a consistent default issuer}
               - {vars: {oidc_action: switch}, reject: Require explicit issuer migration consent}
               - {vars: {oidc_action: switch, oidc_change_issuer: true}, expect: denied DENIED}
               - {vars: {oidc_action: verify}, leaf: '1', reject: Match the HTTPS CA fingerprint}
               - {vars: {oidc_action: verify}, expect: probe VERIFIED}
+              - vars:
+                  oidc_action: rollback
+                  oidc_rollback_issuer: true
+                  oidc_snapshot: "{{ fixture.path | realpath }}/unsafe.json"
+                reject: Refuse unsafe recovery files
               - {vars: {oidc_action: rollback}, reject: Require separate rollback approval}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, stale: '1', reject: Reject another cluster}
               - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}

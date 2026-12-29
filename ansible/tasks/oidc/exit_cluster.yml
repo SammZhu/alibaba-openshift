@@ -94,35 +94,42 @@
       active_issuer: "{{ (active.stdout | from_json).issuer }}"
       hosting: "{{ p1_hosting }}"
 
+- name: Recheck cloud and cluster guards after inventory
+  when: phase == 'cleanup'
+  block:
+    - name: Refuse trust recreated during inventory
+      ansible.builtin.command:
+        argv: "{{ ['aliyun'] + item.read + item.flags + p1_profile }}"
+      loop: "{{ targets }}"
+      register: recheck
+      changed_when: false
+      failed_when: not (recheck | p1_missing(item.missing))
+
+    - name: Reject Authentication drift during inventory
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+      changed_when: false
+      register: latest
+      failed_when: >-
+        latest.rc != 0 or (latest.stdout | from_json).metadata.uid != (configured.stdout | from_json).metadata.uid or
+        (latest.stdout | from_json).metadata.generation != (configured.stdout | from_json).metadata.generation or
+        (latest.stdout | from_json).spec != (configured.stdout | from_json).spec
+
+    - name: Recheck active issuer immediately before retirement
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+      changed_when: false
+      register: live
+      failed_when: live.rc != 0 or (live.stdout | from_json).issuer != 'https://kubernetes.default.svc'
+
 - name: Validate and retire dedicated OSS documents
   ansible.builtin.include_tasks: exit_oss.yml
   when: p1_hosting == 'oss'
 
-- name: Delete only the verified Kubernetes versions
-  ansible.builtin.command:
-    argv: "{{ p1_oc + ['delete', '--raw=' + item.uri, '-f', '-'] }}"
-    stdin: "{{ options | to_json }}"
-  vars:
-    options:
-      apiVersion: v1
-      kind: DeleteOptions
-      preconditions:
-        uid: "{{ item.uid }}"
-        resourceVersion: "{{ item.resourceVersion }}"
-      propagationPolicy: Foreground
-  changed_when: true
-  no_log: true
+- name: Retire each object and stop on the first conflict
+  ansible.builtin.include_tasks: exit_object.yml
   loop: "{{ removal }}"
-  when: phase == 'cleanup'
-
-- name: Confirm each Kubernetes object disappeared
-  ansible.builtin.command:
-    argv: "{{ p1_oc + ['-n', p1_ns, 'get', item.kind, item.name, '--ignore-not-found', '-o', 'name'] }}"
-  register: remaining
-  changed_when: false
-  failed_when: remaining.rc != 0 or remaining.stdout | length > 0
-  until: remaining is succeeded
-  retries: 30
-  delay: 3
-  loop: "{{ removal }}"
+  loop_control:
+    loop_var: victim
+    label: "{{ victim.kind }}/{{ victim.name }}"
   when: phase == 'cleanup'

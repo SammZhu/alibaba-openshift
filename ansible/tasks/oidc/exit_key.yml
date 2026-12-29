@@ -1,0 +1,23 @@
+---
+- name: Refuse an OSS key changed since inventory
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'cat', 'oss://' + oidc_bucket + '/' + p1_name + '/' + doc.item, '--region', oidc_region] + p1_profile }}"
+  register: fresh
+  no_log: true
+  changed_when: false
+  failed_when: fresh.rc != 0 or fresh.stdout != doc.stdout
+
+- name: Delete exact non-versioned OSS keys only
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'ossutil', 'api', 'delete-object', '--bucket', oidc_bucket, '--key',
+          p1_name + '/' + doc.item, '--region', oidc_region] + p1_profile }}
+  changed_when: true
+
+- name: Verify absence before processing another key
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'cat', 'oss://' + oidc_bucket + '/' + p1_name + '/' + doc.item, '--region', oidc_region] + p1_profile }}"
+  register: reread
+  changed_when: false
+  no_log: true
+  failed_when: not (reread | p1_missing('NoSuchKey'))

@@ -14,7 +14,7 @@
       missing: EntityNotExist.Role
   register: p1_inventory
   changed_when: false
-  failed_when: p1_inventory.rc != 0 and (p1_mode not in ['prepare_ram', 'apply'] or item.missing not in p1_inventory.stdout + p1_inventory.stderr)
+  failed_when: p1_inventory.rc != 0 and (p1_mode not in ['prepare_ram', 'apply'] or not (p1_inventory | p1_missing(item.missing)))
 
 - name: Reject orphaned role before creating its trusted provider
   ansible.builtin.assert:

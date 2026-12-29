@@ -84,7 +84,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
   -e "oidc_snapshot=$SNAPSHOT" -e oidc_change_issuer=true
 ```
 
-首次 apply 检查控制面和名称归属，发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、保存快照、创建专用 SA、变更 Issuer、检查控制面和公钥、运行双探针。部分失败时先核对现场。若 Issuer 已切换，保留原快照并用 verify 复验。不要并发变更密钥或角色。
+首次 apply 检查控制面和名称归属，保存并回读恢复快照、发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、创建专用 SA、变更 Issuer、检查控制面和公钥、运行双探针。部分失败时先核对现场。若 Issuer 已切换，保留原快照并用 verify 复验。不要并发变更密钥或角色。
 
 ## 4. 验收和退出
 

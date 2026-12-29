@@ -18,7 +18,7 @@
     argv: "{{ ['aliyun'] + entry.item.read + entry.item.flags + p1_profile }}"
   register: gone
   changed_when: false
-  failed_when: gone.rc == 0 or entry.item.missing not in gone.stdout + gone.stderr
+  failed_when: not (gone | p1_missing(entry.item.missing))
   until: gone is succeeded
   retries: 5
   delay: 2

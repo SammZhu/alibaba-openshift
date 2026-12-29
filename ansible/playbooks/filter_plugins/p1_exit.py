@@ -10,6 +10,18 @@ def require(ok, message):
         raise AnsibleFilterError(message)
 
 
+def missing(result, code):
+    """Require an explicit CLI error code, never a substring of a diagnostic."""
+    text = result.get("stderr", "") + "\n" + result.get("stdout", "")
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text).strip()
+    if result.get("rc", 0) == 0:
+        return False
+    if text == code:
+        return True
+    codes = re.findall(r"(?im)^\s*(?:ErrorCode|Error Code|Code)\s*:\s*([\w.-]+)\s*$", text)
+    return codes == [code]
+
+
 def removal_set(results, pods, namespace, cluster, issuer, image):
     label = "oidc-p1-cluster"
     app = "p1-issuer"
@@ -41,6 +53,8 @@ def removal_set(results, pods, namespace, cluster, issuer, image):
                 meta.get("labels", {}).get(label) == cluster and
                 not meta.get("ownerReferences") and not meta.get("deletionTimestamp"),
                 "Refuse foreign or terminating " + kind + "/" + name)
+        require(all(isinstance(meta.get(k), str) and meta[k] for k in ("uid", "resourceVersion")),
+                "Missing Kubernetes delete preconditions")
         spec = obj.get("spec", {})
         if kind == "Route":
             require(spec["host"] == issuer.split("/")[2] and spec["to"]["name"] == app and
@@ -66,4 +80,4 @@ def removal_set(results, pods, namespace, cluster, issuer, image):
 
 class FilterModule:
     def filters(self):
-        return {"p1_removal_set": removal_set}
+        return {"p1_removal_set": removal_set, "p1_missing": missing}

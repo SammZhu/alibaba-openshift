@@ -11,6 +11,8 @@
       ansible.builtin.assert:
         that:
           - not ansible_check_mode
+          - oidc_exit is not defined and not (oidc_rollback_issuer | default(false) | bool)
+          - p1_mode == oidc_action | default('plan')
           - p1_hosting in ['oss', 'openshift_route']
           - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram', 'preflight', 'switch'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
           - p1_mode in ['apply', 'switch'] or not (oidc_change_issuer | default(false) | bool)
@@ -138,6 +140,14 @@
       loop_control:
         loop_var: target
       when: p1_mode in ['prepare_ram', 'apply', 'preflight', 'switch', 'verify']
+    - name: Check the recovery path before any resource writes
+      ansible.builtin.include_tasks: ../tasks/oidc/snapshot_guard.yml
+      vars:
+        require_snapshot: false
+      when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
+    - name: Persist the rollback baseline before switching
+      ansible.builtin.include_tasks: ../tasks/oidc/snapshot.yml
+      when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
     - name: Prepare and validate hosting
       when: p1_mode != 'plan'
       block:
@@ -179,9 +189,6 @@
               - (p1_after_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_current
               - (p1_after_discovery.stdout | from_json).issuer == (p1_active.stdout | from_json).issuer
             success_msg: RAM trust verified, zero attached policies, Issuer unchanged
-    - name: Persist the rollback baseline before switching
-      ansible.builtin.include_tasks: ../tasks/oidc/snapshot.yml
-      when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
     - name: Reserve identities before changing the issuer
       ansible.builtin.include_tasks: ../tasks/oidc/subjects.yml
       when: p1_mode in ['apply', 'switch']

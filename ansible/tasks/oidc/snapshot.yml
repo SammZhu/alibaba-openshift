@@ -1,25 +1,4 @@
 ---
-- name: Require an absolute snapshot path outside the repository
-  ansible.builtin.assert:
-    that:
-      - oidc_snapshot | default('') is match('^/[a-zA-Z0-9_./-]+[.]json$')
-      - not (oidc_snapshot | realpath).startswith((playbook_dir | dirname | dirname) + '/')
-      - oidc_snapshot == (oidc_snapshot | realpath)
-      - (p1_active.stdout | from_json).issuer == 'https://kubernetes.default.svc'
-    fail_msg: Use a fresh absolute oidc_snapshot JSON path in a private directory and start from the live default issuer.
-
-- name: Inspect the recovery directory
-  ansible.builtin.stat:
-    path: "{{ oidc_snapshot | dirname }}"
-    follow: false
-  register: p1_recovery_dir
-
-- name: Require a private recovery directory
-  ansible.builtin.assert:
-    that:
-      - p1_recovery_dir.stat.isdir | default(false)
-      - p1_recovery_dir.stat.mode == '0700'
-
 - name: Record the reviewed baseline
   ansible.builtin.set_fact:
     p1_baseline:
@@ -36,6 +15,11 @@
     dest: "{{ oidc_snapshot }}"
     force: false
     mode: '0600'
+
+- name: Validate the saved snapshot permissions
+  ansible.builtin.include_tasks: snapshot_guard.yml
+  vars:
+    require_snapshot: true
 
 - name: Read back the local recovery snapshot
   ansible.builtin.slurp:
