@@ -1,0 +1,27 @@
+# 原生安装、维护与凭据选择
+
+按 [QUICKSTART](../QUICKSTART.md) 在操作机准备工具、inventory、group_vars/all.yml 和安装输入。从仓库根目录进入 ansible。下面四个命令分别用于预检、安装、安装后配置和已登记集群的安全审计。请按阶段选择，安装会变更资源。
+
+```bash
+cd ansible
+ansible-playbook -i inventory.yml playbooks/00-preflight.yml
+ansible-playbook -i inventory.yml playbooks/site.yml
+ansible-playbook -i inventory.yml playbooks/site-post.yml
+ansible-playbook -i inventory.yml playbooks/platform-security-audit.yml
+```
+
+无需 Portal、OpenBao、作业套接字或平台 EE。保留仓库内的 tasks 和 filter_plugins。离线 platform-pilot.yml 是审查工具，需要单独的计划输入。
+
+- 公有云操作机使用支持 `aliyun oss ls --profile NAME` 的阿里云 CLI。先在本机配置命名 Profile，再将 aliyun_profile 设为同名。使用测试桶核对读权限。旧版 CLI 若拒绝该选项，请先升级，不要切换默认账号绕过。不要在仓库内保存凭据。
+- 操作机的原生 aliyun oss 命令显式选择 Profile。自定义客户端自行负责身份选择。Apsara 沿用其环境和客户端。远端镜像机沿用实例角色。CCM 等需要直接读取密钥的组件仍有各自前提，不能由 OSS 测试推断其支持所有临时身份。
+- AEVP 可选调用沿用原 Playbook。受限读取只用于乌兰察布 00 预检，需作业绑定和显式启用或现有 EE 私有套接字。02、10 拒绝受限读授权。不要向其他阶段传递受限读身份。不要在已经绑定的作业中切回本地身份。详见[离线凭据测试](STS-OFFLINE.md)。
+
+## 隔离回归
+
+仓库根目录使用 ansible-core 2.18、Git、jq 和 curl。测试只导出 Git 索引文件，开发时先暂存待测改动。
+
+```bash
+env -i PATH="$PATH" HOME="$(mktemp -d)" ansible-playbook -i localhost, ansible/tests/native.yml
+```
+
+门禁逐个列出默认任务，实际运行模拟 Agent 预检、Worker 峰值检查和凭据选择正反例。不会执行完整云安装、资源删除或真实集群维护。业务入口的具体输入见 [Ansible 指南](../ansible/README.md)。

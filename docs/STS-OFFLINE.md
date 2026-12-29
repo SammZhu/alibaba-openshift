@@ -11,7 +11,7 @@ podman wait aevp-upstream-soak2
 
 预检和导入阶段均有 offline-lease 标签，容器只运行专用验证任务。每约 15 秒调用实际 CLI 的 ECS DescribeRegions 和 OSS ls，检查两种协议携带的合成身份与令牌。TLS 服务只绑定回环，容器无外部网络。定时签发由本地模拟，90 秒寿命，剩余 20 秒前后触发换证。间隔超过 45 秒即判失败。未验证云端 STS、上传或完整集群安装。禁止把模拟服务当作真实凭据源。
 
-读适配器约定作业专用 Unix 套接字 /run/aevp-job/sts.sock。请求按行发送 operation 与 binding，回复必须匹配并提供 AccessKeyId、AccessKeySecret、SecurityToken、expires_epoch。只支持乌兰察布白名单读取，单次命令最长 15 秒，按次取用，不重放写操作。实际代理需独立校验执行身份、授权、区域及资源范围。当前没有部署真实签发服务。启用 aevp_read_lease 或提供 AEVP_LEASE_BINDING 时仅允许预检，导入及 Worker 镜像写阶段拒绝；默认上游独立模式保留原配置。临时环境变量仍可被同一特权域观察。
+读适配器约定作业专用 Unix 套接字 /run/aevp-job/sts.sock。请求按行发送 operation 与 binding，回复必须匹配并提供 AccessKeyId、AccessKeySecret、SecurityToken、expires_epoch。只支持乌兰察布白名单读取，单次命令最长 15 秒，按次取用，不重放写操作。实际代理需独立校验执行身份、授权、区域及资源范围。当前没有部署真实签发服务。受限预检要求有效 AEVP_LEASE_BINDING，并显式启用 aevp_read_lease 或由现有 EE 提供私有套接字。单独残留绑定会拒绝执行，导入及 Worker 镜像写阶段拒绝；默认上游独立模式保留原配置。临时环境变量仍可被同一特权域观察。
 
 <a id="oss-resume"></a>
 ## OpenBao 与 OSS 断点续传联合演练

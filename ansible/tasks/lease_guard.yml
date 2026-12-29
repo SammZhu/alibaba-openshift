@@ -3,11 +3,15 @@
   block:
     - ansible.builtin.assert:
         that:
+          # Explicit opt-in or the existing EE's private socket. An exported
+          # binding alone must neither redirect native commands nor fall back.
+          - aevp_read_lease | default('/run/aevp-job/sts.sock' is exists) | bool
           - cloud_platform | default('public') == 'public'
           - region == 'cn-wulanchabu'
           - cloud_env | default({}) | length == 0
           - lookup('env','AEVP_LEASE_BINDING') is match('^[0-9a-f]{64}$')
-          - "'00-preflight' in ansible_play_name or ansible_play_name == 'Preflight checks'"
+          - ansible_play_name == 'Preflight checks'
+        fail_msg: Scoped credentials require a bound public read preflight. Use a clean shell for standalone runs.
     - ansible.builtin.set_fact:
         cloud_cli: /opt/lease/credential_cli.py
         oss_cli: /opt/lease/credential_cli.py oss

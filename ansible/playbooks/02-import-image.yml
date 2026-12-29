@@ -5,7 +5,6 @@
   gather_facts: false
   # apsara: dispatch {{ cloud_cli }}/{{ oss_cli }} calls + supply AK/SK (public: no-op).
   environment: "{{ cloud_env | default({}) }}"
-  # ossutil (used by `aliyun oss`) does NOT support --profile.
   # Both commands use the selected credential provider.
   # _oss_endpoint is resolved by tasks/oss_endpoint.yml below — internal
   # when running inside aliyun ECS, public otherwise.  Saves ~¥150-200/mo.
@@ -31,7 +30,7 @@
   # ossutil requires --flag=value form; space-separated (-i VALUE) is not supported.
     - name: Check OSS bucket
       ansible.builtin.command:
-        argv: "{{ oss_cli_argv + _a }}"
+        argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
       vars:
         _a:
           - ls
@@ -44,7 +43,7 @@
 
     - name: Create OSS bucket if missing
       ansible.builtin.command:
-        argv: "{{ oss_cli_argv + _a }}"
+        argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
       vars:
         _a:
           - mb
@@ -125,7 +124,7 @@
         rc_retries: 3
         rc_delay: 15
         _oss_rest: [cp, "{{ iso_path }}", "oss://{{ oss_bucket }}/{{ _import_key }}", "--endpoint={{ _oss_endpoint }}", -f]
-        rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+        rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
       when: ecs_image_id | length == 0
 
     - name: Submit ImportImage when needed
@@ -227,7 +226,7 @@
     # Local copy at iso_path is retained; OSS object only existed to feed ImportImage.
     - name: Delete ISO from OSS (image imported; local copy retained)
       ansible.builtin.command:
-        argv: "{{ oss_cli_argv + _a }}"
+        argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
       vars:
         _a:
           - rm

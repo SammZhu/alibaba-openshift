@@ -6,7 +6,7 @@
 #
 # Caller must define:
 #   - _oss_endpoint  (e.g. "oss-cn-wulanchabu.aliyuncs.com")
-#   - _oss_ak / _oss_sk
+#   - oss_cli_argv / aliyun_profile
 #
 # Idempotency: each OSS object existence is checked before download/upload.
 - name: Mirror — auto-discover latest mirror-registry version (or honor override)
@@ -38,7 +38,7 @@
 
 - name: Mirror — check whether installer already in OSS (idempotency)
   ansible.builtin.command:
-    argv: "{{ oss_cli_argv + _a }}"
+    argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   vars:
     _a:
       - stat
@@ -72,7 +72,7 @@
       - "--part-size=104857600"
       - "--parallel=10"
       - "--force"
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   when: _mr_oss_stat.rc != 0
 
 - name: Mirror — write local version-marker file
@@ -91,7 +91,7 @@
       - "oss://{{ oss_bucket }}/mirror-tarballs/mirror-registry-version.txt"
       - "--endpoint={{ _oss_endpoint }}"
       - "--force"
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
 
 # ── Also stage the OpenShift patch version marker ─────────────────────────────
 # Cloud-init constructs the versioned URL for oc + oc-mirror download.  The
@@ -154,7 +154,7 @@
       - "oss://{{ oss_bucket }}/mirror-tarballs/openshift-patch-version.txt"
       - "--endpoint={{ _oss_endpoint }}"
       - "--force"
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
 
 - name: Mirror — report staged artefacts
   ansible.builtin.debug:

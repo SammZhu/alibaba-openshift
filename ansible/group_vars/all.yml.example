@@ -32,7 +32,7 @@ zone:                cn-wulanchabu-a
 zone2:               cn-wulanchabu-b
 zone3:               cn-wulanchabu-c   # Agent-based multi-AZ control plane (master-3); leave for AI/single-AZ
 oss_bucket:          openshift-iso-samzhu-test   # must be globally unique
-aliyun_profile:      openshift-test              # aliyun-cli profile
+aliyun_profile:      openshift-test              # named CLI profile for cloud APIs and local aliyun oss
 
 # ── Cloud platform dispatch (public Aliyun Cloud vs Apsara Stack private cloud) ─
 # Public cloud (default): call sites invoke `aliyun` directly — byte-for-byte
@@ -45,7 +45,7 @@ cloud_cli:           aliyun     # apsara -> <repo>/scripts/apsara/cloudcli
 # OSS is the data plane (not RPC) — dispatched separately from cloud_cli.
 oss_cli:             "aliyun oss"   # apsara -> <repo>/scripts/apsara/apsara-oss/apsara-oss
 # List form of oss_cli for `command: argv:` tasks (aliyun oss is two tokens; the
-# apsara-oss path is one).  Use as: argv: "{{ oss_cli_argv + ['cp', src, dst] }}"
+# apsara-oss path is one).  Use operator_oss for local argv. Keep remote roles separate.
 oss_cli_argv:        "{{ oss_cli.split() }}"
 cloud_env:           {}         # apsara -> { CLOUD_PLATFORM: apsara, AK: .., SK: ..,
                                 #   REGION: cn-wulan-ste3-d01, APSARA_PROXY: http://..:3128,

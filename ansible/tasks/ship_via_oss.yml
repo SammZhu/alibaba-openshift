@@ -22,17 +22,6 @@
     _ship_int_endpoint: "{{ _oss_int_endpoint }}"
     _ship_mirror_role: "{{ cluster_name }}-mirror-role"
 
-- name: "ship_via_oss [{{ ship_object }}] — resolve operator OSS AK/SK"
-  ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
-
-- name: "ship_via_oss [{{ ship_object }}] — set AK/SK facts"
-  ansible.builtin.set_fact:
-    _ship_ak: "{{ _ak }}"
-    _ship_sk: "{{ _sk }}"
-  no_log: true
-
-# run_cli: no_log (AK/SK in argv) + retries + surfaces the OSS error (stderr, no
-# secrets) on final failure — instead of an opaque "non-zero return code".
 - name: "ship_via_oss [{{ ship_object }}] — operator uploads to OSS (public endpoint)"
   ansible.builtin.include_tasks: ../tasks/run_cli.yml
   vars:
@@ -46,7 +35,7 @@
       - -f
       - "--region={{ region }}"
       - "--endpoint={{ _ship_pub_endpoint }}"
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
 
 # 2026-09-14:08a 在这一步失败,stderr 只有 `ssh: Could not resolve hostname :` ——
 # root@ 后面什么都没有。ssh 对空主机名的说法完全不指向是哪个变量塌了,而这条任务
@@ -75,7 +64,7 @@
 
 - name: "ship_via_oss [{{ ship_object }}] — delete the OSS transit object"
   ansible.builtin.command:
-    argv: "{{ oss_cli_argv + _a }}"
+    argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   vars:
     _a:
       - rm

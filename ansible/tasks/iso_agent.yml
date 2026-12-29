@@ -678,10 +678,6 @@
 # identity, and ImportImage then fails NoSetRoletoECSServiceAcount (the ECS import
 # service can't read an object owned by another identity).  The ISO is local
 # (container build wrote it to install_dir).
-- name: ABI — resolve OSS AK/SK (container build, operator host)
-  ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
-  when: _agent_build_container | default(false)
-
 - name: ABI — upload agent ISO to OSS from the operator host (container build)
   when: not ecs_image_id and _agent_build_container | default(false)
   ansible.builtin.include_tasks: ../tasks/run_cli.yml
@@ -695,7 +691,7 @@
       - "oss://{{ oss_bucket }}/{{ _import_key }}"
       - "--endpoint={{ _oss_pub_endpoint }}"
       - -f
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   no_log: true
 
 # Air-gap: serve the minimal ISO's rootfs from an in-VPC HTTP server on the
@@ -838,7 +834,7 @@
 
 - name: ABI — remove the operator upload using the same credentials
   ansible.builtin.command:
-    argv: "{{ oss_cli_argv + _a }}"
+    argv: "{{ oss_cli_argv | operator_oss(_a, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   vars:
     _a: [rm, "oss://{{ oss_bucket }}/{{ _import_key }}", "--endpoint={{ _oss_pub_endpoint }}", -f]
   changed_when: true

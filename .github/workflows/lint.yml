@@ -21,6 +21,22 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  native-playbooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
+      - name: Run native installer and credential isolation gate
+        run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ansible-playbook -i localhost, ansible/tests/native.yml
+
   security-boundaries:
     strategy:
       fail-fast: false

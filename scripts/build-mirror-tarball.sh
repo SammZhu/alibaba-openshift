@@ -657,23 +657,12 @@ EOF
 TARBALL_SIZE=$(du -h "$TARBALL_PATH" | cut -f1)
 echo "Tarball: $TARBALL_PATH ($TARBALL_SIZE)"
 
-# ── AK/SK: prefer env (Apsara — apsara-oss can't read ~/.aliyun/config.json),
-#    else the aliyun CLI config profile (public cloud). ─────────────────────────
-# Credentials, in order: environment, then APSARA_CREDS_FILE, then the aliyun
-# CLI profile.  The file exists because ansible puts every `environment:` value
-# on the command line of the outer `/bin/sh -c` — measured 2026-09-20 on ste2,
-# AK and SK were readable in `ps` by any user on the box for the whole ~26
-# minutes this script runs.  Same KEY=VALUE file apsara-rpc/apsara-oss read.
-if [[ -z "${AK:-}" || -z "${SK:-}" ]] \
-   && [[ -n "${APSARA_CREDS_FILE:-}" && -r "${APSARA_CREDS_FILE}" ]]; then
-  set -a; . "${APSARA_CREDS_FILE}"; set +a
+# The native CLI resolves the selected profile, including temporary credentials.
+# apsara-oss consumes its existing environment or protected credentials file.
+oss_auth=()
+if [[ "$OSS_CLI" == "aliyun oss" ]]; then
+  oss_auth=(--profile "${ALIYUN_PROFILE:-openshift-test}")
 fi
-
-if [[ -z "${AK:-}" || -z "${SK:-}" ]]; then
-  PROFILE="${ALIYUN_PROFILE:-openshift-test}"
-  read -r AK SK < <(jq -r ".profiles[] | select(.name==\"$PROFILE\") | .access_key_id + \" \" + .access_key_secret" ~/.aliyun/config.json)
-fi
-[[ -n "$AK" && -n "$SK" ]] || { echo "ERROR: could not read AK/SK for profile '$PROFILE'"; exit 1; }
 
 # ── Upload to OSS ─────────────────────────────────────────────────────────────
 # Ensure the bucket exists.  Apsara: apsara-oss CANNOT create buckets (the gateway
@@ -683,11 +672,11 @@ fi
 # BucketAlreadyExists as success (the bucket exists) rather than aborting.
 echo "[5/6] Ensuring OSS bucket exists..."
 if $OSS_CLI ls "oss://${OSS_BUCKET}/" \
-     --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" >/dev/null 2>&1; then
+     --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" >/dev/null 2>&1; then
   echo "    ✓ bucket ${OSS_BUCKET} is accessible."
 else
   _mb_out="$($OSS_CLI mb "oss://${OSS_BUCKET}" \
-      --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" 2>&1 || true)"
+      --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" 2>&1 || true)"
   if echo "$_mb_out" | grep -qi 'BucketAlreadyExist'; then
     echo "    ✓ bucket ${OSS_BUCKET} already exists — continuing (upload confirms access)."
   elif echo "$_mb_out" | grep -qiE 'error|denied|exception|StatusCode'; then
@@ -701,11 +690,11 @@ fi
 
 echo "[6/6] Uploading tarball + checksum to OSS (this will take a while)..."
 $OSS_CLI cp "$TARBALL_PATH" "oss://${OSS_BUCKET}/${OSS_OBJECT}" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --part-size=104857600 --parallel=10 --force
 
 $OSS_CLI cp "${TARBALL_PATH}.sha256" "oss://${OSS_BUCKET}/${OSS_OBJECT}.sha256" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --force
 
 # Upload imageset-config.yaml as a sibling object next to the tarball.
@@ -715,12 +704,12 @@ $OSS_CLI cp "${TARBALL_PATH}.sha256" "oss://${OSS_BUCKET}/${OSS_OBJECT}.sha256" 
 # etc.) without re-shipping the 22 GB tarball.
 echo "[6b/8] Uploading imageset-config.yaml as OSS sibling..."
 $OSS_CLI cp "imageset-config.yaml" "oss://${OSS_BUCKET}/${OSS_OBJECT}.imageset-config.yaml" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --force
 
 echo "[6c/8] Uploading tag-mapping.tsv (commit-tag → digest aliases) as OSS sibling..."
 $OSS_CLI cp "$TAG_MAPPING" "oss://${OSS_BUCKET}/${OSS_OBJECT}.tag-mapping.tsv" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --force
 
 # ── Generate + upload expected-images.txt ────────────────────────────────────
@@ -741,7 +730,7 @@ EXPECTED_LIST="$WORK_DIR/expected-images.txt"
 } | sort -u > "$EXPECTED_LIST"
 echo "    → $(wc -l < "$EXPECTED_LIST") images expected in mirror"
 $OSS_CLI cp "$EXPECTED_LIST" "oss://${OSS_BUCKET}/${OSS_PREFIX}/${CLUSTER_NAME}-${OPENSHIFT_VERSION}-expected-images.txt" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --force
 
 # ── Also fetch + upload mirror-registry installer to OSS ─────────────────────
@@ -770,14 +759,14 @@ ls -lh "$MR_TARBALL"
 
 echo "[8/8] Uploading mirror-registry installer to OSS..."
 $OSS_CLI cp "$MR_TARBALL" "oss://${OSS_BUCKET}/${OSS_PREFIX}/mirror-registry-${MR_VERSION}.tar.gz" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --part-size=104857600 --parallel=10 --force
 
 # Mark the "current" version so cloud-init can find it without knowing the version
 echo -n "$MR_VERSION" > "$WORK_DIR/mirror-registry-version.txt"
 $OSS_CLI cp "$WORK_DIR/mirror-registry-version.txt" \
     "oss://${OSS_BUCKET}/${OSS_PREFIX}/mirror-registry-version.txt" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" --force
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" --force
 
 # OpenShift patch version marker — 04 reads this to fetch the matching oc-mirror
 # from mirror.openshift.com.  Normally staged by ansible's mirror_stage_artefacts
@@ -786,7 +775,7 @@ $OSS_CLI cp "$WORK_DIR/mirror-registry-version.txt" \
 echo -n "$OPENSHIFT_PATCH_VERSION" > "$WORK_DIR/openshift-patch-version.txt"
 $OSS_CLI cp "$WORK_DIR/openshift-patch-version.txt" \
     "oss://${OSS_BUCKET}/${OSS_PREFIX}/openshift-patch-version.txt" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" --force
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" --force
 
 # Stage oc-mirror in OSS too: 04 installs it on the mirror ECS, which reaches
 # mirror.openshift.com only at ~20 KB/s on Apsara — pull it from internal OSS
@@ -803,11 +792,11 @@ if [[ ! -s "$OCM_TGZ" ]]; then
 fi
 $OSS_CLI cp "$OCM_TGZ" \
     "oss://${OSS_BUCKET}/${OSS_PREFIX}/oc-mirror-${OPENSHIFT_PATCH_VERSION}.tar.gz" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" --force
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" --force
 
 # Publish the cache metadata only after all companion uploads succeed.
 $OSS_CLI cp "${TARBALL_PATH}.buildinfo" "oss://${OSS_BUCKET}/${OSS_OBJECT}.buildinfo" \
-    --endpoint="$OSS_ENDPOINT" --access-key-id="$AK" --access-key-secret="$SK" \
+    --endpoint="$OSS_ENDPOINT" "${oss_auth[@]}" \
     --force
 
 cat <<EOF

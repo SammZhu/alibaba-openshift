@@ -102,17 +102,6 @@
       tag-mapping.tsv:
       {{ _tag_mapping_preview.stdout }}
 
-- name: Resolve OSS AK/SK (cloud_env on apsara, aliyun config on public)
-  ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
-
-- name: Set OSS facts
-  ansible.builtin.set_fact:
-    _rtm_oss_ak: "{{ _ak }}"
-    _rtm_oss_sk: "{{ _sk }}"
-  no_log: true
-
-# run_cli: no_log (the previous task had AK/SK in argv WITHOUT no_log — a leak on
-# failure) + retries + surfaces the OSS error.
 - name: Upload tag-mapping.tsv to OSS (sibling of tarball)
   ansible.builtin.include_tasks: ../tasks/run_cli.yml
   vars:
@@ -125,5 +114,5 @@
       - "oss://{{ oss_bucket }}/{{ mirror_oss_object }}.tag-mapping.tsv"
       - "--endpoint={{ _oss_pub_endpoint }}"
       - -f
-    rc_argv: "{{ oss_cli_argv + _oss_rest }}"
+    rc_argv: "{{ oss_cli_argv | operator_oss(_oss_rest, cloud_platform | default('public'), aliyun_profile | default('')) }}"
   no_log: true
