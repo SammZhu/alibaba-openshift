@@ -40,7 +40,7 @@
                     audience: sts.aliyuncs.com
                     expirationSeconds: 3600
                     path: token
-    ns_oc: "{{ p1_oc + ['-n', p1_ns] }}"
+    ns_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}", -n, "{{ p1_ns }}"]
   block:
     - name: Create a unique Pod with no static cloud credentials
       ansible.builtin.command:
