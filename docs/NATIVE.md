@@ -49,3 +49,5 @@ env -i ANSIBLE_REMOTE_TEMP="$(mktemp -d)" PATH="$PATH" HOME="$(mktemp -d)" ansib
 ```
 
 门禁逐个列出默认任务，实际运行模拟 Agent 预检、Worker 峰值检查和凭据选择正反例。不会执行完整云安装、资源删除或真实集群维护。业务入口的具体输入见 [Ansible 指南](../ansible/README.md)。
+
+STS 安装时还会核对组件 Profile 与源 Profile 的 AccessKey ID。使用不同名称重复配置同一 AK 会被拒绝。请独立核对两者所属的 RAM 用户，两个不同 AK 也可能属于同一用户。

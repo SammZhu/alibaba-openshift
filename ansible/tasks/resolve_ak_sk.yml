@@ -31,11 +31,23 @@
       - --arg
       - profile
       - "{{ component_ak_profile | default(aliyun_profile, true) }}"
+      - --arg
+      - installer
+      - "{{ aliyun_profile }}"
+      - --arg
+      - role
+      - "{{ installer_role_arn | default('') }}"
       - >-
+        [.profiles[] | select(.name == $installer)] as $source |
         [.profiles[] | select(.name == $profile)] |
         select(length == 1) | .[0] |
         select(.mode == "AK" and (.sts_token // "") == "") |
         select((.access_key_id // "") != "" and (.access_key_secret // "") != "") |
+        select($role == "" or
+          (($source | length) == 1 and
+           $source[0].mode == "RamRoleArn" and
+           ($source[0].access_key_id // "") != "" and
+           $source[0].access_key_id != .access_key_id)) |
         .access_key_id + " " + .access_key_secret
       - "{{ lookup('env', 'HOME') }}/.aliyun/config.json"
   register: _aksk_raw
