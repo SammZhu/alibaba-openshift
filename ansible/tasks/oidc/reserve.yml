@@ -10,8 +10,10 @@
 - name: Fail on name collision or missing objects during verification
   ansible.builtin.assert:
     that: >-
-      (not p1_reserved.stdout and (p1_mode in ['apply', 'publish'] or
-      (p1_inspect_only | default(false) and p1_mode == 'prepare_ram'))) or
+      (not p1_reserved.stdout and
+      (target.kind != 'Namespace' or p1_hosting == 'oss' or p1_mode in ['apply', 'publish']) and
+      (p1_mode in ['apply', 'publish', 'switch'] or
+      (p1_inspect_only | default(false) and p1_mode in ['prepare_ram', 'preflight']))) or
       (p1_reserved.stdout and
       (p1_reserved.stdout | from_json).metadata.deletionTimestamp is not defined and
       ((p1_reserved.stdout | from_json).metadata.labels | default({})).get('oidc-p1-cluster') == oidc_cluster_id)
@@ -30,4 +32,4 @@
         labels:
           oidc-p1-cluster: "{{ oidc_cluster_id }}"
   changed_when: true
-  when: not (p1_inspect_only | default(false)) and p1_mode in ['apply', 'publish'] and not p1_reserved.stdout
+  when: not (p1_inspect_only | default(false)) and p1_mode in ['apply', 'publish', 'switch'] and not p1_reserved.stdout

@@ -43,6 +43,16 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(api.call_args.args[0].action, 'GetCallerIdentity')
 
     @patch.object(probe.Client, 'do_rpcrequest')
+    @patch.object(probe.Client, 'call_api')
+    def test_wrong_session_is_not_verified(self, api, rpc):
+        rpc.return_value = {'body': {'Credentials': {
+            'AccessKeyId': 'fake', 'AccessKeySecret': 'fake', 'SecurityToken': 'fake'}}}
+        api.return_value = {'body': {'AccountId': '123', 'IdentityType': 'AssumedRoleUser',
+                                     'Arn': 'acs:sts::123:assumed-role/lab/other'}}
+        with self.assertRaises(ValueError):
+            probe.probe()
+
+    @patch.object(probe.Client, 'do_rpcrequest')
     def test_negative_requires_denial(self, rpc):
         os.environ['PROBE_SA'] = 'denied'
         rpc.side_effect = TimeoutError()

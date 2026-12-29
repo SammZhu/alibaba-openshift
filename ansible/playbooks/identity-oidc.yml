@@ -36,8 +36,8 @@
         that:
           - not ansible_check_mode
           - p1_hosting in ['oss', 'openshift_route']
-          - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
-          - p1_mode == 'apply' or not (oidc_change_issuer | default(false) | bool)
+          - p1_mode in ['plan', 'apply', 'verify', 'prepare_ram', 'preflight', 'switch'] or (p1_mode == 'publish' and p1_hosting == 'openshift_route')
+          - p1_mode in ['apply', 'switch'] or not (oidc_change_issuer | default(false) | bool)
           - oidc_ims_region == 'cn-hangzhou'
           - oidc_ims_endpoint in ['ims.aliyuncs.com', 'ims.vpc-proxy.aliyuncs.com']
           - oidc_sts_region is match('^[a-z][a-z0-9-]+\Z')
@@ -134,8 +134,23 @@
           action: "{{ p1_mode }}"
     - name: Require explicit issuer migration consent
       ansible.builtin.assert:
-        that: p1_current == p1_issuer or (p1_mode == 'apply' and oidc_change_issuer | default(false) | bool)
-      when: p1_mode in ['apply', 'verify']
+        that: p1_current == p1_issuer or (p1_mode in ['apply', 'switch'] and oidc_change_issuer | default(false) | bool)
+      when: p1_mode in ['apply', 'switch', 'verify']
+    - name: Require a consistent default issuer and a recovery path before new writes
+      ansible.builtin.assert:
+        that:
+          - (p1_active.stdout | from_json).issuer == 'https://kubernetes.default.svc'
+          - oidc_snapshot | default('') is match('^/[a-zA-Z0-9_./-]+[.]json$')
+      when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
+    - name: Reject a pending issuer rollout during preflight
+      ansible.builtin.assert:
+        that: (p1_active.stdout | from_json).issuer == (p1_current or 'https://kubernetes.default.svc')
+      when: p1_mode == 'preflight'
+    - name: Require healthy control plane before a new migration
+      ansible.builtin.include_tasks: ../tasks/oidc/health.yml
+      vars:
+        p1_wait: false
+      when: p1_mode == 'preflight' or (p1_mode in ['apply', 'switch'] and p1_current != p1_issuer)
     - name: Check ownership before publishing or granting trust to named subjects
       ansible.builtin.include_tasks: ../tasks/oidc/reserve.yml
       vars:
@@ -146,7 +161,7 @@
         - {kind: ServiceAccount, name: denied}
       loop_control:
         loop_var: target
-      when: p1_mode in ['prepare_ram', 'apply', 'verify']
+      when: p1_mode in ['prepare_ram', 'apply', 'preflight', 'switch', 'verify']
     - name: Prepare and validate hosting
       when: p1_mode != 'plan'
       block:
@@ -163,12 +178,12 @@
             label: "{{ document.path }}"
     - name: Match the reviewed CA before provisioning or testing trust
       ansible.builtin.include_tasks: ../tasks/oidc/ca.yml
-      when: p1_mode in ['prepare_ram', 'apply', 'verify']
+      when: p1_mode in ['prepare_ram', 'apply', 'preflight', 'switch', 'verify']
     - name: Prepare or verify dedicated RAM trust without changing the cluster
       ansible.builtin.include_tasks: ../tasks/oidc/ram.yml
-      when: p1_mode in ['prepare_ram', 'apply', 'verify']
+      when: p1_mode in ['prepare_ram', 'apply', 'preflight', 'switch', 'verify']
     - name: Confirm unchanged Issuer after standalone RAM preparation
-      when: p1_mode == 'prepare_ram'
+      when: p1_mode in ['prepare_ram', 'preflight']
       block:
         - name: Recheck Authentication generation and configured Issuer
           ansible.builtin.command:
@@ -188,8 +203,14 @@
               - (p1_after_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_current
               - (p1_after_discovery.stdout | from_json).issuer == (p1_active.stdout | from_json).issuer
             success_msg: RAM trust verified, zero attached policies, Issuer unchanged
+    - name: Persist the rollback baseline before switching
+      ansible.builtin.include_tasks: ../tasks/oidc/snapshot.yml
+      when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
+    - name: Reserve identities before changing the issuer
+      ansible.builtin.include_tasks: ../tasks/oidc/subjects.yml
+      when: p1_mode in ['apply', 'switch']
     - name: Switch or test workload identity only in the cluster phases
-      when: p1_mode in ['apply', 'verify']
+      when: p1_mode in ['apply', 'switch', 'verify']
       block:
         - name: Configure issuer using resource version to detect concurrent edits
           ansible.builtin.command:
@@ -201,20 +222,12 @@
               spec:
                 serviceAccountIssuer: "{{ p1_issuer }}"
           changed_when: true
-          when: p1_mode == 'apply' and p1_current != p1_issuer
-        - name: Wait for the live issuer
-          ansible.builtin.command:
-            argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
-          register: p1_live
-          changed_when: false
-          until: p1_live.rc == 0 and (p1_live.stdout | from_json).issuer == p1_issuer
-          retries: 90
-          delay: 10
-        - name: Wait for kube-apiserver rollout health
-          ansible.builtin.command:
-            argv: "{{ p1_oc + ['wait', 'clusteroperator/kube-apiserver', '--for=condition=' + item, '--timeout=15m'] }}"
-          loop: [Progressing=False, Degraded=False, Available=True]
-          changed_when: false
+          when: p1_mode in ['apply', 'switch'] and p1_current != p1_issuer
+        - name: Verify rollout and control plane health
+          ansible.builtin.include_tasks: ../tasks/oidc/converge.yml
+          vars:
+            p1_expected: "{{ p1_issuer }}"
+            p1_configured: "{{ p1_issuer }}"
         - name: Check for signing key changes during rollout
           ansible.builtin.command:
             argv: "{{ p1_oc + ['get', '--raw', '/openid/v1/jwks'] }}"

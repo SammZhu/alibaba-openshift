@@ -8,7 +8,8 @@
 | 只读预检 | identity-oidc.yml，默认 plan | 读取云账号、集群 UUID、Issuer、JWKS、Ingress 域名和 Route 名称 |
 | 后续发布 | publish | 创建专用 Namespace、不可变 ConfigMap、Deployment、Service、HTTPS Route，并匿名回读两个文件。仅查询云身份，不改 RAM 或 Issuer |
 | [P1.7 云端信任](OIDC-RAM.md) | prepare_ram | 只读检查已发布文档，核对证书，创建和验证 RAM Provider 与无业务权限的角色。无需切换 Issuer |
-| 后续身份实验 | apply | 先复查托管，再创建 RAM 身份、按显式授权切换 Issuer 并测试 |
+| [P1.8](OIDC-ISSUER.md) | preflight / switch | 只读预检后另行授权。switch 复用已有 RAM 信任，保存快照，切换并测试 |
+| 联合入口 | apply | 先复查托管，再创建 RAM 身份、按显式授权切换 Issuer 并测试 |
 | 后续复验 | verify | 已切换的集群上检查托管及 RAM，创建并清理两个短期探针 |
 
 首次检查运行到 **plan** 即停止。后续各阶段分别授权。安装、site-post、99 和原 OSS 默认路径保持独立。仅设置 openshift_route 时才使用 Route。应用端无需 OSS Bucket 或 OSS 授权。
@@ -86,25 +87,7 @@ https://<oidc_host>/ocp-<ClusterID>/openid/v1/jwks
 
 ## 后续换票和退出
 
-仅在单独批准集群认证变更后，按 [P1 主指南](OIDC-P1.md) 准备探针镜像、CA 指纹和 RAM 权限。沿用本页 route.yml 路径，勿切回 OSS 示例。apply 和 verify 必须传入 oidc_image、oidc_ca_sha1、oidc_publisher_image 和确认 UUID。从默认 Issuer 切换还要求 apply 显式传入 oidc_change_issuer=true。SNO 的 API 可能短暂中断。平台不会自动撤销这些变更。
-
-将探针镜像摘要填入 route.yml 的 oidc_image，保留 P1.7 的 ram-ca.yml。以下命令均在已激活的独立环境、仓库 ansible 目录执行，CLUSTER_ID 须重新核对。首次切换前确认原 Authentication 配置已备份，两个 SA 名称及命名空间归属清晰，已获得控制面变更授权。目标 Issuer 已配置时重跑 apply 应去掉最后一项授权参数。
-
-```bash
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
-  -e @"$P1_HOME/state/route.yml" -e @"$P1_HOME/state/ram-ca.yml" \
-  -e "oidc_confirm=${CLUSTER_ID:?set reviewed cluster UUID}" \
-  -e oidc_action=apply -e oidc_change_issuer=true
-```
-
-只有切换成功、已有专用 SA 时才执行以下复验。它会检查当前 CA、RAM 和控制面，并创建及清理探针 Pod。验收要求见 [P1 主指南](OIDC-P1.md)。
-
-```bash
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
-  -e @"$P1_HOME/state/route.yml" -e @"$P1_HOME/state/ram-ca.yml" \
-  -e "oidc_confirm=${CLUSTER_ID:?set reviewed cluster UUID}" \
-  -e oidc_action=verify -e oidc_change_issuer=false
-```
+P1.7 通过后按 [P1.8 操作指南](OIDC-ISSUER.md) 准备探针镜像、运行只读 preflight。单独授权后才可运行 switch。使用原 route.yml 与 ram-ca.yml，保留每次窗口的独立快照。verify 会执行短期 Pod。需要恢复时使用独立的 identity-oidc-rollback.yml。SNO 的 API 可能短暂中断。
 
 RHDP 到期之前核对账号、UUID 和资源归属。先撤销专用 RAM 角色信任、移除不再使用的 Provider，等待旧会话过期。先恢复原 Issuer 并确认健康，或销毁实验集群，再回收无人依赖的发布端点。若仅做 publish 未建立信任，核对无外部依赖后，可按标签 oidc-p1-cluster 和名称 p1-issuer 核对并回收 Route、Service、Deployment、ConfigMap。不要整批删除共用命名空间。
 

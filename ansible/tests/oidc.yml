@@ -23,12 +23,15 @@
               - ansible-playbook
               - -i
               - inventory.yml
-              - playbooks/identity-oidc.yml
+              - "{{ 'playbooks/identity-oidc-rollback.yml' if item.vars.oidc_action | default('') == 'rollback' else 'playbooks/identity-oidc.yml' }}"
               - -e
               - "{{ '@oidc-route.example.yml' if route_test | default(false) | bool else '@oidc-p1.example.yml' }}"
               - -e
               - "{{ settings | combine(route_settings if route_test | default(false) | bool else {}) | combine(item.vars) | to_json }}"
           environment:
+            ACTION: "{{ item.vars.oidc_action | default('plan') }}"
+            DEGRADED: "{{ item.degraded | default('') }}"
+            STALE: "{{ item.stale | default('') }}"
             ROUTE_TEST: "{{ '1' if route_test | default(false) | bool else '' }}"
             ONLY_PUBLISH: "{{ '1' if item.vars.oidc_action | default('plan') in ['plan', 'publish'] else '' }}"
             RAM_ONLY: "{{ '1' if item.vars.oidc_action | default('') == 'prepare_ram' else '' }}"
@@ -45,6 +48,7 @@
           vars:
             uuid: 11111111-1111-1111-1111-111111111111
             settings:
+              oidc_snapshot: "{{ fixture.path | realpath }}/baseline.json"
               oidc_cluster_id: "{{ uuid }}"
               oidc_confirm: "{{ uuid }}"
               oidc_ca_sha1: "{{ 'a' * 40 }}"
@@ -75,9 +79,16 @@
               - {vars: {oidc_action: prepare_ram}, wrong_sub: '1', reject: Refuse different trust}
               - {vars: {oidc_action: prepare_ram}, excess: '1', reject: Require zero attached}
               - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
-              - {vars: {oidc_action: apply, oidc_change_issuer: true}, expect: denied DENIED}
+              - {vars: {oidc_action: preflight}, degraded: '1', reject: Require healthy control plane operators}
+              - {vars: {oidc_action: preflight}, expect: 'changed=0'}
+              - {vars: {oidc_action: switch}, reject: Require explicit issuer migration consent}
+              - {vars: {oidc_action: switch, oidc_change_issuer: true}, expect: denied DENIED}
               - {vars: {oidc_action: verify}, leaf: '1', reject: Match the HTTPS CA fingerprint}
               - {vars: {oidc_action: verify}, expect: probe VERIFIED}
+              - {vars: {oidc_action: rollback}, reject: Require separate rollback approval}
+              - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, stale: '1', reject: Reject another cluster}
+              - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
+              - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: 'changed=0'}
             oss_cases:
               - {vars: {}, expect: 'changed=0'}
               - {vars: {oidc_action: apply}, reject: Require explicit issuer migration consent}
@@ -89,6 +100,7 @@
               - {vars: {oidc_action: verify}, expect: denied DENIED}
               - {vars: {oidc_action: verify}, drift_ca: '1', reject: Refuse provider drift}
               - {vars: {oidc_action: verify, oidc_ca_sha1: "cccccccccccccccccccccccccccccccccccccccc"}, reject: Match the HTTPS CA fingerprint}
+              - {vars: {oidc_action: rollback, oidc_rollback_issuer: true}, expect: Original issuer restored}
           loop: "{{ route_cases if route_test | default(false) | bool else oss_cases }}"
           register: attempt
           changed_when: false

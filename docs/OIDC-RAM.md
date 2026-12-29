@@ -33,11 +33,11 @@ curl --noproxy '*' --connect-timeout 5 --max-time 10 -sS -o /dev/null -w '%{http
 
 ## 先核对集群身份
 
-prepare_ram、apply 和 verify 均需要读取专用 Namespace 和 probe、denied 两个 ServiceAccount 的权限。已有对象必须带有与集群 UUID 匹配的 oidc-p1-cluster 标签，且未在删除中。prepare_ram 允许 SA 缺失，OSS 路径也允许命名空间缺失。此阶段不会创建它们。verify 要求三者已存在。不要通过给未知资源补标签来绕过检查。
+prepare_ram、preflight、switch、apply 和 verify 均需要读取专用 Namespace 和 probe、denied 两个 ServiceAccount 的权限。已有对象必须带有与集群 UUID 匹配的 oidc-p1-cluster 标签，且未在删除中。prepare_ram 允许 SA 缺失，OSS 路径也允许命名空间缺失。此阶段不会创建它们。verify 要求三者已存在。不要通过给未知资源补标签来绕过检查。
 
 ## 准备 CA 文件
 
-按 [阿里云 OpenSSL 指南](https://help.aliyun.com/zh/ram/obtain-oidc-idp-fingerprints-through-openssl) 核对 HTTPS 证书链及末张 CA 证书，在可信渠道独立复核指纹。不要把叶证书、JWT 公钥或未核对的网络结果直接作为信任输入。工具使用 OpenSSL 的 SNI、系统信任根和主机名校验，要求最后一张 PEM 的 Basic Constraints 包含 CA:TRUE 并核对 SHA-1 指纹。prepare_ram、apply 和 verify 均执行此检查。操作机的 OpenSSL 需支持 x509 -ext basicConstraints。证书链变更时停下复核，不自动更新云端配置。
+按 [阿里云 OpenSSL 指南](https://help.aliyun.com/zh/ram/obtain-oidc-idp-fingerprints-through-openssl) 核对 HTTPS 证书链及末张 CA 证书，在可信渠道独立复核指纹。不要把叶证书、JWT 公钥或未核对的网络结果直接作为信任输入。工具使用 OpenSSL 的 SNI、系统信任根和主机名校验，要求最后一张 PEM 的 Basic Constraints 包含 CA:TRUE 并核对 SHA-1 指纹。prepare_ram、preflight、switch、apply 和 verify 均执行此检查。操作机的 OpenSSL 需支持 x509 -ext basicConstraints。证书链变更时停下复核，不自动更新云端配置。
 
 在 Srv-Down 的新会话中进入独立环境，先从 route.yml 确认主机和 UUID，设置 OIDC_HOST 和 CLUSTER_ID。替换下面示例值。
 
@@ -79,4 +79,4 @@ aliyun ram ListPoliciesForRole --RoleName "ocp-$CLUSTER_ID-p1" --profile "$PROFI
 oc get --raw /.well-known/openid-configuration | jq -r .issuer
 ```
 
-同名漂移、孤立角色、额外信任主体或权限、未知错误均会阻止继续。已创建的云资源不会自动删除。部分完成时，先检查实际资源和归属再重跑。P1.7 到此停止。切换 Issuer 需要单独的变更窗口，不能仅为测试而切换。退出时先撤销专用角色信任并移除无其他依赖的 Provider，再释放发布端点。不要删除共享资源。
+同名漂移、孤立角色、额外信任主体或权限、未知错误均会阻止继续。已创建的云资源不会自动删除。部分完成时，先检查实际资源和归属再重跑。P1.7 到此停止。切换 Issuer 按 [P1.8 指南](OIDC-ISSUER.md) 安排单独的变更窗口，不能仅为测试而切换。退出时先撤销专用角色信任并移除无其他依赖的 Provider，再释放发布端点。不要删除共享资源。

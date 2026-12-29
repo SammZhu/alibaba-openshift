@@ -1,6 +1,6 @@
 # Post-install components: CAPI / CSI / optional OADP
 
-[可选 P1 身份实验](OIDC-P1.md)仅用于独占的公有云测试集群，07 后从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。先核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。[Route 指南](OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。只有明确授权的 `apply` 才可切换 Issuer。`verify` 会创建和删除临时 Pod。
+[可选 P1 身份实验](OIDC-P1.md)仅用于独占的公有云测试集群，07 后从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。先核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。[Route 指南](OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [P1.8 预检、切换与回滚](OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](PLATFORM-SECURITY.md)。
 > 目前仅放行 OCP 4.20.50 及以上的 4.20 正式补丁。07 后从 `ansible/` 执行

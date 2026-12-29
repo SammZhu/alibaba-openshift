@@ -45,6 +45,9 @@ if cmd == 'curl':
     print('200')
     sys.exit()
 if cmd == 'aliyun':
+    assert os.environ.get('ACTION') != 'rollback'
+    if os.environ.get('ACTION') in ('switch', 'preflight'):
+        assert args[1] not in ('CreateRole', 'CreateOIDCProvider') and 'put-object' not in args
     assert args[-2:] == ['--profile', 'ocp-identity-admin']
     op = args[1]
     route = bool(os.environ.get('ROUTE_TEST'))
@@ -102,7 +105,7 @@ if cmd == 'oc':
     if args[0] == '-n':
         assert args[1] == 'ocp-oidc-p1'
         args = args[2:]
-    if os.environ.get('RAM_ONLY'):
+    if os.environ.get('RAM_ONLY') or os.environ.get('ACTION') == 'preflight':
         assert args[0] in ('get', 'rollout')
     if args[0] == 'wait':
         sys.exit()
@@ -111,7 +114,15 @@ if cmd == 'oc':
         sys.exit()
     if args[0] == 'patch':
         assert not os.environ.get('ONLY_PUBLISH')
-        write(issuer, json.loads(option('-p'))['spec']['serviceAccountIssuer'])
+        patch = json.loads(option('-p'))
+        assert set(patch['spec']) == {'serviceAccountIssuer'} and patch['metadata']['resourceVersion'] == '1'
+        new = patch['spec']['serviceAccountIssuer']
+        if os.environ.get('ACTION') == 'rollback':
+            assert new == ('https://kubernetes.default.svc' if os.environ.get('ROUTE_TEST') else None)
+            issuer.unlink()
+            sys.exit()
+        assert (root/'baseline.json').exists() and (root/'probe').exists() and (root/'denied').exists()
+        write(issuer, new)
     if args[0] == 'get':
         if args[1] == 'ingresses.config.openshift.io':
             print('apps.cluster.example.org')
@@ -130,9 +141,19 @@ if cmd == 'oc':
             print(uid)
             sys.exit()
         current = json.loads(issuer.read_text()) if issuer.exists() else 'https://kubernetes.default.svc'
+        if args[1] == 'clusteroperators':
+            conditions = [dict(type=k, status=v) for k,v in [('Available','True'),('Progressing','False'),('Degraded','False')]]
+            if os.environ.get('DEGRADED'):
+                conditions[-1]['status']='True'
+            output({'items':[dict(metadata=dict(name=n),status=dict(conditions=conditions)) for n in args[2:args.index('-o')]]})
         if args[1].startswith('authentication'):
-            output({'spec':{'serviceAccountIssuer':current},'metadata':{'uid':'auth-uid','resourceVersion':'1','generation':2}})
+            spec = {'serviceAccountIssuer':current} if issuer.exists() or os.environ.get('ROUTE_TEST') else {}
+            generation = 4 if os.environ.get('STALE') else (3 if issuer.exists() else 2)
+            output({'spec':spec,'metadata':{'uid':'auth-uid','resourceVersion':'1','generation':generation}})
         if args[1] == '--raw':
+            if args[2] == '/readyz':
+                print('ok')
+                sys.exit()
             if args[2].endswith('jwks'):
                 output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})
             output({'issuer':current})

@@ -4,7 +4,7 @@
 
 适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
-**apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。OSS 及真实 STS 换票需分别验收。
+**switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。OSS 及真实 STS 换票需分别验收。
 
 ## 1. 准备实验资源
 
@@ -65,22 +65,24 @@ OSS 模式不支持 publish。若仅授权 prepare_ram，必须先由托管方�
 ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml
 ```
 
-核对集群、账号、域名、前缀和信任策略后，手工将下方 UUID 替换为计划中的值。首次从默认 Issuer 切换才需要最后一个参数。
+核对集群、账号、域名、前缀和信任策略。分阶段路径先按 P1.7 核对已预置的托管文档并准备 RAM，再按 [P1.8 指南](OIDC-ISSUER.md) 运行 preflight、获批后的 switch、verify 和独立回滚。P1.7 未通过时停止。
+
+### 可选的一次性联合入口
+
+只有获批同时发布 OSS、创建 RAM 和修改认证配置时才使用 apply。它不要求已完成 P1.7。先完成 P1.8 窗口和恢复准备，替换 UUID。仅首次从默认 Issuer 切换需要变更许可和新的仓库外快照路径。
 
 ```bash
 CLUSTER_ID=11111111-1111-1111-1111-111111111111
+umask 077
+WINDOW=$(mktemp -d "$HOME/oidc-window.XXXXXXXX")
+SNAPSHOT="${WINDOW:?}/baseline.json"
+printf '%s\n' "$SNAPSHOT"
 ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
-  -e oidc_action=apply -e oidc_confirm="$CLUSTER_ID" -e oidc_change_issuer=true
+  -e oidc_action=apply -e oidc_confirm="$CLUSTER_ID" \
+  -e "oidc_snapshot=$SNAPSHOT" -e oidc_change_issuer=true
 ```
 
-apply 先检查专用 Namespace 和两个 SA 的归属（需有读取权限），再依次发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、变更 Issuer、检查 kube-apiserver 状态和公钥、创建专用 SA 并执行双探针。已有对象不会被覆盖。遇到信任漂移、错配或部分失败时，保留已创建资源，先排查再重跑。重跑时若 Issuer 已切换，省略 oidc_change_issuer。禁止并发变更密钥或角色。
-
-独立复验需要已配置目标 Issuer、已有专用 Namespace 和两个 SA。复验重新检查线上 CA 标记及指纹，不会修改 Issuer、OSS、RAM 或 SA，会创建并删除两个短期 Pod。
-
-```bash
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
-  -e oidc_action=verify -e oidc_confirm="$CLUSTER_ID"
-```
+首次 apply 检查控制面和名称归属，发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、保存快照、创建专用 SA、变更 Issuer、检查控制面和公钥、运行双探针。部分失败时先核对现场。若 Issuer 已切换，保留原快照并用 verify 复验。不要并发变更密钥或角色。
 
 ## 4. 验收和退出
 
