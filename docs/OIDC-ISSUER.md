@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**首次切换生效后正例探针失败，已经回滚。STS 正反例尚未验收。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**两次切换均已回滚。第二次定位到 AssumeRoleWithOIDC 阶段失败，STS 正反例尚未通过。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
@@ -121,8 +121,31 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 
 三次 unreachable 均为 0。单节点重建 API Server 时实际发生短暂拒绝连接、超时和认证服务不可用。Authentication generation 经历 2 → 3 → 4。回滚后 UID、完整 spec 和 JWKS 与基线一致，实际 Issuer 为 https://kubernetes.default.svc。下次使用新目录和新快照。
 
-集群事件确认正例镜像已拉取，容器已启动。Pod 进入 Failed，未取得 probe VERIFIED。流程停止并删除正例 Pod，未运行 denied，不能判定反例通过。当前任务在 Pod Failed 时停止，未取得区分 SDK 初始化、令牌读取、换票、GetCallerIdentity 和身份断言的诊断信息。不要从 Pod 失败推断未签发临时凭据。下次切换前应增加仅输出阶段和允许列表错误码的诊断，禁止输出 Token、密钥或原始 SDK 响应。
+集群事件确认正例镜像已拉取，容器已启动。Pod 进入 Failed，未取得 probe VERIFIED。流程停止并删除正例 Pod，未运行 denied，不能判定反例通过。当前任务在 Pod Failed 时停止，未取得区分 SDK 初始化、令牌读取、换票、GetCallerIdentity 和身份断言的诊断信息。不要从 Pod 失败推断未签发临时凭据。第二次窗口补充了以下脱敏诊断，禁止输出 Token、密钥或原始 SDK 响应。
 
 回滚后复查 /readyz、全部 ClusterOperator、ClusterVersion 的 Failing 条件及残留探针 Pod。版本控制器可能在六个组件健康后仍报告重启期间的错误。专用 probe、denied SA 和 RAM 信任保留，回滚不撤销已签发的会话。到期前执行 [退出流程](OIDC-EXIT.md)。
 
 本轮回滚任务在 13:19:14 UTC 结束。13:22:23 UTC 确认 ClusterVersion Failing=False，全部 34 个 ClusterOperator 健康，/readyz 正常，无残留探针 Pod。
+
+## 探针脱敏诊断
+
+探针随 Pod 命令下发，不需要因本次诊断变更重建 SDK 镜像。容器只打印 VERIFIED、DENIED 或一行受限的失败标记。Ansible 等待 Succeeded 或 Failed，在 no_log 下读取容器输出。仅 Succeeded 配合正确的完整成功标记才算通过。Failed 会在清理前报告经过第二次整行匹配的诊断，随后按原逻辑停止，always 仅清理该次创建的 Pod。
+
+| stage | 排查位置 |
+|---|---|
+| sdk_import、config、token、request | SDK 导入、环境、投射令牌文件、请求构造 |
+| sts_client、AssumeRoleWithOIDC | 匿名客户端初始化与换票请求 |
+| unexpected_grant | 反例意外获得响应，立即检查信任、审计及可能签发的会话 |
+| credentials、caller_client | 临时凭据完整性、身份查询客户端初始化 |
+| GetCallerIdentity、identity | 身份查询及返回的账号、身份类型、角色和会话比对 |
+| diagnostic、pod | 诊断生成失败或未获得安全可用的结果 |
+
+code 仅允许预定义服务错误码和本地异常分类。其他服务错误统一为 OtherServiceError。RequestId 仅取当前调用的结构化 UUID，缺失或格式不符时记 unavailable。未知、多行或混入额外内容的输出统一记为 NoSafeResult。不要通过放开 no_log、打印环境、JWT、凭据、完整异常或响应来排错。没有 RequestId 不能证明服务端未收到请求。Pod 未进入终态时仍按调度、拉取和等待超时处理。
+
+修改允许列表后同步核对 files/oidc/probe.py 和 tasks/oidc/pod.yml，运行 tests/oidc/test_probe.py 及 tests/oidc.yml 的隔离场景，包括带额外内容的失败输出。只在可信构建和独占命名空间内使用。正例失败即停止，不推断反例结果。
+
+## 2026-12-29 第二次窗口
+
+Srv-Down 使用新的私有快照目录和原运行时镜像，探针代码对应 5ed9779。预检 ok=52 changed=0 failed=0。切换时 Authentication 从第 4 代变为第 5 代，杭州 OSS Issuer 生效，控制面及 JWKS 验收通过。正例在 AssumeRoleWithOIDC 调用阶段失败，未进入 GetCallerIdentity。错误码归为 OtherServiceError，完整 RequestId 仅保留在私有记录。该分类不是阿里云原始错误码，不能据此推断是信任策略、证书或 Token 问题。没有匹配的审计记录也不能作为反例证据。
+
+switch 为 ok=95 changed=4 failed=1。正例 Pod 已清理，未执行反例。操作机立即调用原窗口的独立回滚入口，ok=22 changed=1 failed=0。代次到 6，原字段存在且为空，实际 Issuer 恢复 https://kubernetes.default.svc，Authentication UID、spec、JWKS 与窗口前一致。下次窗口前先按 RequestId 核对服务端错误，确认精确错误码后再评估是否扩充允许列表。不要为获得反例结果把通用服务错误认作权限拒绝。
