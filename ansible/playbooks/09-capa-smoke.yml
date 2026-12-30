@@ -1,6 +1,7 @@
 ---
 # Phase 09 — CAPA controller behavioural smoke test (PR2: #26 + #27).
 #
+# OIDC checks only the registered identity. The following smoke is legacy only.
 # Reusable + parametrised by the controller image: point capa_smoke_image at any
 # build (e.g. a fresh quay.io/samzhu/openshift-capi-alicloud:vX.Y.Z) and this
 # playbook (re)deploys it, boots a throwaway ECS through the full CAPI OwnerRef
@@ -31,15 +32,31 @@
     capa_smoke_image: "{{ capa_image }}"
     capi_core_version: v1.12.7
   tasks:
-    - ansible.builtin.include_tasks: ../tasks/load_state.yml
-
-    - name: Resolve the deploy host (jump host, or the operator over peering)
-      ansible.builtin.include_tasks: ../tasks/deploy_host.yml
+    - name: Load installation state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
 
     - name: Check target before replacing the controller
       ansible.builtin.include_tasks: ../tasks/ownership/target.yml
       vars:
         _own_mode: verify
+
+    - name: Check CAPA credentials before Worker operations
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+      vars:
+        _binding_host: "ownership_target"
+        _binding_kc: "{{ _own_kc }}"
+
+    - name: Report the limited OIDC smoke scope
+      ansible.builtin.debug:
+        msg: OIDC binding checked only. No image replacement, temporary namespace or ECS deletion.
+      when: capa_worker_identity | default('legacy') == 'oidc'
+
+    - name: Stop before legacy destructive smoke
+      ansible.builtin.meta: end_play
+      when: capa_worker_identity | default('legacy') == 'oidc'
+
+    - name: Resolve the deploy host (jump host, or the operator over peering)
+      ansible.builtin.include_tasks: ../tasks/deploy_host.yml
 
     - name: Assert prerequisites in state
       ansible.builtin.assert:
@@ -166,6 +183,7 @@
 
 - name: CAPA behavioural smoke (executed on the jump host)
   hosts: jumphost
+  vars_files: [../vars/images.yml]
   any_errors_fatal: true
   gather_facts: false
   # ECS operations are delegated to the operator.
@@ -178,6 +196,22 @@
   pre_tasks:
     - name: Check cluster identity at the point of use
       ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
+
+    - name: Check CAPA credentials before Worker operations
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+      vars:
+        _binding_host: "{{ inventory_hostname }}"
+        _binding_kc: "/root/kubeconfig"
+
+    - name: Report the limited OIDC smoke scope
+      ansible.builtin.debug:
+        msg: OIDC binding checked only. No image replacement, temporary namespace or ECS deletion.
+      when: capa_worker_identity | default('legacy') == 'oidc'
+
+    - name: Stop before legacy destructive smoke
+      ansible.builtin.meta: end_play
+      when: capa_worker_identity | default('legacy') == 'oidc'
+
   tasks:
     - name: Verify the actual smoke kubeconfig
       ansible.builtin.command:

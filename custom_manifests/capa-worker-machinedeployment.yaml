@@ -98,7 +98,9 @@ spec:
       instanceType: {{ instance_type }}
       regionID: {{ region }}
       securityGroupIDs: ["{{ sg }}"]
+{% if ram_role %}
       ramRoleName: {{ ram_role }}
+{% endif %}
       # Not hardcoded: Apsara has no cloud_essd and RunInstances refuses the
       # order outright ("resource type [[cloud_essd]] not exists in <zone>").
       # Follows system_disk_category, the same knob the ROS stacks use.

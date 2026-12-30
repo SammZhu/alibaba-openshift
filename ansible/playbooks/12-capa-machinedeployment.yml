@@ -8,7 +8,7 @@
 # Machine's failureDomain -> zone + vSwitch, auto-approves its CSRs (B1), and
 # creates idempotently (no orphans). A MachineHealthCheck remediates failures.
 #
-# Offline-developed; VALIDATED on-cluster in the unified session. Prereqs:
+# Legacy route validated on-cluster. P2.7 OIDC has offline coverage only. Prereqs:
 #   - CAPA controller (>= v0.1.12) already deployed (Phase 08) and Ready.
 #   - Phase 10 produced worker_boot_image_id; cluster installed.
 #
@@ -50,7 +50,20 @@
     - name: Verify the component repositories before consuming CRDs
       ansible.builtin.include_tasks: ../tasks/platform_versions.yml
 
-    - ansible.builtin.include_tasks: ../tasks/load_state.yml
+    - name: Load installation state
+      ansible.builtin.include_tasks: ../tasks/load_state.yml
+
+    - name: Bind the operator route before staging Worker access
+      ansible.builtin.include_tasks: ../tasks/ownership/target.yml
+      vars:
+        _own_mode: verify
+
+    - name: Check CAPA credentials before Worker operations
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+      vars:
+        _binding_host: "ownership_target"
+        _binding_kc: "{{ _own_kc }}"
+        _binding_type: "{{ _worker_type }}"
 
     - name: Resolve the deploy host (jump host, or the operator over peering)
       ansible.builtin.include_tasks: ../tasks/deploy_host.yml
@@ -202,7 +215,7 @@
         # the repo root the same way it does, from playbook_dir.
         argv: ["{{ playbook_dir }}/../../scripts/apsara/suggest_instance_types.py",
                --cloud-cli, "{{ cloud_cli }}", --region, "{{ region }}",
-               --zone, "{{ mirror_zone_id }}", --like, "{{ _worker_type }}"]
+               --profile, "{{ aliyun_profile }}", --zone, "{{ mirror_zone_id }}", --like, "{{ _worker_type }}"]
       register: _suggest
       changed_when: false
       failed_when: false
@@ -382,7 +395,7 @@
         md_boot_image: "{{ worker_boot_image_id }}"
         md_instance_type: "{{ _worker_type }}"
         md_sg: "{{ (_sg_q.stdout | from_json).SecurityGroups.SecurityGroup[0].SecurityGroupId }}"
-        md_ram_role: "{{ mirror_node_ram_role }}"
+        md_ram_role: "{{ (p2_components.capa.worker_role | default('')) if capa_worker_identity | default('legacy') == 'oidc' else mirror_node_ram_role }}"
         md_cp_host: "{{ api_lb_endpoint }}"
         md_worker_zones: "{{ worker_zones }}"
         md_replicas_per_zone: "{{ replicas_per_zone | default(1) }}"
@@ -392,6 +405,7 @@
 
 - name: Apply + validate multi-AZ worker pools (jump host)
   hosts: jumphost
+  vars_files: [../vars/images.yml]
   any_errors_fatal: true
   environment: "{{ cloud_env | default({}) }}"
   gather_facts: false
@@ -405,6 +419,14 @@
   pre_tasks:
     - name: Check cluster identity at the point of use
       ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
+
+    - name: Check CAPA credentials before Worker operations
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+      vars:
+        _binding_host: "{{ inventory_hostname }}"
+        _binding_kc: "/root/kubeconfig"
+        _binding_type: "{{ md_instance_type }}"
+
   tasks:
     - name: Reject namespace overrides at the writer
       ansible.builtin.assert:
@@ -429,6 +451,7 @@
       changed_when: false
 
     - name: Render provider CRDs from config/crd/bases SSOT (operator host)
+      when: capa_worker_identity | default('legacy') == 'legacy'
       # Concatenated on the operator host (delegate_to: local) into one multi-doc
       # stream; applied on the jump host via stdin. No repo on the jump host.
       ansible.builtin.shell: 'for f in "{{ capi_repo }}"/config/crd/bases/*.yaml; do echo "---"; cat "$f"; done'
@@ -437,6 +460,7 @@
       changed_when: false
 
     - name: Ensure CRDs are current (from the provider repo config/crd/bases SSOT)
+      when: capa_worker_identity | default('legacy') == 'legacy'
       ansible.builtin.command:
         argv: [oc, "--kubeconfig", /root/kubeconfig, apply, --server-side=true,
                --force-conflicts, -f, "-"]
@@ -472,6 +496,18 @@
     # the playbook), so src is the controller-side repo path ({{ playbook_dir }}/..).
     # Like every render in this play, the repo is read on the operator host, never
     # the jump host.
+    - name: Bind render inputs to the approved OIDC pool
+      ansible.builtin.assert:
+        that:
+          - md_region == p2_region and md_vpc == p2_components.capa.vpc_id
+          - worker_vpc | default(md_vpc) == md_vpc and region | default(md_region) == md_region
+          - md_recorded == hostvars.local.pipeline_state.ownership.capa.pools
+          - ns == p2_components.capa.machine_namespace
+          - md_ram_role == p2_components.capa.worker_role | default('')
+          - ram_role | default(md_ram_role) == md_ram_role
+          - instance_type | default(md_instance_type) == md_instance_type
+      when: capa_worker_identity | default('legacy') == 'oidc'
+
     - name: Render the multi-AZ MachineDeployment chain
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../../custom_manifests/capa-worker-machinedeployment.yaml"
@@ -492,6 +528,13 @@
 
     # Reconcile in place. Never delete a chain because a read failed or
     # a template changed. An immutable change requires a planned migration.
+    - name: Check CAPA credentials before Worker operations
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+      vars:
+        _binding_host: "{{ inventory_hostname }}"
+        _binding_kc: "/root/kubeconfig"
+        _binding_type: "{{ md_instance_type }}"
+
     - name: Retire only recorded pools in removed availability zones
       ansible.builtin.include_tasks: ../tasks/regression/cleanup.yml
       vars:
@@ -580,6 +623,13 @@
           vars:
             _extra_replicas: 0
 
+        - name: Check CAPA credentials before Worker operations
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+          vars:
+            _binding_host: "{{ inventory_hostname }}"
+            _binding_kc: "/root/kubeconfig"
+            _binding_type: "{{ md_instance_type }}"
+
         - name: Scale only the verified pool up by one
           ansible.builtin.include_tasks: ../tasks/regression/scale.yml
           vars:
@@ -608,6 +658,13 @@
           ansible.builtin.include_tasks: ../tasks/ownership/expanded.yml
           vars:
             _extra_replicas: 1
+
+        - name: Check CAPA credentials before Worker operations
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/worker_binding.yml
+          vars:
+            _binding_host: "{{ inventory_hostname }}"
+            _binding_kc: "/root/kubeconfig"
+            _binding_type: "{{ md_instance_type }}"
 
         - name: Scale only the verified pool back to baseline
           ansible.builtin.include_tasks: ../tasks/regression/scale.yml

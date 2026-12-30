@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import re
 
 from ansible.errors import AnsibleFilterError
 
@@ -29,6 +30,33 @@ def legacy_safe(deployment):
             not any(v["name"] == MOUNT["name"] for v in pod.get("volumes", [])) and
             not any(e["name"].startswith("ALIBABA_CLOUD_OIDC_")
                     for c in pod["containers"] for e in c.get("env", [])))
+
+
+def worker_ready(deployment, target, candidate, namespace):
+    """Validate the live contract without fetching the rollback Secret."""
+    meta, spec, status = (deployment[k] for k in ("metadata", "spec", "status"))
+    pod = spec["template"]["spec"]
+    c = pod["containers"][0]
+    args = c.get("args", [])
+    flags = [arg for arg in args if arg.lstrip("-").startswith("worker-namespace")]
+    check((not flags and namespace == "capa-workers") or flags == ["--worker-namespace=" + namespace])
+    n = spec["replicas"]
+    env = [dict(name=k, value=v) for k, v in sorted(
+        dict(target["env"], ALIBABA_CLOUD_STS_ENDPOINT=target["sts_endpoint"]).items())]
+    check(meta["name"] == MANAGER and meta["namespace"] == "capa-system"
+          and re.fullmatch(r"(explicit|implicit)-[a-f0-9]{64}", meta.get("annotations", {}).get(MARK, ""))
+          and not meta.get("deletionTimestamp") and not spec.get("paused")
+          and status["observedGeneration"] == meta["generation"] and n > 0
+          and all(status.get(k) == n for k in ("updatedReplicas", "replicas", "readyReplicas", "availableReplicas"))
+          and pod["serviceAccountName"] == MANAGER and len(pod["containers"]) == 1
+          and not pod.get("initContainers") and pod.get("automountServiceAccountToken", True)
+          and c["name"] == "manager" and c["command"] == ["/manager"]
+          and c["image"] == candidate and c.get("env") == env and not c.get("envFrom")
+          and len(pod["volumes"]) == len(c["volumeMounts"]) == 2
+          and pod["volumes"][0]["secret"]["secretName"] == "capa-webhook-server-cert"
+          and c["volumeMounts"][0]["name"] == pod["volumes"][0]["name"] == "cert"
+          and pod["volumes"][1] == VOLUME and c["volumeMounts"][1] == MOUNT)
+    return True
 
 
 def transition(deployment, target, previous, candidate, secret_revision, action):
@@ -97,4 +125,4 @@ def transition(deployment, target, previous, candidate, secret_revision, action)
 
 class FilterModule:
     def filters(self):
-        return {"capa_transition": transition, "capa_legacy_safe": legacy_safe}
+        return {"capa_worker_ready": worker_ready, "capa_transition": transition, "capa_legacy_safe": legacy_safe}

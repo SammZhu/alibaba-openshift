@@ -1,5 +1,8 @@
 # P2 · 多组件 RAM 身份与 CAPA 接入准备
 
+> [P2.7 Worker 身份指南](OIDC-WORKERS.md)　原 AK/SK 和 AssumeRole 命令保持默认。08 切换 OIDC 后，09、12 须带审批文件及 `-e capa_worker_identity=oidc`。此时 09 只读，11 停用，12 仅维护已登记的基础设施。仅离线验证。
+
+
 独立分支基于 P1 提交 `4ccb6bc`。仅在本地模拟验证，未部署新资源。P1 实验已退出，先前的 Provider、OSS 公钥和 Issuer 均不能当成当前可用输入。组件身份入口不会部署控制器。默认 08、site 和 99 不自动切换身份。另见 [08 独立切换与回滚](OIDC-CAPA-08.md) 和[开发项清单](OIDC-ROADMAP.md)。
 
 ## 离线计划

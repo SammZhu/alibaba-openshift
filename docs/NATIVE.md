@@ -4,6 +4,9 @@
 
 **[P2 组件身份](OIDC-P2.md)**　在 ansible 目录运行 `ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @oidc-p2.example.yml` 仅离线生成计划。CAPA 保留原 worker 配置。新候选 worker-v2 需显式指定机器命名空间和按量规格，尚待云端验证。可选 Ignition OSS 需另审私有 Bucket 和自动过期范围。CCM 和 CSI 仅提供观察权限。默认 08 沿用原认证方式。已安装的 CAPA 可单独[切换 OIDC 或回滚](OIDC-CAPA-08.md)，前向切换须先[核验候选镜像](OIDC-CANDIDATE.md)，参见[开发项清单](OIDC-ROADMAP.md)。共享 Provider 退场前必须先独立核对并撤销 P2 权限。
 
+> [P2.7 Worker 身份指南](OIDC-WORKERS.md)　原 AK/SK 和 AssumeRole 命令保持默认。08 切换 OIDC 后，09、12 须带审批文件及 `-e capa_worker_identity=oidc`。此时 09 只读，11 停用，12 仅维护已登记的基础设施。仅离线验证。
+
+
 **RHDP 退出**　到期前按 [P1.9 退出指南](OIDC-EXIT.md) 使用 `playbooks/identity-oidc-exit.yml`。默认 audit 只读。先撤信，切换过 Issuer 时独立回滚，确认会话到期后再清理。双托管分别盘点和清理，内置构建需额外指定 `oidc_exit_build` 和原摘要文件。删除冲突时停止并重新盘点。99 不执行此步骤。杭州 OSS 的 RHDP 正反例和退出复跑已通过，未验证生产安装或业务授权。
 
 按 [QUICKSTART](../QUICKSTART.md) 在操作机准备工具、inventory、group_vars/all.yml 和安装输入。从仓库根目录进入 ansible。下面四个命令分别用于预检、安装、安装后配置和已登记集群的安全审计。请按阶段选择，安装会变更资源。

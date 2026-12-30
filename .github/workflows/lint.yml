@@ -36,6 +36,7 @@ jobs:
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
       - run: python3 -B ansible/tests/p2/test_candidate.py
       - run: python3 -B ansible/tests/p2/test_deploy.py
+      - run: python3 -B ansible/tests/p2/test_workers.py
 
   oidc-p2:
     runs-on: ubuntu-latest
