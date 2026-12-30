@@ -28,6 +28,8 @@
             env:
               - {name: PROBE_STS_REGION, value: "{{ oidc_sts_region }}"}
               - {name: PROBE_STS_ENDPOINT, value: "{{ oidc_sts_endpoint }}"}
+              - {name: PROBE_ISSUER, value: "{{ p1_issuer }}"}
+              - {name: PROBE_JWKS, value: "{{ p1_jwks | to_json }}"}
               - {name: PROBE_SA, value: "{{ subject }}"}
               - {name: ALIBABA_CLOUD_ROLE_ARN, value: "{{ p1_role }}"}
               - {name: ALIBABA_CLOUD_OIDC_PROVIDER_ARN, value: "{{ p1_provider }}"}
@@ -79,18 +81,22 @@
               (p1_phase.stdout == 'Failed' and p1_result.stdout is match(failure_pattern)))
              else 'P1_FAILED stage=pod code=NoSafeResult http_status=unavailable RequestId=unavailable' }}
       vars:
+        uuid_pattern: '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
         response_pattern: >-
-          http_status=([1-5][0-9]{2}|unavailable)
-          RequestId=(unavailable|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z
+          http_status=([1-5][0-9]{2}|unavailable) RequestId=(unavailable|{{ uuid_pattern }})
         denial_pattern: >-
           ^DENIED stage=AssumeRoleWithOIDC
-          code=(AccessDenied|NoPermission|Forbidden[.]RAM|NoPermission[.]NotTrusted(?= http_status=403 )) {{ response_pattern }}
+          code=(?:(?:AccessDenied|NoPermission|Forbidden[.]RAM|NoPermission[.]NotTrusted)
+          http_status=403 RequestId=(?:unavailable|{{ uuid_pattern }}) category=UNKNOWN|AuthenticationFail[.]NoPermission
+          http_status=401 RequestId={{ uuid_pattern }} category=TRUST_PERMISSION_DENIED)\Z
+        local_stages: 'sdk_import|sts_client|token|unexpected_grant|jwt_(format|kid|signature|iss|aud|sub|time)'
         stage_pattern: >-
-          (AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|sdk_import|sts_client|token|unexpected_grant)
+          (AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|{{ local_stages }})
         code_pattern: >-
           (?=[A-Za-z0-9._-]{1,96} )(?!([A-Za-z0-9._-]*[._-])?(?i:eyJ|e30|LTAI|STS[.]|CAIS|AKIA|ASIA|Bearer))[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*
         failure_pattern: >-
-          ^P1_FAILED stage={{ stage_pattern }} code={{ code_pattern }} {{ response_pattern }}
+          ^P1_FAILED stage={{ stage_pattern }} code={{ code_pattern }} {{ response_pattern }}(?:
+          category=(TRUST_PERMISSION_DENIED|PROVIDER_NOT_FOUND|TOKEN_INVALID|UNKNOWN))?\Z
       no_log: true
 
     - name: Fail closed with only the validated result

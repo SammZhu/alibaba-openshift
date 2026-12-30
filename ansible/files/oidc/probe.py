@@ -1,4 +1,7 @@
 """One in-pod assertion. Never render SDK responses, exception messages or tokens."""
+import base64
+import json
+import time
 import contextlib
 import logging
 import os
@@ -69,7 +72,77 @@ def diagnostic(state, exc, protected=()):
     request = field(exc, data, "request_id", "RequestId", "requestId") or state.get("request")
     if not safe(request, REQUEST):
         request = MISSING
-    return f"stage={state['stage']} code={code} http_status={status} RequestId={request}"
+    suffix = " category=" + classify(exc) if state["stage"] == "AssumeRoleWithOIDC" else ""
+    return f"stage={state['stage']} code={code} http_status={status} RequestId={request}{suffix}"
+
+
+def decode(value):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError()
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError()
+    return obj
+
+
+def validate(token, env, state):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    state["stage"] = "jwt_format"
+    header, body, signature = token.split(".")
+    meta = json.loads(decode(header), object_pairs_hook=unique)
+    claims = json.loads(decode(body), object_pairs_hook=unique)
+    if not isinstance(claims, dict) or meta.get("alg") != "RS256" or "crit" in meta or "b64" in meta:
+        raise ValueError()
+    state["stage"] = "jwt_kid"
+    kid = meta.get("kid")
+    if not isinstance(kid, str) or not kid:
+        raise ValueError()
+    key, = [k for k in json.loads(env["PROBE_JWKS"])["keys"] if k["kid"] == kid]
+    if key["kty"] != "RSA" or key["alg"] != "RS256" or key.get("use", "sig") != "sig":
+        raise ValueError()
+    state["stage"] = "jwt_signature"
+    pub = rsa.RSAPublicNumbers(int.from_bytes(decode(key["e"]), "big"),
+                              int.from_bytes(decode(key["n"]), "big")).public_key()
+    pub.verify(decode(signature), (header + "." + body).encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+    state["stage"] = "jwt_iss"
+    if claims.get("iss") != env["PROBE_ISSUER"]:
+        raise ValueError()
+    state["stage"] = "jwt_aud"
+    if claims.get("aud") not in ("sts.aliyuncs.com", ["sts.aliyuncs.com"]):
+        raise ValueError()
+    state["stage"] = "jwt_sub"
+    sa = env["PROBE_SA"]
+    if sa not in ("probe", "denied") or claims.get("sub") != "system:serviceaccount:ocp-oidc-p1:" + sa:
+        raise ValueError()
+    state["stage"] = "jwt_time"
+    now = time.time()
+    iat, exp = claims.get("iat"), claims.get("exp")
+    nbf = claims.get("nbf", iat)
+    if not all(type(t) is int for t in (iat, exp, nbf)) or not (0 < iat <= now < exp and nbf <= now):
+        raise ValueError()
+
+
+def classify(exc):
+    data = getattr(exc, "data", None)
+    code = getattr(exc, "code", None)
+    status = getattr(exc, "status_code", None)
+    if status == 401 and isinstance(code, str) and (
+            code == "AuthenticationFail.OIDCToken" or code.startswith("AuthenticationFail.OIDCToken.")):
+        return "TOKEN_INVALID"
+    if status != 401 or code != "AuthenticationFail.NoPermission" or not isinstance(data, dict):
+        return "UNKNOWN"
+    messages = [data[k] for k in ("Message", "message", "ErrorMessage") if k in data]
+    if messages == ["There is no permission"]:
+        return "TRUST_PERMISSION_DENIED"
+    if messages == ["No such OIDC Provider registered."]:
+        return "PROVIDER_NOT_FOUND"
+    return "UNKNOWN"
 
 
 def probe(state=None, protected=None):
@@ -87,6 +160,8 @@ def probe(state=None, protected=None):
     if not token:
         raise ValueError()
     protected.append(token)
+    protected.extend(token.split("."))
+    validate(token, env, state)
     state["stage"] = "request"
     request = AssumeRoleWithOIDCRequest(
         oidctoken=token, oidcprovider_arn=env["ALIBABA_CLOUD_OIDC_PROVIDER_ARN"],
@@ -99,9 +174,12 @@ def probe(state=None, protected=None):
         grant = sts.assume_role_with_oidc(request)
     except Exception as exc:
         code = getattr(exc, "code", None)
-        not_trusted = code == "NoPermission.NotTrusted" and getattr(exc, "status_code", None) == 403
-        if env["PROBE_SA"] == "denied" and (code in DENIALS or not_trusted):
-            state["denial"] = diagnostic(state, exc, protected)
+        line = diagnostic(state, exc, protected)
+        forbidden = (getattr(exc, "status_code", None) == 403
+                     and code in DENIALS | {"NoPermission.NotTrusted"})
+        permission = classify(exc) == "TRUST_PERMISSION_DENIED" and "RequestId=unavailable" not in line
+        if env["PROBE_SA"] == "denied" and (forbidden or permission):
+            state["denial"] = line
             return "DENIED"
         raise
     state["status"] = getattr(grant, "status_code", None)

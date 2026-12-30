@@ -131,16 +131,33 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 
 ## 探针脱敏诊断
 
-探针随 Pod 命令下发，不需要因本次诊断变更重建 SDK 镜像。容器只输出一行。正例成功打印 VERIFIED，反例按预期被拒时打印 DENIED 和脱敏字段，失败时打印 P1_FAILED 和脱敏字段。Ansible 等待 Succeeded 或 Failed，在 no_log 下读取容器输出。仅 Succeeded 配合正确的完整成功标记才算通过。Failed 会在清理前报告经过第二次整行匹配的诊断，随后按原逻辑停止，always 仅清理该次创建的 Pod。
+探针随 Pod 命令下发，运行时需包含 SDK 依赖 cryptography。缺少依赖时停止，不能跳过验签。容器只输出一行。正例成功打印 VERIFIED，反例按预期被拒时打印 DENIED 和脱敏字段，失败时打印 P1_FAILED 和脱敏字段。Ansible 等待 Succeeded 或 Failed，在 no_log 下读取容器输出。仅 Succeeded 配合正确的完整成功标记才算通过。Failed 会在清理前报告经过第二次整行匹配的诊断，随后按原逻辑停止，always 仅清理该次创建的 Pod。
 
 | stage | 排查位置 |
 |---|---|
 | sdk_import、config、token、request | SDK 导入、环境、投射令牌文件、请求构造 |
+| jwt_format、jwt_kid、jwt_signature | 紧凑格式、唯一匹配的公钥、RS256 验签 |
+| jwt_iss、jwt_aud、jwt_sub、jwt_time | 颁发者、受众、当前 SA、时间窗口 |
 | sts_client、AssumeRoleWithOIDC | 匿名客户端初始化与换票请求 |
 | unexpected_grant | 反例意外获得响应，立即检查信任、审计及可能签发的会话 |
 | credentials、caller_client | 临时凭据完整性、身份查询客户端初始化 |
 | GetCallerIdentity、identity | 身份查询及返回的账号、身份类型、角色和会话比对 |
 | diagnostic、pod | 诊断生成失败或未获得安全可用的结果 |
+
+### 本地验签和反例分类
+
+本版仅离线验证。Ansible 向 Pod 传入预期 Issuer 和与托管文档核对过的公开 JWKS。探针只使用这些公钥，要求唯一 kid、RSA 和 RS256，拒绝重复 JSON 字段。验签后精确比较 iss、aud（仅 sts.aliyuncs.com 字符串或单元素数组）和 sub。两个 Pod 分别检查自己的 system:serviceaccount:ocp-oidc-p1:probe 或 system:serviceaccount:ocp-oidc-p1:denied。iat 不得晚于当前时间，exp 必须在将来，有 nbf 时必须已生效。失败只输出固定阶段和脱敏诊断，不发起换票。成功进入换票阶段意味着本地检查已通过，不记录声明值。
+
+[STS 错误码表](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-errorcodes)为 HTTP 401 AuthenticationFail.NoPermission 列出两种消息。[ACK RRSA 排错指南](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services)将权限消息关联到角色信任策略。[ACK NAS 挂载指南](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/mount-a-nas-volume-by-using-rrsa-temporary-credentials)建议检查 sub 与 aud。以下消息是文档中的固定常量，仅在内存中逐字比较 SDK data 中唯一的 Message、message 或 ErrorMessage，不解析拼接的异常文本。
+
+| 换票响应 | category | 判定 |
+|---|---|---|
+| 上述 401 及 `There is no permission` | TRUST_PERMISSION_DENIED | 只有正例身份验证已通过、denied 本地检查通过且返回有效 UUID RequestId 才接受 |
+| 同码及 `No such OIDC Provider registered.` | PROVIDER_NOT_FOUND | 失败 |
+| 401 AuthenticationFail.OIDCToken 或其点分子码 | TOKEN_INVALID | 失败 |
+| 其余消息、缺失或冲突字段 | UNKNOWN | 401 失败。403 另按下方明确服务码判定 |
+
+该分类表示受控正反例下的权限拒绝，不能证明服务端具体哪项条件失败。第四次窗口未采集分类，ActionTrail 未命中请求，不追认历史结果。仍需售后确认具体条件。
 
 ### 匿名请求与数据边界
 
@@ -162,8 +179,8 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 以下为合成的离线测试样例。示例码和 RequestId 不对应之前的实机请求。
 
 ```text
-probe P1_FAILED stage=AssumeRoleWithOIDC code=NewService.Error_12-v2 http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB
-denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB
+probe P1_FAILED stage=AssumeRoleWithOIDC code=NewService.Error_12-v2 http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB category=UNKNOWN
+denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB category=UNKNOWN
 ```
 
 | 字段 | 提取和保护 |
@@ -172,7 +189,7 @@ denied DENIED stage=AssumeRoleWithOIDC code=AccessDenied http_status=403 Request
 | http_status | 优先使用 SDK 的 status_code，兼容 statusCode、StatusCode。仅接受 100 至 599 的整数或三位数字字符串。缺失或非法时显示 unavailable。收到成功响应后若本地断言失败，可以显示 200 |
 | RequestId | 只接受当前调用的 request_id、RequestId 或 requestId 中符合 UUID 格式的值，缺失或异常时显示 unavailable。进入身份查询前清除换票调用的元数据 |
 
-探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。反例仍要求在 AssumeRoleWithOIDC 阶段得到 AccessDenied、NoPermission、Forbidden.RAM 或 HTTP 403 的 NoPermission.NotTrusted，任意其他 403 都不能单凭 HTTP 状态通过。
+探针拦截凭据前缀、令牌特征和与本次持有的敏感值重合的字段。禁止打印异常消息、原始响应、环境变量、JWT、临时 AK/SK 或 SecurityToken。Ansible 用 no_log 读取结果并独立校验阶段、字段和整行格式，遇到多行、敏感特征、状态与标记不符时返回 NoSafeResult。可记录的服务码范围扩大不会放宽授权判定。除上述严格分类的 401 外，反例只接受 AssumeRoleWithOIDC 阶段的 HTTP 403 配合 AccessDenied、NoPermission、Forbidden.RAM 或 NoPermission.NotTrusted。
 
 排查时在私有记录中保留调用时间、端点、阶段、错误码、HTTP 状态和 RequestId。缺少 RequestId 不能证明请求没有到达服务端。禁止根据历史 OtherServiceError 反推原始码或 HTTP 状态。下次实机前按 [离线回归](OIDC-P1.md#5-离线回归) 复核两层校验。增强代码提交前只做离线验证，第三次窗口再实测。9 项 SDK 单测、OSS 和 Route 两套模拟回归、ansible-lint 均通过。
 

@@ -267,6 +267,8 @@ if cmd == 'oc':
         spec = data['spec']
         sa = spec['serviceAccountName']
         env = {v['name']: v['value'] for v in spec['containers'][0]['env']}
+        assert env['PROBE_ISSUER'].endswith('/ocp-'+uid)
+        assert json.loads(env['PROBE_JWKS'])['keys'][0]['alg'] == 'RS256'
         assert env['PROBE_STS_REGION'] == 'cn-wulanchabu'
         assert env['PROBE_STS_ENDPOINT'] == ('sts-vpc.' if os.environ.get('ROUTE_TEST') else 'sts.') + 'cn-wulanchabu.aliyuncs.com'
         assert spec['automountServiceAccountToken'] is False
@@ -290,7 +292,11 @@ if cmd == 'oc':
             if os.getenv('BAD_PROBE') == 'unsafe':
                 print('NEVER_DISPLAY_MARKER')
             sys.exit()
-        print('VERIFIED' if '-probe-' in args[1] else 'DENIED stage=AssumeRoleWithOIDC code=AccessDenied ' + meta)
+        if '-denied-' in args[1] and not os.getenv('ROUTE_TEST'):
+            print('DENIED stage=AssumeRoleWithOIDC code=AuthenticationFail.NoPermission '
+                  + meta.replace('403', '401') + ' category=TRUST_PERMISSION_DENIED')
+            sys.exit()
+        print('VERIFIED' if '-probe-' in args[1] else 'DENIED stage=AssumeRoleWithOIDC code=AccessDenied ' + meta + ' category=UNKNOWN')
         sys.exit()
     if args[0] == 'delete' and args[1].startswith('pod/oidc-p1-'):
         sys.exit()

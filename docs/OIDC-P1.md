@@ -51,7 +51,7 @@ podman push --digestfile /tmp/oidc-p1.digest "$IMAGE"
 cat /tmp/oidc-p1.digest
 ```
 
-编辑已被 Git 忽略的 `oidc-p1.yml`，替换全部示例值。使用绝对 kubeconfig 路径、字符串账号 ID、实际 UUID、Bucket 地域和 `registry.example.com/lab/oidc-probe@sha256:...`。不要把 AK、SK、JWT 或 kubeconfig 内容写入该文件。镜像只提供 SDK，Ansible 将仓库内的探针作为 Pod 命令传入。
+编辑已被 Git 忽略的 `oidc-p1.yml`，替换全部示例值。使用绝对 kubeconfig 路径、字符串账号 ID、实际 UUID、Bucket 地域和 `registry.example.com/lab/oidc-probe@sha256:...`。不要把 AK、SK、JWT 或 kubeconfig 内容写入该文件。镜像提供 SDK 和 cryptography，Ansible 将仓库内的探针作为 Pod 命令传入。
 
 ## 3. 分阶段执行
 
@@ -95,7 +95,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
 ## 4. 验收和退出
 
 - 应同时看到 `probe VERIFIED` 和 `denied DENIED`，且 Play recap 无失败。两个 Pod 均禁用默认 API Token，只投射受众为 sts.aliyuncs.com 的 3600 秒 Token。仅允许 system:serviceaccount:ocp-oidc-p1:probe 担任 ocp-<CLUSTER_ID>-p1 角色。角色没有业务策略。
-- 正例匿名调用 [AssumeRoleWithOIDC](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，使用换得的 900 秒临时凭证调用 GetCallerIdentity，校验账号、角色和会话。反例使用同一命名空间的 denied SA，只有明确的权限拒绝才通过。超时、镜像失败或未知错误不算通过。通过 ActionTrail 核对换票记录。不要收集原始 JWT、STS 响应或带令牌的请求 URL。
+- 正例匿名调用 [AssumeRoleWithOIDC](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，使用换得的 900 秒临时凭证调用 GetCallerIdentity，校验账号、角色和会话。两个 Pod 均须先通过[本地验签、Claims 检查和分类规则](OIDC-ISSUER.md#本地验签和反例分类)。反例使用同一命名空间的 denied SA，只有明确的权限拒绝才通过。超时、镜像失败或未知错误不算通过。通过 ActionTrail 核对换票记录。不要收集原始 JWT、STS 响应或带令牌的请求 URL。
 - 真实实验应另做一次错误账号和错误 CA 指纹复验，确认被阻止。签名密钥变化时停止实验，检查新旧公钥、缓存和信任关系，不要直接覆盖线上 JWKS。P1 不承担自动轮换、三小时续期或 ECS/OSS 业务访问验收。
 - 探针在 always 阶段尝试清理。实验结束先 audit 和 revoke，按需单独回滚，核实旧会话到期后再执行 cleanup。仅回收专用对象，保留 Namespace、Bucket 和 DNS。安装卸载入口 99 不执行 P1.9。
 
