@@ -109,7 +109,7 @@ def run(case):
         events = log.read_text().splitlines() if log.exists() else []
         assert (result.returncode == 0) == (case in successes), (case, result.stdout[-2300:])
         if case not in successes:
-            expected = {"degraded": "Require current rollouts", "audit-mismatch": "Read each disk or snapshot", "wrong": "Match the installed cluster", "denied": "Validate explicit recovery",
+            expected = {"oidc-active": "Block teardown until OIDC consumers", "degraded": "Require current rollouts", "audit-mismatch": "Read each disk or snapshot", "wrong": "Match the installed cluster", "denied": "Validate explicit recovery",
                         "outage": "Match the installed cluster", "reachable": "Validate explicit recovery",
                         "unregistered": "Match the installed cluster", "hidden": "Refuse an untracked cluster",
                         "replaced": "Refuse drift", "smoke-conflict": "Require consistent double lookup"}
@@ -142,7 +142,7 @@ def pagination():
 pagination()
 for scenario in sys.argv[1:] or ["health-ecs_ownership", "health-workers", "health-capa_digest", "health-disk", "health-nas", "health-ccm",
                                   "health", "degraded", "diagnostics", "audit", "audit-mismatch", "preview", "foreign",
-                                  "lifecycle", "hidden", "plan", "mirror", "wrong", "denied", "outage", "reachable", "unregistered", "vpc",
+                                  "lifecycle", "hidden", "oidc-active", "plan", "mirror", "wrong", "denied", "outage", "reachable", "unregistered", "vpc",
                                   "bad-tag", "truncated", "replaced", "enroll", "online", "apsara", "offline",
                                   "offline-conflict", "smoke-disappeared", "smoke-terminated", "smoke-conflict"]:
     run(scenario)

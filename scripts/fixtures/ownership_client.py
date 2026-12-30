@@ -105,6 +105,12 @@ if cmd == "delete":
         event("cleanup")
     out()
 assert cmd == "get", args
+if kind == "deployments.apps,daemonsets.apps,pods":
+    assert "-A" in args
+    pod = dict(kind="Pod", metadata=dict(namespace="capa-system", name="old"),
+               spec=dict(serviceAccountName="capa-controller-manager",
+                         containers=[dict(env=[dict(name="ALIBABA_CLOUD_OIDC_TOKEN_FILE", value="DO_NOT_EXPORT")])]))
+    out(items=[pod] if case == "oidc-active" else [])
 if kind in ("deployment", "daemonset", "pods") and "-n" in args:
     scope = args[args.index("-n")+1]
     key = {"capa-system":"capa", "alibaba-cloud-csi-operator-system":"csi",

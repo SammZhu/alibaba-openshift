@@ -263,7 +263,7 @@ jobs:
           - health-disk health-nas health-ccm
           - audit audit-mismatch foreign
           - lifecycle hidden
-          - online apsara
+          - online apsara oidc-active
           - offline offline-conflict
           - smoke-disappeared smoke-terminated smoke-conflict
     steps:

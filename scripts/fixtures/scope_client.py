@@ -55,7 +55,10 @@ if Path(__file__).name == "oc":
                status=dict(observedGeneration=2, conditions=[
                    dict(type="Available", status="True", reason="Disabled"),
                    dict(type="Degraded", status="False"), dict(type="Progressing", status="False")]))
-    if kind in ("crd", "kube-system"):
+    if kind == "deployments.apps,daemonsets.apps,pods":
+        assert op == "get" and "-A" in args
+        output(items=[])
+    if kind in ("crd", "kube-system", "crd/alibabacloudcsidrivers.csi.alibabacloud.com"):
         sys.exit(0)
     if kind.startswith("storageclasses") or kind == "pv,pvc,volumesnapshotcontents.snapshot.storage.k8s.io":
         output(items=[])
