@@ -2,7 +2,7 @@
 
 本页以默认 OSS 模式为例。使用 [OpenShift Route 和独立操作机](OIDC-ROUTE.md) 时请改用 Route 输入文件，无需 OSS。两种模式都可以只执行 plan。若 Discovery 和 JWKS 已发布，可按 [P1.7 独立 RAM 准备](OIDC-RAM.md) 运行 prepare_ram，不修改 Issuer。
 
-[第五次实测](OIDC-ISSUER.md#window-5) 正反例通过。反例 401 精确分类为 TRUST_PERMISSION_DENIED，杭州 OSS Issuer 保持生效。
+[第五次实测](OIDC-ISSUER.md#window-5) 正反例通过。反例 401 精确分类为 TRUST_PERMISSION_DENIED，随后已完成 [P1.9 退出](OIDC-EXIT.md)，恢复默认 Issuer。
 
 **升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 

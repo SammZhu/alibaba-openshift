@@ -1,6 +1,6 @@
 # P1.9 · RHDP 到期前撤信与退出
 
-[退出 Playbook](../ansible/playbooks/identity-oidc-exit.yml) 独立于安装、99 和 [P1.8 回滚](OIDC-ISSUER.md)。默认只读。它不会修改 Issuer、自动续租、安排定时任务或释放 RHDP。以下写操作仅供获批的退出窗口使用，删除路径仅做离线演练，实机只验证了 Route 模式的 audit 和 inventory。
+[退出 Playbook](../ansible/playbooks/identity-oidc-exit.yml) 独立于安装、99 和 [P1.8 回滚](OIDC-ISSUER.md)。默认只读。它不会修改 Issuer、自动续租、安排定时任务或释放 RHDP。以下写操作仅供获批的退出窗口使用，本次 RHDP 撤信、回滚、两种托管清理及零变更复跑均已通过，详见文末实测记录。
 
 **首要验收是域名释放前云端信任已撤销。** 在建立信任前登记 RHDP 到期时间、时区、操作人和备份联系人。建议至少提前一天复核，短租期应在实验开始时就预留退出时间。根据最长会话、回滚和故障处理时间倒排，时间不足时先延期，不能把关停集群当作撤信。停止自动部署、发布、换票及并发写入，不要在退出期间重跑 prepare_ram、apply 或 switch。
 
@@ -93,4 +93,35 @@ env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_REMOTE_TEMP="$(mktemp -d)" ANSIB
 
 ## 内置镜像仓库的额外资源
 
-使用 [探针构建入口](OIDC-IMAGE.md) 后，另行盘点 ocp-oidc-p1 下的 p1-sts-probe ImageStream、对应 Build 和构建 Pod。它们不属于 P1.9 自动删除范围。撤信、回滚和探针验证结束前保留所需镜像。
+默认保留镜像。使用[探针构建入口](OIDC-IMAGE.md)的独占实验环境，可在上述 Bash 会话中额外指定原 Build 全名与构建时保存的摘要文件。先检查没有其他工作负载或构建依赖此镜像。需要专用命名空间的 builds.build.openshift.io 和 imagestreams.image.openshift.io 的 get、delete 权限。下例中的 BUILD_NAME 和 IMAGE_FILE 分别为已复核的实际构建名与 probe-image.yml 路径。
+
+```bash
+IMG=(-e "oidc_exit_build=${BUILD_NAME:?}" -e @"${IMAGE_FILE:?}")
+"${EX[@]}" -e oidc_exit=inventory "${IMG[@]}"
+```
+
+确认只涉及本次实验的专用 Build 和单标签 ImageStream。撤信、恢复、会话到期及上文所有清理前提成立后，运行以下命令两次，第二次要求 changed=0。
+
+```bash
+"${EX[@]}" -e oidc_exit=cleanup -e "oidc_confirm=${CLUSTER_ID:?}" \
+  -e "oidc_exit_confirm=cleanup/${ACCOUNT:?}/ocp-$CLUSTER_ID" \
+  -e oidc_sessions_expired=true -e oidc_exclusive_hosting=true "${IMG[@]}"
+"${EX[@]}" -e oidc_exit=inventory "${IMG[@]}"
+```
+
+该选项是在原 cleanup 范围上额外清理镜像。先验证集群标签、输出目标、构建状态和摘要，再按 UID、resourceVersion 删除 Build 及 ImageStream。构建 Pod 由所属 Build 级联回收。最终要求 image_targets=0，并用 `oc -n ocp-oidc-p1 get builds,imagestreams,pods` 检查残留。不对镜像仓库执行全局垃圾回收。若同时部署 Route 和 OSS，两种配置分别盘点和清理，镜像选项只需随一种配置传入。
+
+## 2026-12-30 RHDP 实机退出
+
+北京时间 10:09–10:19，Srv-Down 使用第五次窗口的恢复快照。基础提交 3178edd，清理时另加载本次新增的内置构建退出任务。先撤信后回滚，清理前后均核对默认 Discovery、Authentication、JWKS、readyz 和控制平面。
+
+| Ansible 阶段 | 首次 ok / changed | 复跑 ok / changed |
+|---|---|---|
+| OSS 专用角色和 Provider 撤信 | 16 / 2 | 5 / 0 |
+| 第五次快照回滚 | 22 / 1 | 21 / 0 |
+| OSS、两个 SA、专用 Build 与 ImageStream 清理 | 53 / 6 | 31 / 0 |
+| Route、Service、Deployment、ConfigMap 清理 | 35 / 4 | 23 / 0 |
+
+表中 failed 和 unreachable 均为 0。撤信前只读检查确认信任策略和零附加权限。撤信后首轮一小时 ActionTrail 查询的杭州全量结果达到分页上限，改为三个 20 分钟窗口后均翻完。两地仅观察到一次同名换票，核对专用角色、正例会话名、时间和 900 秒请求时长均一致。等到 10:16 后再清理。该判断仅适用于本次独占实验，不能据此推断其他环境的会话时长或审计完整性。
+
+最终 audit 和两套 inventory 均为零变更。Role 和 Provider 不存在，专用 Kubernetes 目标和两个 OSS 键为空，image_targets=0，构建 Pod 和发布副本已回收。Authentication 11 → 12，UID、spec 与第 10 代基线一致。默认 Issuer 为 https://kubernetes.default.svc，JWKS 未变，34 个组件正常，ClusterVersion Failing=False。保留命名空间及默认 SA、Bucket、DNS 和私有恢复材料。未释放 RHDP 租约。

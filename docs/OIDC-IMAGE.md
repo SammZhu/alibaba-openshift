@@ -22,7 +22,7 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc-image.yml \
 
 构建输入来自 files/oidc/Containerfile 和 requirements.txt。Playbook 内联依赖清单，不上传整个仓库。镜像提供 Python 与 SDK，探针程序由探针 Pod 命令传入。Build 在集群执行，Srv-Down 负责编排。首次创建 p1-sts-probe ImageStream、按配方哈希命名的 Build 及操作机上的 0600 摘要文件。检查 Build 完成状态、源配方、归属及输出，核对 ImageStreamTag 的摘要。只引用内置仓库的不可变摘要。
 
-相同输入复跑复用已有 Build，预期 changed=0。配方哈希不追踪上游浮动基础镜像或间接依赖变化。已有失败 Build 不会被自动替换，先用 oc -n ocp-oidc-p1 logs build/实际名称 排查。已有不同摘要的文件不会覆盖，新版本使用另一个私有目录下的 probe-image.yml 并审核后引用。P1.9 不自动删除 Build、构建 Pod 或 ImageStream，退出时应单独盘点。
+相同输入复跑复用已有 Build，预期 changed=0。配方哈希不追踪上游浮动基础镜像或间接依赖变化。已有失败 Build 不会被自动替换，先用 oc -n ocp-oidc-p1 logs build/实际名称 排查。已有不同摘要的文件不会覆盖，新版本使用另一个私有目录下的 probe-image.yml 并审核后引用。P1.9 默认保留这些资源。独占环境可按[镜像清理指南](OIDC-EXIT.md#内置镜像仓库的额外资源)显式指定 oidc_exit_build 和原镜像摘要文件。
 
 ## 原版只读预检
 

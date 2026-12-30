@@ -133,3 +133,7 @@
     loop_var: victim
     label: "{{ victim.kind }}/{{ victim.name }}"
   when: phase == 'cleanup'
+
+- name: Inspect or retire the separately confirmed internal probe build
+  ansible.builtin.include_tasks: exit_image.yml
+  when: oidc_exit_build | default('') | length > 0
