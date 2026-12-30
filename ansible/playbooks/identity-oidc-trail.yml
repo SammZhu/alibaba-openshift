@@ -1,0 +1,52 @@
+---
+- name: Inspect only sanitized STS audit evidence
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Require a bounded P1 incident and public cloud profile
+      ansible.builtin.assert:
+        that:
+          - cloud_platform == 'public' and not ansible_check_mode
+          - oidc_action is not defined and oidc_exit is not defined
+          - not (oidc_change_issuer | default(false) | bool or oidc_rollback_issuer | default(false) | bool)
+          - oidc_profile is match('^[a-zA-Z0-9_][a-zA-Z0-9_-]*\Z')
+          - trail_request is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
+          - trail_start is match('^[0-9-]{10}T[0-9:]{8}Z\Z')
+          - trail_end is match('^[0-9-]{10}T[0-9:]{8}Z\Z')
+          - 0 < ((trail_end | to_datetime(fmt)) - (trail_start | to_datetime(fmt))).total_seconds() <= 3600
+      vars:
+        fmt: '%Y-%m-%dT%H:%M:%SZ'
+    - name: Verify the account before inspecting regional history
+      ansible.builtin.command:
+        argv: [aliyun, sts, GetCallerIdentity, --region, cn-wulanchabu, --endpoint, sts.cn-wulanchabu.aliyuncs.com,
+               --secure, --profile, "{{ oidc_profile }}"]
+      register: trail_identity
+      changed_when: false
+      failed_when: trail_identity.rc != 0 or (trail_identity.stdout | from_json).AccountId != oidc_account
+      no_log: true
+    - name: Read ActionTrail by ID and independently by API name
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../files/oidc/trail.py"
+          - "{{ oidc_profile }}"
+          - "{{ item.0 }}"
+          - "{{ item.1 }}"
+          - "{{ trail_request }}"
+          - "{{ trail_start }}"
+          - "{{ trail_end }}"
+      loop: "{{ ['cn-wulanchabu', 'cn-hangzhou'] | product(['EventId', 'EventName', 'Window']) | list }}"
+      changed_when: false
+      register: trail_reads
+      no_log: true
+    - name: Report fixed categories without identities or raw audit fields
+      ansible.builtin.debug:
+        msg: "{{ item.item | join('/') }} {{ item.stdout }}"
+      loop: "{{ trail_reads.results }}"
+      loop_control:
+        label: "{{ item.item | join('/') }}"
+    - name: Flag missing access or incomplete coverage
+      ansible.builtin.assert:
+        that: (item.stdout | from_json).complete | default(false)
+      loop: "{{ trail_reads.results }}"
+      no_log: true

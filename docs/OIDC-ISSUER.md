@@ -214,3 +214,17 @@ Srv-Down 独立环境使用 010593c，RHDP CNV 单节点 4.20.51，杭州 OSS，
 第三次是正例收到该 401，第四次是反例。先成功后拒绝符合精确主体限制的预期，但此码也可能指向 Provider 查找问题。保留失败判定，不能仅凭 401 证明命中了 oidc:sub 条件。建议请阿里云用本次反例 RequestId 确认匹配失败项。不要放宽主体、增加业务策略或把通用 401 加入成功名单。
 
 独立回滚 ok=22 changed=1 failed=0，generation 9 → 10。Authentication UID 和 spec 与第 8 代一致，字段存在且为空，实时 Issuer 为 https://kubernetes.default.svc。JWKS 未变，readyz 返回 ok，34 个 ClusterOperator 均可用、无升级或降级状态。ClusterVersion 的 Failing 可能滞后，需另行等待 `oc wait clusterversion/version --for=condition=Failing=False --timeout=5m`。保留已修正的专用角色，未执行撤信或资源清理。
+
+## ActionTrail 只读复查
+
+在 ansible 目录运行，使用实验账号的原配置和私有窗口报告中的反例请求 ID。只需现有的 GetCallerIdentity 和 LookupEvents 访问能力。查询失败时停止，不授予新权限。不要启用 CLI 调试或保存原始响应。
+
+```bash
+ansible-playbook -i inventory.yml playbooks/identity-oidc-trail.yml \
+  -e @oidc-p1.yml -e "trail_request=${REQUEST_ID:?set incident request UUID}" \
+  -e trail_start=2026-12-29T14:00:00Z -e trail_end=2026-12-29T15:00:00Z
+```
+
+按[阿里云请求 ID 查询指南](https://help.aliyun.com/zh/openapi/support/how-to-get-requestid)用 EventId 查询，再按 EventName 和无过滤时间窗独立检查[事件的 requestId](https://help.aliyun.com/zh/sls/actiontrail)。仅返回固定分类和计数，不输出请求参数、响应正文、身份或错误原文。每组最多 5 页，每页 50 条，未翻完则失败，缩短时间窗复查。complete 表示查询翻页完成，matches 为空表示未找到对应请求。mentions_sub 只说明错误中提到条件，不能据此断定原因。
+
+Srv-Down 第四次窗口复查，先看 UTC 14:22–14:33，再扩大至 14:00–15:00。最终复跑校验账号成功，ok=5 changed=0 failed=0。乌兰察布 14 条中仅 1 条 AssumeRoleWithOIDC，请求 ID 不同且无顶层错误字段。杭州 124 条中无同名事件。两地三种查询均已翻完，未命中反例。不能断言未记录所有匿名失败，也不能确认 oidc:sub 拒绝。保留原验收判定，请售后按私有 RequestId 核对 STS 服务端记录。
