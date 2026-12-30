@@ -18,7 +18,7 @@
 
 ## 准备独立操作机
 
-从已检出 PR 分支的控制端仓库根目录执行。RHEL 需要 Git、Python 3.12（含 venv 和 ensurepip）、oc、curl、OpenSSL、可用的命名 aliyun Profile，以及访问 GitHub 和 Python 包镜像的网络。示例使用已核对主机指纹的 SSH 别名 srvdown。使用其他设备时更换别名。先核对当前提交属于远端 feat/oidc-infra-poc。
+从已检出审核版本的控制端仓库根目录执行。RHEL 需要 Git、Python 3.12（含 venv 和 ensurepip）、oc、curl、OpenSSL、可用的命名 aliyun Profile，以及访问 GitHub 和 Python 包镜像的网络。示例使用已核对主机指纹的 SSH 别名 srvdown。使用其他设备时更换别名。先确认当前提交可从官方仓库的 main 或已审核的远端分支获取。初始化入口按完整提交 SHA 检出，不依赖临时分支名。
 
 ```bash
 INVENTORY=$(mktemp)

@@ -59,7 +59,6 @@
       ansible.builtin.git:
         repo: https://github.com/SammZhu/alibaba-openshift.git
         dest: "{{ p1_checkout }}"
-        refspec: '+refs/heads/feat/oidc-infra-poc:refs/remotes/origin/feat/oidc-infra-poc'
         version: "{{ p1_revision }}"
         force: false
     - name: Provide session-only paths without editing shell profiles
