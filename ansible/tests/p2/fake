@@ -89,7 +89,7 @@ if op == "GetRole" and option("--RoleName") == "dedicated-node":
     out({"Role": dict(Arn=base+"role/dedicated-node", RoleId="999" if fault == "node" else "1234567890123456789",
                       AssumeRolePolicyDocument=json.dumps(trust))})
 name = option("--RoleName") if "--RoleName" in args else option("--PolicyName").removesuffix("-access")
-assert name in ["ocp-"+cid+"-p2-"+c for c in ("capa", "ccm", "csi")]
+assert name in ["ocp-"+cid+"-p2-"+c for c in ("capa", "ccm", "csi", "csi-disk-controller", "csi-disk-node", "csi-nas-controller", "csi-nas-node")]
 role, policy, linked = [root/(name+"."+part) for part in ("role", "policy", "link")]
 if "--PolicyName" in args:
     assert option("--PolicyName") == name+"-access"

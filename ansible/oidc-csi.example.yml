@@ -1,0 +1,9 @@
+---
+# Offline overlay for oidc-p2.example.yml. Never deploy these synthetic values.
+csi_oidc_operator_digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+csi_oidc_plugin_digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+p2_components:
+  csi-disk-controller: {namespace: kube-system, service_account: csi-disk-controller, profile: disk-v1, snapshots: true}
+  csi-disk-node: {namespace: kube-system, service_account: csi-disk-node, profile: disk-v1}
+  csi-nas-controller: {namespace: kube-system, service_account: csi-nas-controller, profile: nas-v1, vswitch_id: vsw-reviewed123}
+  csi-nas-node: {namespace: kube-system, service_account: csi-nas-node, profile: nas-v1}

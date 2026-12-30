@@ -25,11 +25,44 @@ def allow(actions, resource, **conditions):
     return result
 
 
+CSI = {"csi-" + driver + "-" + service for driver in ("disk", "nas") for service in ("controller", "node")}
+
+
+def csi_policy(component, spec, account, region):
+    driver = component.split("-")[1]
+    require(spec.get("profile") == driver + "-v1", "Unexpected CSI permission profile")
+    if driver == "nas":
+        fs = f"acs:nas:{region}:{account}:filesystem/*"
+        rules = [allow(["nas:DescribeFileSystems"], fs)]
+        if component.endswith("-controller"):
+            vsw = spec.get("vswitch_id")
+            require(valid(vsw, r"vsw-[a-z0-9]{5,32}"), "Review the dedicated NAS vSwitch")
+            rules.extend([allow(["nas:DescribeMountTargets", "nas:CreateFileSystem", "nas:DeleteFileSystem", "nas:DeleteMountTarget",
+                                 "nas:TagResources"], fs),
+                          allow(["nas:CreateMountTarget"], [fs, f"acs:vpc:{region}:{account}:vswitch/{vsw}"])])
+        return rules
+    base = f"acs:ecs:{region}:{account}:"
+    disk, instance, snapshot = (base + kind + "/*" for kind in ("disk", "instance", "snapshot"))
+    rules = [allow(["ecs:DescribeDisks"], disk), allow(["ecs:DescribeInstances", "ecs:DescribeInstanceAttribute"], instance)]
+    if component.endswith("-controller"):
+        snapshots = spec.get("snapshots", False)
+        require(isinstance(snapshots, bool), "Review disk snapshots")
+        rules.extend([allow(["ecs:CreateDisk"], [disk, snapshot] if snapshots else disk),
+                      allow(["ecs:DeleteDisk", "ecs:ResizeDisk"], disk),
+                      allow(["ecs:AttachDisk", "ecs:DetachDisk"], [disk, instance]),
+                      allow(["ecs:AddTags", "ecs:TagResources"], [disk, snapshot] if snapshots else disk),
+                      allow(["ecs:DescribeInstanceHistoryEvents"], "*")])
+        if snapshots:
+            rules.extend([allow(["ecs:CreateSnapshot"], [disk, snapshot]),
+                          allow(["ecs:DescribeSnapshots", "ecs:DeleteSnapshot"], snapshot)])
+    return rules
+
+
 def render(components, account, cluster, host, region, sts_endpoint):
     require(valid(account, r"[0-9]{16}") and valid(cluster, UUID) and cluster != "00000000-0000-0000-0000-000000000000"
             and valid(host, DNS + r"(?:\." + DNS + ")+") and valid(region, r"cn-[a-z0-9-]+"),
             "Invalid public cloud P2 target")
-    require(isinstance(components, dict) and components and set(components) <= {"capa", "ccm", "csi"},
+    require(isinstance(components, dict) and components and set(components) <= ({"capa", "ccm", "csi"} | CSI),
             "Select one or more supported components")
     prefix = "ocp-" + cluster
     issuer = "https://" + host + "/" + prefix
@@ -42,16 +75,22 @@ def render(components, account, cluster, host, region, sts_endpoint):
         worker = component == "capa" and spec.get("profile") in ("worker", "worker-v2")
         strict = worker and spec["profile"] == "worker-v2"
         allowed = {"namespace", "service_account", "profile"}
+        if component == "csi-disk-controller":
+            allowed.add("snapshots")
+        if component == "csi-nas-controller":
+            allowed.add("vswitch_id")
         if worker:
             allowed.update({"cluster_uid", "vpc_id", "worker_role"})
         if strict:
             allowed.update({"machine_namespace", "instance_types",
                             "post_boot_metadata", "worker_role_id", "ignition_oss"})
-        require(set(spec) <= allowed and (worker or spec.get("profile") == "observe"),
+        require(set(spec) <= allowed and (component in CSI or worker or spec.get("profile") == "observe"),
                 "Unknown option or permission profile")
         ns, sa = spec.get("namespace"), spec.get("service_account")
         require(valid(ns, DNS) and valid(sa, DNS) and sa != "default" and ns != "ocp-oidc-p1"
                 and ((ns, sa) == CAPA) == (component == "capa"), "Invalid or reserved workload identity")
+        if component in CSI or (ns == "kube-system" and sa in CSI):
+            require(component in CSI and (ns, sa) == ("kube-system", component), "Reserved CSI identity")
         sub = f"system:serviceaccount:{ns}:{sa}"
         require(sub not in subjects, "Each role needs its own service account")
         subjects.add(sub)
@@ -63,6 +102,8 @@ def render(components, account, cluster, host, region, sts_endpoint):
         }]}
         statements = [allow(["ecs:DescribeDisks"], ecs + "disk/*") if component == "csi"
                       else allow(["ecs:DescribeInstances"], ecs + "instance/*")]
+        if component in CSI:
+            statements = csi_policy(component, spec, account, region)
         offload = None
         if worker:
             uid, vpc = spec.get("cluster_uid"), spec.get("vpc_id")

@@ -1,5 +1,7 @@
 # 公有云和 Apsara 巡检
 
+> [P2.8 CSI 身份迁移](OIDC-CSI.md)　Disk 与 NAS 的控制器和节点分别绑定角色。默认认证不变。候选 Operator 和新 CRD 尚未发布，仅离线验证。切换后须先回滚再运行原 08 或变更后端。
+
 ## AEVP Worker
 
 在仓库根目录用 ansible-core 2.18 验证单区、跨区及拒绝用例。

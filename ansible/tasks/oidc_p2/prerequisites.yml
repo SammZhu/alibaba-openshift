@@ -77,3 +77,34 @@
           ansible.builtin.assert:
             that: (node_role.stdout | from_json).Role | p2_node_role(oidc_account, p2_components.capa)
           no_log: true
+
+- name: Require a staged CSI driver in the selected account
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'alibabacloudcsidriver', 'cluster', '-o', 'json'] }}"
+  register: _staged_driver
+  changed_when: false
+  failed_when: >-
+    _staged_driver.rc != 0 or _parent.metadata.deletionTimestamp is defined or
+    _parent.spec.auth.oidc.account != oidc_account or _parent.spec.auth.oidc.clusterID != oidc_cluster_id or
+    _parent.spec.auth.oidc.phase not in ['Prepare', 'Active'] or
+    _parent.status.observedGeneration != _parent.metadata.generation
+  vars:
+    _parent: "{{ _staged_driver.stdout | from_json }}"
+  when: identities | selectattr('component', 'match', '^csi-') | list | length > 0
+  no_log: true
+
+- name: Require operator controlled CSI accounts before granting trust
+  when: item.component.startswith('csi-')
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', 'kube-system', 'get', 'sa', item.component, '-o', 'json'] }}"
+  loop: "{{ identities }}"
+  register: _owned_sa
+  changed_when: false
+  failed_when: >-
+    _owned_sa.rc != 0 or (_owned_sa.stdout | from_json).metadata.deletionTimestamp is defined or
+    ((_owned_sa.stdout | from_json).metadata.ownerReferences | default([]) |
+    selectattr('kind', 'equalto', 'AlibabaCloudCSIDriver') | selectattr('name', 'equalto', 'cluster') |
+    selectattr('controller', 'equalto', true) | map(attribute='uid') | list != [_csi_parent.metadata.uid])
+  vars:
+    _csi_parent: "{{ _staged_driver.stdout | from_json }}"
+  no_log: true

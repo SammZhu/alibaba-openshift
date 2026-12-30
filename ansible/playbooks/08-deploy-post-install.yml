@@ -77,6 +77,15 @@
         that: not _legacy_capa.stdout or (_legacy_capa.stdout | from_json | capa_legacy_safe)
         fail_msg: Use the explicit Phase 08 CAPA identity rollback before normal deployment.
 
+    - name: Protect CSI workload identity before resolving credentials
+      ansible.builtin.include_tasks:
+        file: ../tasks/oidc_p2/legacy_csi.yml
+        apply:
+          delegate_to: ownership_target
+      vars:
+        _legacy_kc: "{{ _own_kc }}"
+      when: csi_managed | default(true) | bool
+
     - name: Resolve Alibaba AK/SK (cloud_env on apsara, aliyun config on public)
       ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
 
@@ -691,6 +700,12 @@
       register: capa_metrics_apply
       changed_when: "'unchanged' not in capa_metrics_apply.stdout"
       when: _servicemonitor_crd.rc == 0
+
+    - name: Recheck CSI identity at the writer before credential and operator changes
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/legacy_csi.yml
+      vars:
+        _legacy_kc: "{{ kubeconfig_file }}"
+      when: csi_managed | default(true) | bool
 
     - name: Maintain CCM and CSI credentials independently
       ansible.builtin.include_tasks: ../tasks/platform_credentials.yml

@@ -9,6 +9,12 @@
 - name: Require finalizer on the live resource
   ansible.builtin.include_tasks: csi_protection.yml
 
+- name: Require explicit OIDC rollback before backend changes or retirement
+  ansible.builtin.assert:
+    that: ((_csi_owner.stdout | from_json).spec.auth | default({})).oidc is not defined
+    fail_msg: Follow docs/OIDC-CSI.md before changing the selected CSI backends.
+  when: csi_action | default('inspect') != 'inspect'
+
 - name: Display current owner and conditions
   ansible.builtin.debug:
     msg:

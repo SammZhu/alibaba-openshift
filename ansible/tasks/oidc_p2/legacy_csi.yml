@@ -1,0 +1,14 @@
+---
+- name: Discover CSI before legacy installation
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _legacy_kc }}", get, crd, alibabacloudcsidrivers.csi.alibabacloud.com, --ignore-not-found, -o, name]
+  register: _legacy_crd
+  changed_when: false
+
+- name: Refuse an implicit CSI downgrade during identity migration
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _legacy_kc }}", get, alibabacloudcsidriver, cluster, --ignore-not-found, -o, 'jsonpath={.spec.auth.oidc.phase}']
+  register: _legacy_phase
+  changed_when: false
+  failed_when: _legacy_phase.rc != 0 or _legacy_phase.stdout | trim | length > 0
+  when: _legacy_crd.stdout | trim | length > 0
