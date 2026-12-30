@@ -1,0 +1,102 @@
+---
+- name: Verify supported OpenShift patch
+  ansible.builtin.include_tasks: ../olm_floor.yml
+
+- name: Verify ownership against the installation route
+  ansible.builtin.include_tasks: ../security_target.yml
+
+- name: Match registered version UUID namespace VPC and switch
+  ansible.builtin.assert:
+    that:
+      - pipeline_state.ownership.cluster_id == oidc_cluster_id and (_own_cv.stdout | from_json).status.desired.version == openshift_version
+      - mirror_vpc_id == p2_components.capa.vpc_id
+      - pipeline_state.mirror_private_vsw_1 == p2_components['csi-nas-controller'].vswitch_id
+      - pipeline_state.ownership.capa.namespace | default(worker_namespace | default('capa-workers')) == p2_components.capa.machine_namespace
+
+- name: Verify operator account before cloud inventory
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+  register: _p3_caller
+  changed_when: false
+  failed_when: _p3_caller.rc != 0 or (_p3_caller.stdout | from_json).AccountId != oidc_account
+
+- name: Require a private existing P1 rollback file
+  ansible.builtin.include_tasks: ../oidc/snapshot_guard.yml
+  vars:
+    require_snapshot: true
+
+- name: Read only the saved recovery metadata
+  ansible.builtin.slurp:
+    src: "{{ oidc_snapshot }}"
+  register: _p3_saved
+
+- name: Inspect current authentication
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+  register: _p3_auth
+  changed_when: false
+
+- name: Require the exact original issuer recovery generation
+  ansible.builtin.assert:
+    that:
+      - saved.cluster == oidc_cluster_id and saved.uid == auth.metadata.uid and saved.target == p1_issuer
+      - saved.present is boolean and (saved.present or saved.original == '')
+      - saved.original in ['', 'https://kubernetes.default.svc'] and saved.generation | string is match('^[1-9][0-9]*$')
+      - auth.spec.serviceAccountIssuer == p1_issuer and auth.metadata.generation == saved.generation | int + 1
+  vars:
+    saved: "{{ _p3_saved.content | b64decode | from_json }}"
+    auth: "{{ _p3_auth.stdout | from_json }}"
+
+- name: Require healthy API and six control plane operators
+  ansible.builtin.include_tasks: ../oidc/health.yml
+  vars:
+    p1_wait: false
+
+- name: Verify P1 trust plus existing CAPA and CCM accounts before CSI preparation
+  ansible.builtin.include_tasks: prerequisites.yml
+  vars:
+    identities: "{{ _p3_targets | rejectattr('component', 'match', '^csi-') | list }}"
+
+- name: Verify live ECS instances and CCM service scope
+  ansible.builtin.include_tasks: ccm_network.yml
+
+- name: Check default switch even when load balancing is disabled
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'vpc', 'DescribeVSwitchAttributes', '--RegionId', region,
+          '--VSwitchId', pipeline_state.mirror_private_vsw_1] + p1_profile }}
+  register: _p3_switch
+  changed_when: false
+  failed_when: >-
+    _p3_switch.rc != 0 or (_p3_switch.stdout | from_json).VpcId != mirror_vpc_id or
+    (_p3_switch.stdout | from_json).VSwitchId != pipeline_state.mirror_private_vsw_1 or
+    (_p3_switch.stdout | from_json).AvailableIpAddressCount | int < 1
+
+- name: Reject staged or active P2 consumers
+  ansible.builtin.include_tasks: consumers.yml
+  vars:
+    operation: verify_exit
+
+- name: Check healthy rollback deployments
+  ansible.builtin.assert:
+    that: _consumer_list.stdout | from_json | p3_baseline(_p3_releases)
+
+- name: Require reconciled original Disk and NAS configuration
+  ansible.builtin.assert:
+    that: driver | csi_identity_ready(change)
+  vars:
+    driver: "{{ _driver_identity.stdout | from_json }}"
+    selected: "{{ p2_components | dict2items | selectattr('key', 'match', '^csi-') | items2dict }}"
+    change: "{{ driver | csi_transition(selected, {}, 'rollback') }}"
+
+- name: Require a clean RAM starting point including the compatibility role
+  ansible.builtin.include_tasks: protect_provider.yml
+
+- name: Refuse orphaned component policies before starting a new campaign
+  ansible.builtin.include_tasks: read.yml
+  vars:
+    operation: verify_exit
+  loop: "{{ _p3_targets }}"
+  loop_control:
+    loop_var: target
+    label: "{{ target.component }}"
