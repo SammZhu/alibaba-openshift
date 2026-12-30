@@ -1,5 +1,7 @@
 # 99-teardown.yml 参考手册
 
+> [P2.10 维护与卸载](OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 仅做预览时，从仓库根目录执行
 `ansible-playbook -i ansible/inventory.yml ansible/playbooks/platform-teardown-plan.yml -e teardown_target=cluster`。
 此入口只执行核对和预览。检查范围及存储审计见[只读巡检](PLATFORM-OPERATIONS.md)。

@@ -178,8 +178,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def run(action, generation, fault=""):
         confirm=action+"/"+approval
-        (root/"inputs").write_text(json.dumps(dict(cfg,ccm_identity_action=action,ccm_identity_confirm=confirm)))
-        p=subprocess.run(["ansible-playbook","-i","inventory.yml","playbooks/identity-oidc-ccm.yml","-e","@inputs"],
+        params=dict(cfg,ccm_identity_confirm=confirm)
+        play="identity-oidc-ccm.yml"
+        if action=="rollback" and generation==json.loads((root/"cr").read_text())["metadata"]["generation"]+1:
+            params.update(p2_stop="ccm")
+            play="identity-oidc-stop.yml"
+        else:
+            params.update(ccm_identity_action=action)
+        (root/"inputs").write_text(json.dumps(params))
+        p=subprocess.run(["ansible-playbook","-i","inventory.yml","playbooks/"+play,"-e","@inputs"],
                          cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180,
                          env=dict(HOME=tmp, PATH=tmp+":"+os.environ["PATH"], CID=cid, P2_STATE=tmp, FAULT=fault,
                                   MODE="plan" if action=="plan" else "audit", ANSIBLE_PIPELINING="True"))

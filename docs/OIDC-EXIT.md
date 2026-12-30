@@ -1,5 +1,7 @@
 # P1.9 · RHDP 到期前撤信与退出
 
+> [P2.10 维护与卸载](OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 [退出 Playbook](../ansible/playbooks/identity-oidc-exit.yml) 独立于安装、99 和 [P1.8 回滚](OIDC-ISSUER.md)。默认只读。它不会修改 Issuer、自动续租、安排定时任务或释放 RHDP。以下写操作仅供获批的退出窗口使用，本次 RHDP 撤信、回滚、两种托管清理及零变更复跑均已通过，详见文末实测记录。
 
 **共享 Provider**　P1.9 不枚举 P2 或第三方角色。若 Provider 被复用，先按 [P2 退出顺序](OIDC-P2.md#退出与变更) 处理全部消费者。未核清前禁止确认 oidc_exclusive_trust 或移除托管。

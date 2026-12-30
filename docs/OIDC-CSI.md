@@ -1,5 +1,7 @@
 # P2.8 · CSI 控制器与节点身份迁移
 
+> [P2.10 维护与卸载](OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 仅离线模拟通过，未发布镜像，未验证真实 STS、Pod 准入或卷操作。面向已登记、公有云、非 OLM 的 OpenShift 安装。先读 [Operator 源码契约](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/87c9f465594e6daa4aad4d65aff90a8addf05cfc/docs/OIDC.md)、[安全检查](PLATFORM-SECURITY.md)和 [P2 权限管理](OIDC-P2.md)。
 
 ## 实际凭据入口
@@ -58,6 +60,7 @@ prepare 创建受 CR 控制的 SA，保留旧凭据。RAM apply 读取归属并�
 INPUT=/secure/csi-input.yml
 ansible-playbook -i inventory.yml playbooks/identity-oidc-csi.yml -e @"$INPUT" -e csi_identity_action=rollback -e @/secure/csi-rollback.yml
 ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @"$INPUT" -e p2_action=revoke -e @/secure/ram-revoke.yml
+ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @"$INPUT" -e p2_action=verify_exit
 ```
 
 回滚恢复原模板并撤去新 SA 的绑定。专用 SA 保留至驱动 CR 正常卸载。撤销专用 RAM 角色和策略后复核，无需删除共享 Provider、修改 Issuer 或删除存储资源。已发放的会话需考虑剩余寿命。

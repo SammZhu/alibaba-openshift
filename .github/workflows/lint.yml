@@ -84,6 +84,7 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
       - run: python3 -B ansible/tests/p2/test_catalog.py
+      - run: python3 -B ansible/tests/p2/test_lifecycle.py
       - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/p2.yml
 
   oidc-p1:

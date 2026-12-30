@@ -1,4 +1,8 @@
 ---
+- name: Recheck live consumers immediately before removing each binding
+  ansible.builtin.include_tasks: consumers.yml
+  when: operation == 'revoke' and identities | length > 1
+
 - name: Refresh reviewed state immediately before the component change
   ansible.builtin.include_tasks: read.yml
 

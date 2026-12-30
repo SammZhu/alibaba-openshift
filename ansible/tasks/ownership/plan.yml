@@ -58,6 +58,10 @@
       vars:
         _own_mode: "{{ 'offline' if _own_offline else 'verify' }}"
 
+    - name: Require identity exit before public cluster reclamation
+      ansible.builtin.include_tasks: identity_exit.yml
+      when: not _own_offline and cloud_platform == 'public'
+
     - name: Block unregistered pools in any namespace before reclaim
       ansible.builtin.include_tasks: discover_workers.yml
       vars:

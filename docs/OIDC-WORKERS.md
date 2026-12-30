@@ -1,5 +1,7 @@
 # P2.7 · CAPA Worker 身份与池维护
 
+> [P2.10 维护与卸载](OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 仅完成离线模拟。候选镜像尚未发布，未在云上运行本流程。示例配置中的账号、UID、域名和摘要均不能用于现场。操作前先阅读 [Worker 安全要求](PLATFORM-SECURITY.md)、[组件策略](OIDC-P2.md)和 [08 切换与回滚](OIDC-CAPA-08.md)。
 
 ## 选择路径

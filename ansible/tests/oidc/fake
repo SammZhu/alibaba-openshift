@@ -128,6 +128,10 @@ if cmd == 'aliyun':
         trust = option('--AssumeRolePolicyDocument')
         assert json.loads(trust)['Statement'][0]['Condition']['StringEquals']['oidc:sub'] == 'system:serviceaccount:ocp-oidc-p1:probe'
         write(root/'role', {'Role':dict(Arn=base+'role/'+option('--RoleName'), AssumeRolePolicyDocument=trust)})
+    if op == 'GetRole' and '-p2-' in option('--RoleName'):
+        if os.environ.get('SHARED_P2'):
+            output({'Role': {}})
+        sys.exit('ErrorCode: EntityNotExist.Role')
     if op in ('GetOIDCProvider','GetRole'):
         if os.environ.get('UNKNOWN_ERROR'):
             sys.exit('ErrorCode: AccessDenied\nMessage: EntityNotExist.' + op[3:])

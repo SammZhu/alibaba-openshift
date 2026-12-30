@@ -35,8 +35,13 @@ if cmd == "oc":
             assert option("-n") == "capa-workers" and "-A" not in args
         out({"items": [dict(metadata=dict(name="demo", namespace="capa-workers", uid="22222222-2222-2222-2222-222222222222"),
                             spec=dict(region="cn-wulanchabu", vpcID="vpc-wrong" if fault == "vpc" else "vpc-reviewed123"))]})
+    if "deployments.apps,daemonsets.apps,pods" in args:
+        pod = dict(kind="Pod", metadata=dict(namespace="capa-system", name="old"),
+                   spec=dict(serviceAccountName="capa-controller-manager", containers=[dict(env=[
+                       dict(name="ALIBABA_CLOUD_OIDC_TOKEN_FILE", value="PRIVATE_SENTINEL")])]))
+        out(dict(items=[pod] if fault == "busy" else []))
     if "clusterversion" in args:
-        out(cid)
+        out("other" if fault == "wrong-cluster" else cid)
     if "serviceaccount" in args:
         out("sa-uid")
     out(keys if args[-1].endswith("jwks") else {"issuer": issuer})
@@ -48,7 +53,7 @@ if cmd == "openssl":
     out("CA:TRUE\nSHA1 Fingerprint=" + "a"*40)
 assert cmd == "aliyun" and option("--profile") == "ocp-identity-admin"
 if args[:2] == ["ossutil", "api"]:
-    assert os.environ["MODE"] in ("apply", "audit")
+    assert os.environ["MODE"] in ("apply", "audit", "inventory")
     uid = "22222222-2222-2222-2222-222222222222"
     assert option("--bucket") == "ocp-ignition-" + uid and option("--region") == "cn-wulanchabu"
     op = args[2]
@@ -130,6 +135,8 @@ elif os.environ["MODE"] == "revoke":
         linked.unlink()
     elif op == "DeleteRole":
         assert not linked.exists()
+        if fault == "interrupt":
+            sys.exit("PRIVATE_SENTINEL")
         role.unlink()
     else:
         assert op == "DeletePolicy" and not role.exists()

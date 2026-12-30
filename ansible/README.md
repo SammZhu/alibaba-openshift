@@ -8,6 +8,8 @@
 
 **[P2 组件身份](../docs/OIDC-P2.md)**　在 ansible 目录运行 `ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @oidc-p2.example.yml` 仅离线生成计划。CAPA 保留原 worker 配置。新候选 worker-v2 需显式指定机器命名空间和按量规格，尚待云端验证。可选 Ignition OSS 需另审私有 Bucket 和自动过期范围。默认 CCM 和 CSI 示例仅提供观察权限。默认 08 沿用原认证方式。已安装的 CAPA 可单独[切换 OIDC 或回滚](../docs/OIDC-CAPA-08.md)，前向切换须先[核验候选镜像](../docs/OIDC-CANDIDATE.md)，参见[开发项清单](../docs/OIDC-ROADMAP.md)。共享 Provider 退场前必须先独立核对并撤销 P2 权限。
 
+> [P2.10 维护与卸载](../docs/OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 > [P2.9 CCM 身份迁移](../docs/OIDC-CCM.md)　公有云已安装集群可离线规划节点、路由及负载均衡权限。默认仅节点查询，候选镜像未发布。切换包含停机窗口，原安装认证保持不变。
 
 > [P2.8 CSI 身份迁移](../docs/OIDC-CSI.md)　Disk 与 NAS 的控制器和节点分别绑定角色。默认认证不变。候选 Operator 和新 CRD 尚未发布，仅离线验证。切换后须先回滚再运行原 08 或变更后端。

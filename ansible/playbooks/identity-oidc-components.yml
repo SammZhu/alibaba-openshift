@@ -9,7 +9,8 @@
     - name: Separate offline rendering and confirmed component management
       ansible.builtin.assert:
         that:
-          - operation in ['plan', 'audit', 'apply', 'revoke'] and operation == p2_action | default('plan')
+          - p2_stop is not defined
+          - operation in ['plan', 'audit', 'inventory', 'verify_exit', 'apply', 'revoke'] and operation == p2_action | default('plan')
           - cloud_platform == 'public' and not ansible_check_mode
           - not (aevp_read_lease | default(false) | bool) and lookup('env','AEVP_LEASE_BINDING') == ''
           - oidc_action is not defined and oidc_exit is not defined
@@ -33,10 +34,10 @@
         that:
           - oidc_host != 'issuer.example.com'
           - >-
-            operation == 'audit' or p2_confirm | default('') ==
+            operation in ['audit', 'inventory', 'verify_exit'] or p2_confirm | default('') ==
             operation ~ '/' ~ oidc_account ~ '/' ~ oidc_cluster_id ~ '/' ~ (p2_components | sort | join(','))
           - operation != 'revoke' or p2_consumers_stopped | default(false) | bool
-          - operation != 'apply' or oidc_kubeconfig is match('^/')
+          - operation == 'audit' or oidc_kubeconfig is match('^/')
           - operation != 'apply' or oidc_ca_sha1 is match('^[0-9a-fA-F]{40}\Z') and oidc_ca_sha1 != '0' * 40
           - operation != 'apply' or p2_reviewed | default(false) | bool
     - name: Verify the configured operator account
@@ -55,9 +56,12 @@
       loop_control:
         loop_var: target
         label: "{{ target.component }}"
+    - name: Verify the live component scope before any retirement
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/consumers.yml
+      when: operation in ['inventory', 'verify_exit', 'revoke']
     - name: Verify the optional dedicated lifecycle before granting access
       ansible.builtin.include_tasks: ../tasks/oidc_p2/ignition.yml
-      when: operation in ['audit', 'apply'] and identities[0].ignition is defined
+      when: operation in ['audit', 'inventory', 'apply'] and identities[0].ignition is defined
       vars:
         binding: "{{ identities[0].ignition }}"
         bucket_args: "{{ ['--bucket', binding.bucket, '--region', binding.region] + p1_profile }}"

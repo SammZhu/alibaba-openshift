@@ -1,5 +1,7 @@
 # P2.9 · 公有云 CCM 身份迁移
 
+> [P2.10 维护与卸载](OIDC-LIFECYCLE.md)　先恢复旧认证，核对残留 Pod，再逐组撤信并验收。在线 99 检查工作负载，P1 退出不得用于共享 Provider。仅离线验证。
+
 仅离线验证。原安装和 Apsara 保持原逻辑。没有发布镜像，没有执行云上授权或部署。旧 P1 实验已退出。使用独立受控测试账号重新准备 Issuer、Provider、公钥和集群后才能演练。禁止将示例当实机输入。
 
 ## 从安装入口追到签名
@@ -71,7 +73,7 @@ CCM=(ansible-playbook -i inventory.yml playbooks/identity-oidc-ccm.yml -e @oidc-
 
 ```bash
 "${RAM[@]}" -e p2_action=revoke -e p2_consumers_stopped=true -e "p2_confirm=revoke/${ACCOUNT:?}/${CLUSTER_ID:?}/ccm"
-"${RAM[@]}" -e p2_action=audit
+"${RAM[@]}" -e p2_action=verify_exit
 ```
 
 复核角色、策略及挂接均不存在。等待已签发会话到期。

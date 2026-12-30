@@ -119,7 +119,12 @@ def main():
                        capa_identity_confirm=f"{action}/{account}/{cid}/{cfg['capa_oidc_digest']}")
             (root / "inputs").write_text(json.dumps(cfg))
             cmd = ["ansible-playbook", "-i", "inventory.yml", "playbooks/08-deploy-post-install.yml", "-e", "@inputs"]
-            if tags:
+            if action == "rollback" and not fault:
+                params = dict(cfg, p2_stop="capa", p2_components={"capa": cfg["p2_components"]["capa"]})
+                del params["capa_identity_action"]
+                (root / "inputs").write_text(json.dumps(params))
+                cmd[3] = "playbooks/identity-oidc-stop.yml"
+            elif tags:
                 cmd.extend(["--tags", "capa_identity"])
             result = subprocess.run(cmd, cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     env=dict(HOME=directory, PATH=directory+os.pathsep+os.environ["PATH"], CID=cid,

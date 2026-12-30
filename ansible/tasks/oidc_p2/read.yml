@@ -33,3 +33,8 @@
 - name: Report only presence and attachment flags
   ansible.builtin.debug:
     msg: "{{ target.component }} {{ observed }}"
+
+- name: Verify no dedicated role attachment or policy remains
+  ansible.builtin.assert:
+    that: not observed.role and not observed.policy and not observed.attached
+  when: operation | default('') == 'verify_exit'

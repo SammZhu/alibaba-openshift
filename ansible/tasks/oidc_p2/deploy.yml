@@ -5,7 +5,10 @@
 - name: Validate the isolated Phase 08 public cloud operation
   ansible.builtin.assert:
     that:
-      - ansible_run_tags == ['capa_identity'] and not ansible_check_mode
+      - not ansible_check_mode
+      - >-
+        ansible_run_tags == ['capa_identity'] or
+        (p2_stop | default('') == 'capa' and ansible_run_tags == ['all'] and capa_identity_action == 'rollback')
       - capa_identity_action in ['plan', 'preflight', 'apply', 'rollback']
       - cloud_platform == 'public' and _managed_dir is not defined
       - not (aevp_read_lease | default(false) | bool) and lookup('env', 'AEVP_LEASE_BINDING') == ''

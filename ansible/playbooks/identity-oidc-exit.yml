@@ -91,6 +91,9 @@
       vars:
         provider: "{{ (cloud.results[1].stdout | from_json).OIDCProvider }}"
       when: cloud.results[1].rc == 0
+    - name: Block shared trust and discovery removal
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/protect_provider.yml
+      when: phase in ['revoke', 'cleanup']
     - name: Remove role before provider and verify each absence
       ansible.builtin.include_tasks: ../tasks/oidc/revoke.yml
       loop: "{{ cloud.results }}"

@@ -68,7 +68,9 @@
             FAULT: "{{ item.fault | default('') }}"
           register: run
           changed_when: false
-          failed_when: (run.rc != 0) != ('reject' in item) or item.get('reject', item.get('expect')) not in run.stdout
+          failed_when: >-
+            'PRIVATE_SENTINEL' in run.stdout or
+            (run.rc != 0) != ('reject' in item) or item.get('reject', item.get('expect')) not in run.stdout
           loop:
             - {mode: plan, expect: 'changed=0'}
             - {mode: apply, fault: account, reject: Verify the configured operator}
@@ -82,8 +84,14 @@
             - {mode: revoke, fault: shared, reject: Refuse foreign roles}
             - {mode: revoke, fault: partial, reject: Refuse foreign roles}
             - {mode: revoke, fault: subject, reject: Refuse foreign roles}
-            - {mode: revoke, expect: 'changed=9'}
+            - {mode: verify_exit, reject: Verify no dedicated}
+            - {mode: inventory, fault: busy, expect: 'changed=0'}
+            - {mode: revoke, fault: busy, reject: Require rollback}
+            - {mode: revoke, fault: wrong-cluster, reject: Bind consumer checks}
+            - {mode: revoke, fault: interrupt, reject: Change one dedicated}
+            - {mode: revoke, expect: 'changed=8'}
             - {mode: revoke, expect: 'changed=0'}
+            - {mode: verify_exit, expect: 'changed=0'}
             - {mode: apply, fault: legacy, expect: 'changed=9'}
             - {mode: apply, fault: legacy, expect: 'changed=0'}
             - {mode: audit, fault: legacy, expect: 'changed=0'}
