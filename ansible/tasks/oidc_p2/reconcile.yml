@@ -1,0 +1,17 @@
+---
+- name: Refresh reviewed state immediately before the component change
+  ansible.builtin.include_tasks: read.yml
+
+- name: Create separately and attach last or detach first and remove separately
+  ansible.builtin.include_tasks: change.yml
+  loop: "{{ ['policy', 'role', 'attached'] if operation == 'apply' else ['attached', 'role', 'policy'] }}"
+  loop_control:
+    loop_var: part
+  when: observed[part] != (operation == 'apply')
+
+- name: Require the full requested component state
+  ansible.builtin.assert:
+    that:
+      - observed.role == (operation == 'apply')
+      - observed.policy == (operation == 'apply')
+      - observed.attached == (operation == 'apply')

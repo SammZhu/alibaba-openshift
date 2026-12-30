@@ -1,0 +1,76 @@
+---
+- name: Exercise the component lifecycle with local doubles
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Allocate isolated RAM and CLI state
+      ansible.builtin.tempfile:
+        state: directory
+      register: sandbox
+    - name: Run offline scenarios
+      block:
+        - name: Install doubles before any nested invocation
+          ansible.builtin.copy:
+            src: p2/fake
+            dest: "{{ sandbox.path }}/{{ item }}"
+            mode: '0700'
+          loop: [aliyun, oc, curl, openssl]
+        - name: Exercise real component playbook without credentials
+          ansible.builtin.command:
+            chdir: "{{ playbook_dir }}/.."
+            argv:
+              - ansible-playbook
+              - -i
+              - inventory.yml
+              - playbooks/identity-oidc-components.yml
+              - -e
+              - '@oidc-p2.example.yml'
+              - -e
+              - "{{ settings | to_json }}"
+          vars:
+            example: "{{ lookup('file', playbook_dir + '/../oidc-p2.example.yml') | from_yaml }}"
+            worker:
+              capa:
+                profile: worker
+                cluster_uid: "22222222-2222-2222-2222-222222222222"
+                vpc_id: vpc-reviewed123
+            settings:
+              p2_components: "{{ example.p2_components | combine(worker, recursive=true) }}"
+              oidc_host: issuer.test
+              oidc_ca_sha1: "{{ 'a' * 40 }}"
+              p2_action: "{{ item.mode }}"
+              p2_confirm: "{{ item.mode }}/1234567890123456/11111111-1111-1111-1111-111111111111/capa,ccm,csi"
+              p2_reviewed: true
+              p2_consumers_stopped: "{{ item.stopped | default(true) }}"
+          environment:
+            PATH: "{{ sandbox.path }}:{{ lookup('env', 'PATH') }}"
+            HOME: "{{ sandbox.path }}"
+            P2_STATE: "{{ sandbox.path }}"
+            MODE: "{{ item.mode }}"
+            FAULT: "{{ item.fault | default('') }}"
+          register: run
+          changed_when: false
+          failed_when: (run.rc != 0) != ('reject' in item) or item.get('reject', item.get('expect')) not in run.stdout
+          loop:
+            - {mode: plan, expect: 'changed=0'}
+            - {mode: apply, fault: account, reject: Verify the configured operator}
+            - {mode: apply, fault: vpc, reject: Require the reviewed infrastructure}
+            - {mode: audit, fault: access, reject: Read exact names}
+            - {mode: apply, expect: 'changed=9'}
+            - {mode: apply, expect: 'changed=0'}
+            - {mode: audit, expect: 'changed=0'}
+            - {mode: revoke, stopped: false, reject: Bind approvals}
+            - {mode: revoke, fault: shared, reject: Refuse foreign roles}
+            - {mode: revoke, fault: partial, reject: Refuse foreign roles}
+            - {mode: revoke, fault: subject, reject: Refuse foreign roles}
+            - {mode: revoke, expect: 'changed=9'}
+            - {mode: revoke, expect: 'changed=0'}
+        - name: Require empty simulated roles attachments and policies
+          ansible.builtin.assert:
+            that: query('ansible.builtin.fileglob', sandbox.path + '/ocp-*') | length == 0
+      always:
+        - name: Remove offline fixtures
+          ansible.builtin.file:
+            path: "{{ sandbox.path }}"
+            state: absent
