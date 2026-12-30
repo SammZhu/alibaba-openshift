@@ -1,0 +1,19 @@
+---
+oidc_hosting_mode: openshift_route
+oidc_account: "1234567890123456"
+oidc_profile: ocp-identity-admin
+# Independent of the OSS bucket region. Use a reachable regional STS endpoint.
+oidc_ims_region: cn-hangzhou
+oidc_ims_endpoint: ims.aliyuncs.com
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
+oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
+oidc_cluster_id: "00000000-0000-0000-0000-000000000000"
+oidc_host: oidc-p1.apps.cluster.example.org
+# Required for publish, prepare_ram, migrate_role, preflight, switch, apply and verify. Use an nginx image supporting random UIDs.
+oidc_publisher_image: docker.io/nginxinc/nginx-unprivileged@sha256:REPLACE
+# CA is required for prepare_ram, migrate_role, preflight, switch, apply and verify. Probe image for preflight, switch, apply and verify.
+oidc_ca_sha1: "0000000000000000000000000000000000000000"
+oidc_image: registry.example.com/lab/oidc-probe@sha256:REPLACE
+# P1.8: pass oidc_snapshot and change or rollback consent only at runtime. See docs/OIDC-ISSUER.md.
+# P1.9: retain reviewed inputs until exit. Never persist delete approvals. See docs/OIDC-EXIT.md.

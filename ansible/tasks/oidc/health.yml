@@ -1,0 +1,22 @@
+---
+- name: Require API readiness
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/readyz', '--request-timeout=15s'] }}"
+  register: p1_ready
+  changed_when: false
+  failed_when: p1_ready.rc != 0 or p1_ready.stdout | trim != 'ok'
+  until: p1_ready is succeeded
+  retries: "{{ 90 if p1_wait else 0 }}"
+  delay: 10
+
+- name: Require healthy control plane operators in one observation
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'clusteroperators'] + operators + ['-o', 'json', '--request-timeout=15s'] }}"
+  vars:
+    operators: [kube-apiserver, kube-controller-manager, kube-scheduler, etcd, authentication, openshift-apiserver]
+  register: p1_health
+  changed_when: false
+  failed_when: p1_health.rc != 0 or not (p1_health.stdout | from_json | p1_healthy(operators))
+  until: p1_health is succeeded
+  retries: "{{ 90 if p1_wait else 0 }}"
+  delay: 10

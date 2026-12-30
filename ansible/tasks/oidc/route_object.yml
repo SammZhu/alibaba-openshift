@@ -1,0 +1,21 @@
+---
+- name: Read publisher object
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'get', obj.kind, 'p1-issuer', '--ignore-not-found', '-o', 'json'] }}"
+  register: p1_existing
+  no_log: true
+  changed_when: false
+
+- name: Reject foreign resources and configuration drift
+  ansible.builtin.assert:
+    that: >-
+      (not p1_existing.stdout and p1_mode in ['apply', 'publish']) or
+      (p1_existing.stdout and (p1_existing.stdout | from_json | p1_matches(obj)))
+    fail_msg: "Missing or conflicting {{ obj.kind }} in {{ p1_ns }}. Inspect ownership and content before retrying."
+
+- name: Create missing publisher object without adopting existing names
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'create', '-f', '-'] }}"
+    stdin: "{{ obj | to_json }}"
+  changed_when: true
+  when: not p1_existing.stdout and p1_mode in ['publish', 'apply']

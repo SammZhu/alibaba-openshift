@@ -1,0 +1,23 @@
+---
+- name: Read the server chain with SNI and verify the host against system roots
+  ansible.builtin.command:
+    argv: [openssl, s_client, -connect, "{{ oidc_host }}:443", -servername, "{{ oidc_host }}",
+           -verify_hostname, "{{ oidc_host }}", -verify_return_error, -showcerts]
+    stdin: ""
+  register: p1_tls
+  changed_when: false
+  timeout: 30
+
+- name: Inspect the last PEM certificate sent by the issuer
+  ansible.builtin.command:
+    argv: [openssl, x509, -noout, -ext, basicConstraints, -fingerprint, -sha1]
+    stdin: "{{ p1_tls.stdout | regex_findall('(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----') | last }}"
+  register: p1_fingerprint
+  changed_when: false
+
+- name: Match the HTTPS CA fingerprint to the independently reviewed value
+  ansible.builtin.assert:
+    that:
+      - "'CA:TRUE' in p1_fingerprint.stdout"
+      - p1_fingerprint.stdout.split('=')[-1] | replace(':', '') | lower == oidc_ca_sha1 | lower
+    fail_msg: Recheck the issuer certificate chain before provisioning RAM. No RAM changes were attempted.

@@ -1,0 +1,155 @@
+---
+- name: Check hosting inputs and require absent trust before cleanup
+  ansible.builtin.assert:
+    that:
+      - phase == 'inventory' or cloud.results | selectattr('rc', 'equalto', 0) | list | length == 0
+      - p1_hosting in ['oss', 'openshift_route']
+      - oidc_kubeconfig is match('^/')
+      - p1_hosting != 'oss' or oidc_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+      - p1_hosting != 'oss' or oidc_region is match('^[a-z][a-z0-9-]+$')
+
+- name: Validate the live cluster UUID
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+  register: actual_cluster
+  changed_when: false
+  failed_when: actual_cluster.rc != 0 or actual_cluster.stdout != oidc_cluster_id
+
+- name: Read configured issuer
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+  register: configured
+  changed_when: false
+
+- name: Read active issuer
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+  register: active
+  changed_when: false
+
+- name: Require restored configuration and discovery before removing hosting
+  ansible.builtin.assert:
+    that:
+      - (configured.stdout | from_json).spec.serviceAccountIssuer | default('') in ['', 'https://kubernetes.default.svc']
+      - (active.stdout | from_json).issuer == 'https://kubernetes.default.svc'
+  when: phase == 'cleanup'
+
+- name: Check control plane health before cleanup
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    p1_wait: false
+  when: phase == 'cleanup'
+
+- name: Inspect the namespace without scheduling its deletion
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'Namespace', p1_ns, '--ignore-not-found', '-o', 'json'] }}"
+  register: namespace_info
+  changed_when: false
+
+- name: Initialize empty removal set
+  ansible.builtin.set_fact:
+    removal: []
+
+- name: Inspect only the dedicated namespace
+  when: namespace_info.stdout | length > 0
+  block:
+    - name: Reject a foreign namespace
+      ansible.builtin.assert:
+        that:
+          - (namespace_info.stdout | from_json).metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+          - (namespace_info.stdout | from_json).metadata.deletionTimestamp is not defined
+    - name: Read Pod identities for ownership checks
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', p1_ns, 'get', 'pods', '-o', 'json'] }}"
+      register: pods
+      no_log: true
+      changed_when: false
+    - name: Read fixed names without exposing resource contents
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', p1_ns, 'get', item.kind, item.name, '--ignore-not-found', '-o', 'json'] }}"
+      register: objects
+      changed_when: false
+      no_log: true
+      vars:
+        publisher:
+          - {kind: Route, name: p1-issuer}
+          - {kind: Service, name: p1-issuer}
+          - {kind: Deployment, name: p1-issuer}
+          - {kind: ConfigMap, name: p1-issuer}
+        accounts:
+          - {kind: ServiceAccount, name: probe}
+          - {kind: ServiceAccount, name: denied}
+      loop: "{{ (publisher if p1_hosting == 'openshift_route' else []) + accounts }}"
+    - name: Validate ownership and freeze UID and resource version
+      ansible.builtin.set_fact:
+        removal: >-
+          {{ objects.results | p1_removal_set((pods.stdout | from_json)['items'], p1_ns,
+             oidc_cluster_id, p1_issuer, oidc_publisher_image | default('')) }}
+
+- name: Report exact targets and retained namespace
+  ansible.builtin.debug:
+    msg:
+      retained_namespace: "{{ p1_ns }}"
+      kubernetes_targets: "{{ removal | map(attribute='uri') | list }}"
+      active_issuer: "{{ (active.stdout | from_json).issuer }}"
+      hosting: "{{ p1_hosting }}"
+
+- name: Inspect the separately confirmed internal probe build
+  ansible.builtin.include_tasks: exit_image.yml
+  when: oidc_exit_build | default('') | length > 0
+
+- name: Recheck cloud and cluster guards after inventory
+  when: phase == 'cleanup'
+  block:
+    - name: Refuse trust recreated during inventory
+      ansible.builtin.command:
+        argv: "{{ ['aliyun'] + item.read + item.flags + p1_profile }}"
+      loop: "{{ targets }}"
+      register: recheck
+      changed_when: false
+      failed_when: not (recheck | p1_missing(item.missing))
+
+    - name: Reject Authentication drift during inventory
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+      changed_when: false
+      register: latest
+      failed_when: >-
+        latest.rc != 0 or (latest.stdout | from_json).metadata.uid != (configured.stdout | from_json).metadata.uid or
+        (latest.stdout | from_json).metadata.generation != (configured.stdout | from_json).metadata.generation or
+        (latest.stdout | from_json).spec != (configured.stdout | from_json).spec
+
+    - name: Recheck active issuer immediately before retirement
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+      changed_when: false
+      register: live
+      failed_when: live.rc != 0 or (live.stdout | from_json).issuer != 'https://kubernetes.default.svc'
+
+- name: Validate and retire dedicated OSS documents
+  ansible.builtin.include_tasks: exit_oss.yml
+  when: p1_hosting == 'oss'
+
+- name: Retire each object and stop on the first conflict
+  ansible.builtin.include_tasks: exit_object.yml
+  loop: "{{ removal }}"
+  loop_control:
+    loop_var: victim
+    label: "{{ victim.kind }}/{{ victim.name }}"
+  when: phase == 'cleanup'
+
+- name: Retire build with dependent Pod then the dedicated stream
+  ansible.builtin.include_tasks: exit_object.yml
+  vars:
+    metadata: "{{ (entry.stdout | from_json).metadata }}"
+    victim:
+      kind: "{{ entry.item.kind }}"
+      name: "{{ entry.item.name }}"
+      uid: "{{ metadata.uid }}"
+      resourceVersion: "{{ metadata.resourceVersion }}"
+      uri: "/apis/{{ entry.item.api }}/namespaces/{{ p1_ns }}/{{ entry.item.resource }}/{{ entry.item.name }}"
+  loop: "{{ image_objects.results | default([]) }}"
+  loop_control:
+    loop_var: entry
+    label: "{{ entry.item.name }}"
+  when: phase == 'cleanup' and oidc_exit_build | default('') | length > 0 and entry.stdout | length > 0

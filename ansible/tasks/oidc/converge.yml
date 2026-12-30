@@ -1,0 +1,33 @@
+---
+- name: Wait for the live issuer
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration', '--request-timeout=15s'] }}"
+  register: p1_live
+  changed_when: false
+  until: p1_live.rc == 0 and (p1_live.stdout | from_json).issuer == p1_expected
+  retries: 90
+  delay: 10
+
+- name: Wait for control plane health
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    p1_wait: true
+
+- name: Recheck the Authentication resource
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+  register: p1_final_auth
+  changed_when: false
+
+- name: Confirm original object and expected configuration
+  ansible.builtin.assert:
+    that:
+      - (p1_final_auth.stdout | from_json).metadata.uid == (p1_auth.stdout | from_json).metadata.uid
+      - (p1_final_auth.stdout | from_json).spec.serviceAccountIssuer | default('') == p1_configured
+
+- name: Confirm discovery after the health checks
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+  register: p1_final_live
+  changed_when: false
+  failed_when: p1_final_live.rc != 0 or (p1_final_live.stdout | from_json).issuer != p1_expected

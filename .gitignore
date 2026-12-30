@@ -27,3 +27,5 @@ ansible/ali-reg-*.json
 
 /ansible/.worker-managed
 /ansible/.worker-operation.lock/
+/ansible/oidc-p1.yml
+/.ansible/.lock

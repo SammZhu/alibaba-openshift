@@ -1,0 +1,21 @@
+---
+- name: Address the exact OSS object using the provisioning profile
+  ansible.builtin.set_fact:
+    p1_object: "{{ ['--bucket', oidc_bucket, '--key', p1_name + '/' + document.path, '--region', oidc_region] + p1_profile }}"
+
+- name: Read existing document with signed OSS GetObject
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ossutil', 'api', 'get-object'] + p1_object }}"
+  register: p1_stat
+  changed_when: false
+  failed_when: p1_stat.rc != 0 and (p1_mode not in ['apply', 'publish'] or not (p1_stat | p1_missing('NoSuchKey')))
+
+- name: Publish missing JSON with server-side overwrite protection
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'ossutil', 'api', 'put-object', '--body', document.body | to_json,
+          '--content-type', 'application/json', '--forbid-overwrite'] + p1_object +
+          (['--object-acl', 'public-read', '--cache-control', 'no-cache']
+           if p1_mode == 'publish' and oidc_oss_bootstrap | default(false) | bool else []) }}
+  changed_when: true
+  when: p1_mode in ['apply', 'publish'] and p1_stat.rc != 0

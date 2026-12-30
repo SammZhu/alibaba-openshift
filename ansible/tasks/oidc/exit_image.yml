@@ -1,0 +1,49 @@
+---
+- name: Require the exact dedicated build name and pinned internal image
+  ansible.builtin.assert:
+    that:
+      - oidc_exit_build is match('^p1-sts-probe-[a-f0-9]{16}\Z')
+      - oidc_image is match('^[a-z0-9.:-]+/ocp-oidc-p1/p1-sts-probe@sha256:[a-f0-9]{64}\Z')
+      - p1_ns == 'ocp-oidc-p1'
+      - namespace_info.stdout | length > 0
+
+- name: Read only the named probe build and stream
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'get', item.kind, item.name, '--ignore-not-found', '-o', 'json'] }}"
+  loop:
+    - kind: builds.build.openshift.io
+      name: "{{ oidc_exit_build }}"
+      api: build.openshift.io/v1
+      resource: builds
+    - kind: imagestreams.image.openshift.io
+      name: p1-sts-probe
+      api: image.openshift.io/v1
+      resource: imagestreams
+  register: image_objects
+  changed_when: false
+  no_log: true
+
+- name: Verify ownership and exact digest before either deletion
+  ansible.builtin.assert:
+    that:
+      - obj.metadata.namespace == p1_ns and obj.metadata.name == item.item.name
+      - obj.metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+      - not obj.metadata.ownerReferences | default([])
+      - obj.metadata.deletionTimestamp is not defined
+      - obj.metadata.uid | length > 0 and obj.metadata.resourceVersion | length > 0
+      - >-
+        (item.item.resource == 'builds' and obj.status.phase == 'Complete'
+        and obj.spec.output.to.name == 'p1-sts-probe:' ~ oidc_exit_build and obj.status.output.to.imageDigest == digest)
+        or (item.item.resource == 'imagestreams' and not obj.spec.tags | default([])
+        and obj.status.tags | length == 1 and obj.status.tags[0].tag == oidc_exit_build
+        and obj.status.tags[0]['items'] | length == 1 and obj.status.tags[0]['items'][0].image == digest)
+  vars:
+    obj: "{{ item.stdout | from_json }}"
+    digest: "{{ oidc_image.split('@')[1] }}"
+  loop: "{{ image_objects.results }}"
+  when: item.stdout | length > 0
+  no_log: true
+
+- name: Report number of remaining internal image targets
+  ansible.builtin.debug:
+    msg: "image_targets={{ image_objects.results | selectattr('stdout') | list | length }}"

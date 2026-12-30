@@ -1,0 +1,139 @@
+---
+- name: Build the P1 SDK runtime in the existing OpenShift lab namespace
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml]
+  vars:
+    ns_oc: "{{ p1_oc + ['-n', p1_ns] }}"
+    stream: p1-sts-probe
+    requirements: "{{ lookup('file', playbook_dir + '/../files/oidc/requirements.txt') }}"
+    source: "{{ lookup('file', playbook_dir + '/../files/oidc/Containerfile') }}"
+    inline_file: >-
+      {{ source | replace('COPY requirements.txt /tmp/requirements.txt',
+      'RUN echo ' ~ (requirements | b64encode) ~ ' | base64 -d > /tmp/requirements.txt') }}
+    build_id: "{{ stream }}-{{ (inline_file | hash('sha256'))[:16] }}"
+    labels:
+      oidc-p1-cluster: "{{ oidc_cluster_id }}"
+    target: "{{ stream }}:{{ build_id }}"
+  tasks:
+    - name: Require explicit confirmation and a dedicated output path
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
+          - oidc_confirm | default('') == oidc_cluster_id
+          - oidc_kubeconfig is match('^/')
+          - oidc_image_file is match('^/.+/probe-image[.]yml\Z')
+          - inline_file != source
+          - p1_ns == 'ocp-oidc-p1'
+
+    - name: Inspect cluster, namespace, registry and stream
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get'] + item + ['--ignore-not-found', '-o', 'json'] }}"
+      loop:
+        - [clusterversion, version]
+        - [namespace, "{{ p1_ns }}"]
+        - [image.config.openshift.io, cluster]
+        - [imagestream, "{{ stream }}"]
+      changed_when: false
+      register: current
+
+    - name: Refuse other clusters or foreign streams
+      ansible.builtin.assert:
+        that:
+          - (current.results[0].stdout | from_json).spec.clusterID == oidc_cluster_id
+          - ns.metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+          - ns.metadata.deletionTimestamp is not defined
+          - registry == 'image-registry.openshift-image-registry.svc:5000'
+          - not current.results[3].stdout or (current.results[3].stdout | from_json).metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+      vars:
+        ns: "{{ current.results[1].stdout | from_json }}"
+        registry: "{{ (current.results[2].stdout | from_json).status.internalRegistryHostname }}"
+
+    - name: Create the private ImageStream once
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['create', '-f', '-'] }}"
+        stdin: "{{ manifest | to_json }}"
+      vars:
+        manifest:
+          apiVersion: image.openshift.io/v1
+          kind: ImageStream
+          metadata:
+            name: "{{ stream }}"
+            labels: "{{ labels }}"
+      when: not current.results[3].stdout
+      changed_when: true
+
+    - name: Look up the content-specific build
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get', 'build', build_id, '--ignore-not-found', '-o', 'name'] }}"
+      register: previous
+      changed_when: false
+
+    - name: Submit inline Docker build with only the runtime recipe and dependencies
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['create', '-f', '-'] }}"
+        stdin: "{{ manifest | to_json }}"
+      vars:
+        manifest:
+          apiVersion: build.openshift.io/v1
+          kind: Build
+          metadata:
+            name: "{{ build_id }}"
+            labels: "{{ labels }}"
+          spec:
+            serviceAccount: builder
+            completionDeadlineSeconds: 900
+            source:
+              type: Dockerfile
+              dockerfile: "{{ inline_file }}"
+            strategy:
+              type: Docker
+              dockerStrategy: {}
+            output:
+              to: {kind: ImageStreamTag, name: "{{ target }}"}
+      when: not previous.stdout
+      changed_when: true
+
+    - name: Wait for terminal build status
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get', 'build', build_id, '-o', 'json'] }}"
+      register: result
+      changed_when: false
+      until: (result.stdout | from_json).status.phase in ['Complete', 'Failed', 'Error', 'Cancelled']
+      retries: 100
+      delay: 8
+
+    - name: Require matching successful build and output digest
+      ansible.builtin.assert:
+        that:
+          - build.metadata.labels['oidc-p1-cluster'] == oidc_cluster_id
+          - build.spec.source.dockerfile == inline_file
+          - build.spec.output.to.name == target
+          - build.status.phase == 'Complete'
+          - build.status.output.to.imageDigest is match('^sha256:[0-9a-f]{64}$')
+        fail_msg: "Inspect oc -n {{ p1_ns }} logs build/{{ build_id }} before retrying."
+      vars:
+        build: "{{ result.stdout | from_json }}"
+
+    - name: Read back the registry digest
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get', 'istag', target, '-o', 'jsonpath={.image.metadata.name}'] }}"
+      register: digest
+      changed_when: false
+      until: digest.rc == 0 and digest.stdout == (result.stdout | from_json).status.output.to.imageDigest
+      retries: 5
+      delay: 3
+
+    - name: Save only the immutable reference on the controller
+      ansible.builtin.copy:
+        dest: "{{ oidc_image_file }}"
+        content: "oidc_image: {{ (current.results[2].stdout | from_json).status.internalRegistryHostname }}/{{ p1_ns }}/{{ stream }}@{{ digest.stdout }}\n"
+        mode: '0600'
+        force: false
+
+    - name: Reject a stale existing image file
+      ansible.builtin.assert:
+        that: >-
+          (lookup('file', oidc_image_file) | from_yaml).oidc_image ==
+          (current.results[2].stdout | from_json).status.internalRegistryHostname ~ '/' ~ p1_ns ~ '/' ~ stream ~ '@' ~ digest.stdout

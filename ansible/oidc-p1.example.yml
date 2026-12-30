@@ -1,0 +1,21 @@
+---
+# Copy to oidc-p1.yml and replace every placeholder.
+oidc_account: "1234567890123456"
+oidc_profile: ocp-identity-admin
+# Independent of the OSS bucket region. Use a reachable regional STS endpoint.
+oidc_ims_region: cn-hangzhou
+oidc_ims_endpoint: ims.aliyuncs.com
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
+oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
+oidc_cluster_id: "00000000-0000-0000-0000-000000000000"
+oidc_host: oidc.example.com
+# See docs/OIDC-OSS.md for dedicated bucket naming and public object ACLs.
+oidc_hosting_mode: oss
+oidc_oss_bootstrap: false
+oidc_bucket: replace-me
+oidc_region: cn-hangzhou
+oidc_ca_sha1: "0000000000000000000000000000000000000000"
+oidc_image: registry.example.com/lab/oidc-probe@sha256:REPLACE
+# P1.8: pass oidc_snapshot and change or rollback consent only at runtime. See docs/OIDC-ISSUER.md.
+# P1.9: retain reviewed inputs until exit. Never persist delete approvals. See docs/OIDC-EXIT.md.

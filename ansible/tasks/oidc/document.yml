@@ -1,0 +1,16 @@
+---
+- name: Manage only OSS-backed objects
+  ansible.builtin.include_tasks: oss.yml
+  when: p1_hosting == 'oss'
+
+- name: Verify anonymous HTTPS discovery without redirects
+  ansible.builtin.command:
+    argv: [curl, --disable, --proto, '=https', --max-time, '15', --fail, --silent, --show-error,
+           --write-out, '\n%{http_code}', "{{ p1_issuer }}/{{ document.path }}"]
+  register: p1_public
+  changed_when: false
+  until: >-
+    p1_public.rc == 0 and p1_public.stdout_lines[-1] == '200' and
+    (p1_public.stdout_lines[:-1] | join('') | from_json) == document.body
+  retries: 5
+  delay: 3

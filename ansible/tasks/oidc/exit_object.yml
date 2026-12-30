@@ -1,0 +1,25 @@
+---
+- name: Delete only the verified Kubernetes versions
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['delete', '--raw=' + victim.uri, '-f', '-'] }}"
+    stdin: "{{ options | to_json }}"
+  vars:
+    options:
+      apiVersion: v1
+      kind: DeleteOptions
+      preconditions:
+        uid: "{{ victim.uid }}"
+        resourceVersion: "{{ victim.resourceVersion }}"
+      propagationPolicy: Foreground
+  changed_when: true
+  no_log: true
+
+- name: Confirm each Kubernetes object disappeared
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'get', victim.kind, victim.name, '--ignore-not-found', '-o', 'name'] }}"
+  register: remaining
+  changed_when: false
+  failed_when: remaining.rc != 0 or remaining.stdout | length > 0
+  until: remaining is succeeded
+  retries: 30
+  delay: 3

@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Stateful, strictly local CLI doubles for the P1 playbook."""
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path(os.environ['P1_FIXTURES'])
+cmd = Path(sys.argv[0]).name
+args = sys.argv[1:]
+uid = '11111111-1111-1111-1111-111111111111'
+account = '1234567890123456'
+base = 'acs:ram::' + account + ':'
+issuer = root / 'issuer'
+fault = os.environ.get('EXIT_FAULT')
+def second_read(key):
+    marker = root / ('seen-' + key)
+    if marker.exists():
+        return True
+    marker.touch()
+    return False
+def option(key):
+    return args[args.index(key)+1]
+def output(value):
+    print(json.dumps(value))
+    sys.exit()
+def write(path, value):
+    assert not path.exists()
+    path.write_text(json.dumps(value))
+    sys.exit()
+if cmd == 'openssl':
+    if args[0] == 's_client':
+        assert '-verify_return_error' in args and '-verify_hostname' in args
+        print('-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----')
+    else:
+        assert args[0] == 'x509' and 'CA' in sys.stdin.read()
+        assert option('-ext') == 'basicConstraints'
+        print('CA:FALSE' if os.environ.get('LEAF') else 'CA:TRUE')
+        print('SHA1 Fingerprint=' + ':'.join(['AA'] * 20))
+    sys.exit()
+if cmd == 'curl':
+    if 'oidc-p1.apps.cluster.example.org' in args[-1]:
+        assert (root/'Route').exists()
+        data = json.loads((root/'ConfigMap').read_text())['data']
+        body = data['jwks.json' if args[-1].endswith('/jwks') else 'discovery.json']
+        assert isinstance(body, str)
+        print(body)
+        print('200')
+        sys.exit()
+    assert args[-1].startswith('https://oidc.example.com/ocp-' + uid + '/')
+    print((root / args[-1].split('/')[-1]).read_text())
+    print('200')
+    sys.exit()
+if cmd == 'aliyun':
+    assert os.environ.get('ACTION') != 'rollback'
+    if os.environ.get('ACTION') in ('switch', 'preflight'):
+        assert args[1] not in ('CreateRole', 'CreateOIDCProvider') and 'put-object' not in args
+    assert args[-2:] == ['--profile', 'ocp-identity-admin']
+    op = args[1]
+    route = bool(os.environ.get('ROUTE_TEST'))
+    if args[0] in ('ims', 'sts'):
+        assert '--secure' in args
+        assert option('--region') == ('cn-hangzhou' if args[0] == 'ims' else 'cn-wulanchabu')
+        expected = ('ims.vpc-proxy.aliyuncs.com' if route else 'ims.aliyuncs.com') if args[0] == 'ims' else (
+            'sts-vpc.cn-wulanchabu.aliyuncs.com' if route else 'sts.cn-wulanchabu.aliyuncs.com')
+        assert option('--endpoint') == expected
+    if args[0] == 'ram':
+        assert '--endpoint' not in args and '--region' not in args
+    if os.environ.get('ROUTE_TEST'):
+        assert args[0] != 'ossutil'
+        if os.environ.get('ONLY_PUBLISH'):
+            assert op == 'GetCallerIdentity'
+    if os.environ.get('ONLY_PUBLISH'):
+        assert op == 'GetCallerIdentity' or args[0] == 'ossutil'
+    if op in ('DeleteRole', 'DeleteOIDCProvider'):
+        assert os.environ['ACTION'] == 'revoke'
+        if op == 'DeleteRole':
+            assert option('--RoleName') == 'ocp-'+uid+'-p1'
+            (root/'role').unlink()
+        else:
+            assert not (root/'role').exists() and option('--OIDCProviderName') == 'ocp-'+uid
+            if os.environ.get('INTERRUPT'):
+                sys.exit('AccessDenied')
+            (root/'provider').unlink()
+        sys.exit()
+    if args[:2] == ['ossutil','cat']:
+        assert args[2].startswith('oss://replace-me/ocp-'+uid+'/')
+        path = root / args[2].split('/')[-1]
+        if not path.exists():
+            sys.exit('NoSuchKey')
+        print(path.read_text())
+        sys.exit()
+    if args[:3] == ['ossutil','api','delete-object']:
+        assert os.environ['ACTION'] == 'cleanup' and not issuer.exists()
+        assert option('--key').startswith('ocp-'+uid+'/') and option('--bucket') == 'replace-me'
+        if fault == 'conflict' and option('--key').endswith('openid-configuration'):
+            sys.exit('Conflict')
+        (root/option('--key').split('/')[-1]).unlink()
+        sys.exit()
+    if op == 'GetCallerIdentity':
+        output({'AccountId':account})
+    if args[:3] == ['ossutil','api','get-object'] or args[:3] == ['ossutil','api','put-object']:
+        path = root / option('--key').split('/')[-1]
+        if args[2] == 'get-object':
+            if not path.exists():
+                sys.exit('Error Code: NoSuchKey.')
+            print(path.read_text())
+            sys.exit()
+        assert '--forbid-overwrite' in args
+        write(path, json.loads(option('--body')))
+    if op == 'CreateOIDCProvider':
+        assert args[0] == 'ims'
+        write(root/'provider', {'OIDCProvider':dict(Arn=base+'oidc-provider/'+option('--OIDCProviderName'),
+              IssuerUrl=option('--IssuerUrl'), ClientIds=option('--ClientIds'), Fingerprints=option('--Fingerprints'))})
+    if op == 'UpdateRole':
+        assert os.environ['ACTION'] == 'migrate_role'
+        assert option('--RoleName') == 'ocp-'+uid+'-p1'
+        data = json.loads((root/'role').read_text())
+        policy = json.loads(data['Role']['AssumeRolePolicyDocument'])
+        assert policy['Statement'][0]['Action'] == 'sts:AssumeRoleWithOIDC'
+        policy['Statement'][0]['Action'] = 'sts:AssumeRole'
+        assert json.loads(option('--NewAssumeRolePolicyDocument')) == policy
+        data['Role']['AssumeRolePolicyDocument'] = json.dumps(policy)
+        (root/'role').write_text(json.dumps(data))
+        output({})
+    if op == 'CreateRole':
+        assert json.loads(option('--AssumeRolePolicyDocument'))['Statement'][0]['Action'] == 'sts:AssumeRole'
+        trust = option('--AssumeRolePolicyDocument')
+        assert json.loads(trust)['Statement'][0]['Condition']['StringEquals']['oidc:sub'] == 'system:serviceaccount:ocp-oidc-p1:probe'
+        write(root/'role', {'Role':dict(Arn=base+'role/'+option('--RoleName'), AssumeRolePolicyDocument=trust)})
+    if op in ('GetOIDCProvider','GetRole'):
+        if os.environ.get('UNKNOWN_ERROR'):
+            sys.exit('ErrorCode: AccessDenied\nMessage: EntityNotExist.' + op[3:])
+        if fault == 'trust' and op == 'GetRole' and second_read('role'):
+            output({'Role': {}})
+        path = root / ('role' if op == 'GetRole' else 'provider')
+        if not path.exists():
+            sys.exit('\x1b[31mErrorCode: EntityNotExist.' + op[3:] + '\x1b[0m')
+        if op == 'GetOIDCProvider' and os.environ.get('DRIFT_CA'):
+            data = json.loads(path.read_text())
+            data['OIDCProvider']['Fingerprints'] = 'c' * 40
+            output(data)
+        if op == 'GetRole' and os.environ.get('LEGACY'):
+            data = json.loads(path.read_text())
+            policy = json.loads(data['Role']['AssumeRolePolicyDocument'])
+            policy['Statement'][0]['Action'] = 'sts:AssumeRoleWithOIDC'
+            data['Role']['AssumeRolePolicyDocument'] = json.dumps(policy)
+            path.write_text(json.dumps(data))
+        if op == 'GetRole' and os.environ.get('WRONG_SUB'):
+            print(path.read_text().replace(':probe', ':*'))
+        else:
+            print(path.read_text())
+        sys.exit()
+    if op == 'ListPoliciesForRole':
+        if os.environ.get('EXCESS'):
+            output({'Policies':{'Policy':[{'PolicyName':'Unexpected'}]}})
+        output({'Policies':{'Policy':[]}})
+if cmd == 'oc':
+    assert os.environ.get('ACTION') not in ('audit', 'revoke')
+    if os.environ.get('ACTION') in ('inventory','cleanup'):
+        assert 'patch' not in args and 'create' not in args
+    assert args[:2] == ['--kubeconfig','/absolute/path/to/auth/kubeconfig']
+    args = args[2:]
+    if args[0] == '-n':
+        assert args[1] == 'ocp-oidc-p1'
+        args = args[2:]
+    if os.environ.get('RAM_ONLY') or os.environ.get('ACTION') == 'preflight':
+        assert args[0] in ('get', 'rollout')
+    if args[0] == 'delete' and args[1].startswith('--raw='):
+        assert not issuer.exists() and not (root/'role').exists() and not (root/'provider').exists()
+        assert os.environ['ACTION'] == 'cleanup' and args[2:] == ['-f','-']
+        kind,name = args[1].split('/')[-2:]
+        assert '/namespaces/ocp-oidc-p1/' in args[1]
+        path = root / dict(routes='Route',services='Service',deployments='Deployment',
+                           configmaps='ConfigMap',serviceaccounts=name,pods=name,builds=name,imagestreams=name)[kind]
+        assert json.load(sys.stdin)['preconditions'] == {'uid':path.name,'resourceVersion':'rv1'}
+        if fault == 'conflict' and kind == 'pods':
+            sys.exit('Conflict')
+        path.unlink()
+        sys.exit()
+    if args[0] == 'wait':
+        sys.exit()
+    if args[0] == 'rollout':
+        assert (root/'Deployment').exists()
+        sys.exit()
+    if args[0] == 'patch':
+        assert not os.environ.get('ONLY_PUBLISH')
+        patch = json.loads(option('-p'))
+        assert set(patch['spec']) == {'serviceAccountIssuer'} and patch['metadata']['resourceVersion'] == '1'
+        new = patch['spec']['serviceAccountIssuer']
+        if os.environ.get('ACTION') == 'rollback':
+            assert new == ('https://kubernetes.default.svc' if os.environ.get('ROUTE_TEST') else None)
+            issuer.unlink()
+            sys.exit()
+        assert (root/'baseline.json').exists() and (root/'probe').exists() and (root/'denied').exists()
+        write(issuer, new)
+    if args[0] == 'get':
+        if args[1] in ('builds.build.openshift.io', 'imagestreams.image.openshift.io'):
+            path = root / args[2]
+            if path.exists():
+                data = json.loads(path.read_text())
+                if fault == 'image' and args[1].startswith('imagestreams'):
+                    data['status']['tags'][0]['items'][0]['image'] = 'sha256:' + 'f'*64
+                output(data)
+            sys.exit()
+        if args[1] == 'pods':
+            output({'items':[json.loads(p.read_text()) for p in root.glob('oidc-p1-probe-*')]})
+        if args[1] == 'Pod':
+            if (root/args[2]).exists():
+                print(args[2])
+            sys.exit()
+        if args[1] == 'ingresses.config.openshift.io':
+            print('apps.cluster.example.org')
+            sys.exit()
+        if args[1] == 'routes.route.openshift.io':
+            if os.environ.get('COLLISION'):
+                print('oidc-p1.apps.cluster.example.org  foreign  other')
+            elif (root/'Route').exists():
+                print('oidc-p1.apps.cluster.example.org  ocp-oidc-p1  p1-issuer')
+            sys.exit()
+        if args[1] in ('Deployment', 'ConfigMap', 'Service', 'Route'):
+            if (root/args[1]).exists():
+                print((root/args[1]).read_text())
+            sys.exit()
+        if args[1] == 'clusterversion':
+            print(uid)
+            sys.exit()
+        current = json.loads(issuer.read_text()) if issuer.exists() else 'https://kubernetes.default.svc'
+        if args[1] == 'clusteroperators':
+            conditions = [dict(type=k, status=v) for k,v in [('Available','True'),('Progressing','False'),('Degraded','False')]]
+            if os.environ.get('DEGRADED'):
+                conditions[-1]['status']='True'
+            output({'items':[dict(metadata=dict(name=n),status=dict(conditions=conditions)) for n in args[2:args.index('-o')]]})
+        if args[1].startswith('authentication'):
+            spec = {'serviceAccountIssuer':current} if issuer.exists() or os.environ.get('ROUTE_TEST') else {}
+            generation = 4 if os.environ.get('STALE') or (fault == 'auth' and second_read('auth')) else (3 if issuer.exists() else 2)
+            output({'spec':spec,'metadata':{'uid':'auth-uid','resourceVersion':'1','generation':generation}})
+        if args[1] == '--raw':
+            if args[2] == '/readyz':
+                print('ok')
+                sys.exit()
+            if args[2].endswith('jwks'):
+                output({'keys':[dict(kty='RSA',alg='RS256',kid='id',n='test',e='AQAB')]})
+            output({'issuer':current})
+        if args[1].startswith('pod/'):
+            print('Failed' if os.getenv('BAD_PROBE') else 'Succeeded')
+            sys.exit()
+        if args[1] in ['Namespace','ServiceAccount']:
+            if args[2] == 'probe' and os.environ.get('FOREIGN_SA'):
+                output({'apiVersion': 'v1', 'kind': 'ServiceAccount', 'metadata': {'namespace': 'ocp-oidc-p1', 'name': 'probe'}})
+            path = root / args[2]
+            if path.exists():
+                print(path.read_text())
+            sys.exit()
+    if args[0] == 'create':
+        data = json.load(sys.stdin)
+        if data['kind'] not in ('Namespace', 'Pod'):
+            data['metadata'].update(namespace='ocp-oidc-p1',resourceVersion='rv1',
+                uid=data['metadata']['name'] if data['kind']=='ServiceAccount' else data['kind'])
+        if data['kind'] in ('ConfigMap', 'Deployment', 'Service', 'Route'):
+            assert data['metadata']['name'] == 'p1-issuer'
+            if data['kind'] == 'Deployment':
+                spec = data['spec']['template']['spec']
+                assert spec['automountServiceAccountToken'] is False
+                assert spec['containers'][0]['securityContext']['readOnlyRootFilesystem'] is True
+            if data['kind'] == 'Route':
+                assert data['spec']['tls']['termination'] == 'edge'
+            if data['kind'] == 'ConfigMap':
+                assert data['immutable'] is True
+                assert json.loads(data['data']['jwks.json'])['keys'][0]['alg'] == 'RS256'
+                assert json.loads(data['data']['discovery.json'])['issuer'].endswith('/ocp-'+uid)
+            write(root/data['kind'],data)
+        if data['kind'] != 'Pod':
+            write(root/data['metadata']['name'],data)
+        spec = data['spec']
+        sa = spec['serviceAccountName']
+        env = {v['name']: v['value'] for v in spec['containers'][0]['env']}
+        assert env['PROBE_ISSUER'].endswith('/ocp-'+uid)
+        assert json.loads(env['PROBE_JWKS'])['keys'][0]['alg'] == 'RS256'
+        assert env['PROBE_STS_REGION'] == 'cn-wulanchabu'
+        assert env['PROBE_STS_ENDPOINT'] == ('sts-vpc.' if os.environ.get('ROUTE_TEST') else 'sts.') + 'cn-wulanchabu.aliyuncs.com'
+        assert spec['automountServiceAccountToken'] is False
+        assert spec['volumes'][0]['projected']['sources'][0]['serviceAccountToken']['audience'] == 'sts.aliyuncs.com'
+        assert not any('ACCESS_KEY' in e['name'] for e in spec['containers'][0]['env'])
+        if os.environ.get('EXIT_FIXTURE') and sa == 'probe':
+            build = 'p1-sts-probe-0123456789abcdef'
+            digest = 'sha256:' + 'b'*64
+            for obj in (build, 'p1-sts-probe'):
+                meta = dict(name=obj, namespace='ocp-oidc-p1', uid=obj, resourceVersion='rv1',
+                            labels={'oidc-p1-cluster':uid})
+                if obj == build:
+                    spec = dict(output=dict(to=dict(name='p1-sts-probe:'+build)))
+                    status = dict(phase='Complete',output=dict(to=dict(imageDigest=digest)))
+                else:
+                    spec = {}
+                    status = dict(tags=[dict(tag=build,items=[dict(image=digest)])])
+                (root/obj).write_text(json.dumps(dict(metadata=meta,spec=spec,status=status)))
+            name = 'oidc-p1-probe-old01'
+            data['metadata'].update(name=name,namespace='ocp-oidc-p1',uid=name,resourceVersion='rv1')
+            (root/name).write_text(json.dumps(data))
+        print('pod/oidc-p1-'+sa+'-12345')
+        sys.exit()
+    if args[0] == 'logs':
+        meta = 'http_status=403 RequestId=ABCDEF12-1234-5678-9ABC-0123456789AB'
+        if os.getenv('BAD_PROBE'):
+            code = 'NewService.Error_12-v2'
+            if os.getenv('BAD_PROBE') == 'jwt':
+                code = 'eyJhbGciOiJub25lIn0.NEVER_DISPLAY_MARKER.signature'
+            if os.getenv('BAD_PROBE') == 'ak':
+                code = 'STS.NEVER_DISPLAY_MARKER'
+            print('P1_FAILED stage=AssumeRoleWithOIDC code=' + code + ' ' + meta)
+            if os.getenv('BAD_PROBE') == 'unsafe':
+                print('NEVER_DISPLAY_MARKER')
+            sys.exit()
+        if '-denied-' in args[1] and not os.getenv('ROUTE_TEST'):
+            print('DENIED stage=AssumeRoleWithOIDC code=AuthenticationFail.NoPermission '
+                  + meta.replace('403', '401') + ' category=TRUST_PERMISSION_DENIED')
+            sys.exit()
+        print('VERIFIED' if '-probe-' in args[1] else 'DENIED stage=AssumeRoleWithOIDC code=AccessDenied ' + meta + ' category=UNKNOWN')
+        sys.exit()
+    if args[0] == 'delete' and args[1].startswith('pod/oidc-p1-'):
+        sys.exit()
+sys.exit('Unexpected call '+repr(args))

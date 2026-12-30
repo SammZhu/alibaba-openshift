@@ -4,6 +4,10 @@
 
 [断网 CLI、OSS 与短期凭据三小时验证](docs/STS-OFFLINE.md)仅使用模拟服务。
 
+[可选 P1 身份实验](docs/OIDC-P1.md)仅用于独占的公有云测试集群。仓库安装完成 07 或已有健康 RHDP 集群后，从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。旧版角色迁移前先看 [RRSA 只读对照](docs/OIDC-RRSA-AUDIT.md)，确认仅 Action 不同后按 RAM 指南执行 `migrate_role`。核对 [IMS 与 STS 接入点](docs/OIDC-RAM.md#endpoints)。[杭州 OSS 独立发布与对照](docs/OIDC-OSS.md) 和 [Route 指南](docs/OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](docs/OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [内置仓库探针构建](docs/OIDC-IMAGE.md) 和 [P1.8 预检、切换与回滚](docs/OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
+
+**RHDP 退出**　到期前按 [P1.9 退出指南](docs/OIDC-EXIT.md) 使用 `playbooks/identity-oidc-exit.yml`。默认 audit 只读。先撤信，切换过 Issuer 时独立回滚，确认会话到期后再清理。双托管分别盘点和清理，内置构建需额外指定 `oidc_exit_build` 和原摘要文件。删除冲突时停止并重新盘点。99 不执行此步骤。杭州 OSS 的 RHDP 正反例和退出复跑已通过，未验证生产安装或业务授权。
+
 > **ACM P0 可选模式**　已登记的独立安装可按[加密状态与 Worker 调度交接](docs/ACM-OFFLINE.md)运行离线验证。交接后由集中入口巡检和续期，暂停下文的本地 Worker 客户端与定时器。ACM 注册和双云实测仍待开展。
 
 > **首次部署** 请先阅读[OLM 安全基线和 Worker 凭据操作指南](docs/PLATFORM-SECURITY.md)。

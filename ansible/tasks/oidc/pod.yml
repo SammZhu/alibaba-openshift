@@ -1,0 +1,115 @@
+---
+- name: Run a short-lived restricted probe
+  vars:
+    pod:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        generateName: "oidc-p1-{{ subject }}-"
+        labels:
+          oidc-p1-cluster: "{{ oidc_cluster_id }}"
+      spec:
+        serviceAccountName: "{{ subject }}"
+        automountServiceAccountToken: false
+        enableServiceLinks: false
+        restartPolicy: Never
+        activeDeadlineSeconds: 150
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: probe
+            image: "{{ oidc_image }}"
+            command: [python, -IB, -c, "{{ lookup('file', playbook_dir + '/../files/oidc/probe.py') }}"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            env:
+              - {name: PROBE_STS_REGION, value: "{{ oidc_sts_region }}"}
+              - {name: PROBE_STS_ENDPOINT, value: "{{ oidc_sts_endpoint }}"}
+              - {name: PROBE_ISSUER, value: "{{ p1_issuer }}"}
+              - {name: PROBE_JWKS, value: "{{ p1_jwks | to_json }}"}
+              - {name: PROBE_SA, value: "{{ subject }}"}
+              - {name: ALIBABA_CLOUD_ROLE_ARN, value: "{{ p1_role }}"}
+              - {name: ALIBABA_CLOUD_OIDC_PROVIDER_ARN, value: "{{ p1_provider }}"}
+              - {name: ALIBABA_CLOUD_OIDC_TOKEN_FILE, value: /var/run/oidc/token}
+            volumeMounts:
+              - {name: jwt, mountPath: /var/run/oidc, readOnly: true}
+        volumes:
+          - name: jwt
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: sts.aliyuncs.com
+                    expirationSeconds: 3600
+                    path: token
+    ns_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}", -n, "{{ p1_ns }}"]
+  block:
+    - name: Create a unique Pod with no static cloud credentials
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['create', '-f', '-', '-o', 'name'] }}"
+        stdin: "{{ pod | to_json }}"
+      register: p1_created
+      changed_when: true
+
+    - name: Wait for completion
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['get', p1_created.stdout, '-o', 'jsonpath={.status.phase}'] }}"
+      register: p1_phase
+      changed_when: false
+      until: p1_phase.stdout in ['Succeeded','Failed']
+      failed_when: p1_phase.rc != 0
+      retries: 36
+      delay: 5
+
+    - name: Capture a terminal result privately before cleanup
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['logs', p1_created.stdout, '-c', 'probe'] }}"
+      register: p1_result
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Validate the whole line before exposing any diagnostic
+      ansible.builtin.set_fact:
+        p1_outcome: >-
+          {{ p1_result.stdout if p1_result.rc == 0 and
+             ((p1_phase.stdout == 'Succeeded' and
+               ((subject == 'probe' and p1_result.stdout == 'VERIFIED') or
+                (subject == 'denied' and p1_result.stdout is match(denial_pattern)))) or
+              (p1_phase.stdout == 'Failed' and p1_result.stdout is match(failure_pattern)))
+             else 'P1_FAILED stage=pod code=NoSafeResult http_status=unavailable RequestId=unavailable' }}
+      vars:
+        uuid_pattern: '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+        response_pattern: >-
+          http_status=([1-5][0-9]{2}|unavailable) RequestId=(unavailable|{{ uuid_pattern }})
+        denial_pattern: >-
+          ^DENIED stage=AssumeRoleWithOIDC
+          code=(?:(?:AccessDenied|NoPermission|Forbidden[.]RAM|NoPermission[.]NotTrusted)
+          http_status=403 RequestId=(?:unavailable|{{ uuid_pattern }}) category=UNKNOWN|AuthenticationFail[.]NoPermission
+          http_status=401 RequestId={{ uuid_pattern }} category=TRUST_PERMISSION_DENIED)\Z
+        local_stages: 'sdk_import|sts_client|token|unexpected_grant|jwt_(format|kid|signature|iss|aud|sub|time)'
+        stage_pattern: >-
+          (AssumeRoleWithOIDC|GetCallerIdentity|caller_client|config|credentials|diagnostic|identity|request|{{ local_stages }})
+        code_pattern: >-
+          (?=[A-Za-z0-9._-]{1,96} )(?!([A-Za-z0-9._-]*[._-])?(?i:eyJ|e30|LTAI|STS[.]|CAIS|AKIA|ASIA|Bearer))[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*
+        failure_pattern: >-
+          ^P1_FAILED stage={{ stage_pattern }} code={{ code_pattern }} {{ response_pattern }}(?:
+          category=(TRUST_PERMISSION_DENIED|PROVIDER_NOT_FOUND|TOKEN_INVALID|UNKNOWN))?\Z
+      no_log: true
+
+    - name: Fail closed with only the validated result
+      ansible.builtin.fail:
+        msg: "{{ subject }} {{ p1_outcome }}"
+      when: p1_outcome.startswith('P1_FAILED ')
+
+    - name: Report verified outcome
+      ansible.builtin.debug:
+        msg: "{{ subject }} {{ p1_outcome }}"
+  always:
+    - name: Remove only this run's probe
+      ansible.builtin.command:
+        argv: "{{ ns_oc + ['delete', p1_created.stdout, '--wait=false'] }}"
+      changed_when: true
+      when: p1_created.rc | default(1) == 0 and p1_created.stdout is match('^pod/oidc-p1-(probe|denied)-[a-z0-9]+$')

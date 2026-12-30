@@ -1,0 +1,26 @@
+---
+- name: Read the default ingress domain
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'ingresses.config.openshift.io', 'cluster', '-o', 'jsonpath={.spec.domain}'] }}"
+  register: p1_domain
+  changed_when: false
+
+- name: Require a single DNS label on this cluster's ingress
+  ansible.builtin.assert:
+    that:
+      - p1_domain.stdout | length > 0
+      - oidc_host.split('.', 1)[1] == p1_domain.stdout
+      - oidc_host.split('.')[0] is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+
+- name: Read only Route hosts and owners without TLS key material
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'routes.route.openshift.io', '-A', '-o', fields] }}"
+  vars:
+    fields: 'custom-columns=HOST:.spec.host,NS:.metadata.namespace,NAME:.metadata.name'
+  changed_when: false
+  register: p1_routes
+
+- name: Refuse another Route on the requested host
+  ansible.builtin.assert:
+    that: item.split() == [oidc_host, p1_ns, 'p1-issuer']
+  loop: "{{ p1_routes.stdout_lines | select('match', '^' + (oidc_host | regex_escape) + ' +') | list }}"

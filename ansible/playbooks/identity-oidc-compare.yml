@@ -1,0 +1,67 @@
+---
+- name: Compare public OSS and Route using fresh TLS connections
+  hosts: local
+  gather_facts: false
+  vars:
+    endpoints: ["{{ oidc_host }}", "{{ oidc_route_host }}"]
+    paths: [.well-known/openid-configuration, openid/v1/jwks]
+  tasks:
+    - name: Require distinct DNS names and cluster prefix
+      ansible.builtin.assert:
+        that:
+          - item is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+\Z')
+          - oidc_host != oidc_route_host
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
+      loop: "{{ endpoints }}"
+
+    - name: Check hostname and trusted certificate path
+      ansible.builtin.command:
+        argv: [openssl, s_client, -connect, "{{ item }}:443", -servername, "{{ item }}",
+               -verify_hostname, "{{ item }}", -verify_return_error, -showcerts]
+        stdin: ''
+      loop: "{{ endpoints }}"
+      register: chain
+      changed_when: false
+      failed_when: >-
+        chain.rc != 0 or 'Verify return code: 0 (ok)' not in chain.stdout
+
+    - name: Report verified chain subjects
+      ansible.builtin.debug:
+        msg: "{{ item.stderr_lines | select('match', '^depth=') | list }}"
+      loop: "{{ chain.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Reject anonymous OSS listing
+      ansible.builtin.command:
+        argv: [curl, --disable, --noproxy, '*', -sS, --max-time, '20', -o, /dev/null, -w, '%{http_code}', 'https://{{ oidc_host }}/?list-type=2']
+      register: listing
+      changed_when: false
+      failed_when: listing.rc != 0 or listing.stdout != '403'
+
+    - name: Alternate both hosts for five rounds per document
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --disable
+          - --noproxy
+          - '*'
+          - -sS
+          - --max-time
+          - '20'
+          - -o
+          - /dev/null
+          - -w
+          - '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{ssl_verify_result}'
+          - "https://{{ item.1 }}/ocp-{{ oidc_cluster_id }}/{{ item.0 }}"
+      loop: "{{ paths | product(endpoints) | list * 5 }}"
+      register: timing
+      changed_when: false
+      failed_when: timing.rc != 0 or timing.stdout.split()[0] != '200' or timing.stdout.split()[-1] != '0'
+
+    - name: Report HTTP DNS TCP TLS TTFB total and verification result in seconds
+      ansible.builtin.debug:
+        msg: "{{ item.item | join(' ') }} {{ item.stdout }}"
+      loop: "{{ timing.results }}"
+      loop_control:
+        label: "{{ item.item }}"

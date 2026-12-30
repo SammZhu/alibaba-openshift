@@ -1,0 +1,77 @@
+---
+- name: Restore only the P1 issuer without any cloud dependency
+  hosts: local
+  gather_facts: false
+  vars:
+    p1_oc: [oc, --kubeconfig, "{{ oidc_kubeconfig }}"]
+    p1_default: https://kubernetes.default.svc
+    p1_target: "https://{{ oidc_host }}/ocp-{{ oidc_cluster_id }}"
+  tasks:
+    - name: Require separate rollback approval and exact cluster confirmation
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode and cloud_platform == 'public'
+          - oidc_exit is not defined
+          - not (aevp_read_lease | default(false) | bool) and lookup('env','AEVP_LEASE_BINDING') == ''
+          - oidc_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
+          - oidc_action | default('') == 'rollback'
+          - oidc_rollback_issuer | default(false) | bool
+          - not (oidc_change_issuer | default(false) | bool)
+          - oidc_cluster_id is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+          - oidc_confirm | default('') == oidc_cluster_id
+          - oidc_kubeconfig is match('^/')
+          - oidc_snapshot is match('^/[a-zA-Z0-9_./-]+[.]json$')
+          - oidc_snapshot == (oidc_snapshot | realpath)
+    - name: Validate recovery path before reading any file
+      ansible.builtin.include_tasks: ../tasks/oidc/snapshot_guard.yml
+      vars:
+        require_snapshot: true
+    - name: Load issuer recovery snapshot
+      ansible.builtin.slurp:
+        src: "{{ oidc_snapshot }}"
+      register: p1_saved
+    - name: Inspect current cluster identity
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+      register: p1_cluster
+      changed_when: false
+    - name: Read current Authentication
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'authentication.config.openshift.io', 'cluster', '-o', 'json'] }}"
+      register: p1_auth
+      changed_when: false
+    - name: Decode recovery state
+      ansible.builtin.set_fact:
+        baseline: "{{ p1_saved.content | b64decode | from_json }}"
+        auth: "{{ p1_auth.stdout | from_json }}"
+    - name: Reject another cluster, stale snapshot or unrelated issuer
+      ansible.builtin.assert:
+        that:
+          - p1_cluster.stdout == oidc_cluster_id and baseline.cluster == oidc_cluster_id
+          - baseline.uid == auth.metadata.uid and baseline.target == p1_target
+          - baseline.generation | string is match('^[1-9][0-9]*$')
+          - baseline.original in ['', p1_default]
+          - baseline.present is boolean and (baseline.present or baseline.original == '')
+          - auth.spec.serviceAccountIssuer | default('') in [baseline.original, p1_target]
+          - >-
+            auth.spec.serviceAccountIssuer | default('') != p1_target or
+            auth.metadata.generation | int == baseline.generation | int + 1
+    - name: Restore the original field using the current resource version
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['patch', 'authentication.config.openshift.io', 'cluster', '--type=merge', '-p', patch | to_json] }}"
+      vars:
+        patch:
+          metadata:
+            resourceVersion: "{{ auth.metadata.resourceVersion }}"
+          spec: "{{ {'serviceAccountIssuer': baseline.original if baseline.present else none} }}"
+      when: auth.spec.serviceAccountIssuer | default('') == p1_target
+      changed_when: true
+    - name: Verify restoration and control plane readiness
+      ansible.builtin.include_tasks: ../tasks/oidc/converge.yml
+      vars:
+        p1_expected: "{{ p1_default }}"
+        p1_configured: "{{ baseline.original }}"
+    - name: Confirm original field presence
+      ansible.builtin.assert:
+        that: "('serviceAccountIssuer' in (p1_final_auth.stdout | from_json).spec) == baseline.present"
+        success_msg: Original issuer restored and healthy. Review outstanding sessions and RAM trust separately.

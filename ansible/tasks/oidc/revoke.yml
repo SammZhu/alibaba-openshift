@@ -1,0 +1,24 @@
+---
+- name: Recheck unchanged resource immediately before revocation
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + entry.item.read + entry.item.flags + p1_profile }}"
+  register: current
+  changed_when: false
+  failed_when: current.rc != 0 or (current.stdout | from_json)[key] != (entry.stdout | from_json)[key]
+  vars:
+    key: "{{ 'Role' if entry.item.name == 'role' else 'OIDCProvider' }}"
+
+- name: Delete the reviewed dedicated resource
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + entry.item.remove + entry.item.flags + p1_profile }}"
+  changed_when: true
+
+- name: Wait for explicit absence before continuing
+  ansible.builtin.command:
+    argv: "{{ ['aliyun'] + entry.item.read + entry.item.flags + p1_profile }}"
+  register: gone
+  changed_when: false
+  failed_when: not (gone | p1_missing(entry.item.missing))
+  until: gone is succeeded
+  retries: 5
+  delay: 2

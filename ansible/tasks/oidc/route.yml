@@ -1,0 +1,84 @@
+---
+- name: Reserve the issuer namespace
+  ansible.builtin.include_tasks: reserve.yml
+  vars:
+    target: {kind: Namespace, name: "{{ p1_ns }}"}
+
+- name: Define restricted publisher and edge Route
+  ansible.builtin.include_tasks: route_object.yml
+  loop_control:
+    loop_var: obj
+    label: "{{ obj.kind }}"
+  vars:
+    labels:
+      oidc-p1-cluster: "{{ oidc_cluster_id }}"
+      app: p1-issuer
+    meta:
+      namespace: "{{ p1_ns }}"
+      name: p1-issuer
+      labels: "{{ labels }}"
+    endpoint: "/{{ p1_name }}/openid/v1/jwks"
+  loop:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: "{{ meta }}"
+      immutable: true
+      data:
+        nginx.conf: "{{ lookup('template', playbook_dir + '/../files/oidc/nginx.conf.j2') }}"
+        discovery.json: "{{ p1_discovery | to_json }}"
+        jwks.json: "{{ p1_jwks | to_json }}"
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: "{{ meta }}"
+      spec:
+        replicas: 1
+        selector:
+          matchLabels: "{{ labels }}"
+        template:
+          metadata:
+            labels: "{{ labels }}"
+          spec:
+            automountServiceAccountToken: false
+            enableServiceLinks: false
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile: {type: RuntimeDefault}
+            containers:
+              - name: publisher
+                image: "{{ oidc_publisher_image }}"
+                command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities: {drop: [ALL]}
+                ports: [{name: http, containerPort: 8080}]
+                readinessProbe:
+                  httpGet: {path: "{{ endpoint }}", port: http}
+                volumeMounts:
+                  - {name: config, mountPath: /config, readOnly: true}
+                  - {name: scratch, mountPath: /tmp}
+            volumes:
+              - name: config
+                configMap: {name: p1-issuer}
+              - name: scratch
+                emptyDir: {sizeLimit: 16Mi}
+    - apiVersion: v1
+      kind: Service
+      metadata: "{{ meta }}"
+      spec:
+        type: ClusterIP
+        selector: "{{ labels }}"
+        ports: [{name: http, port: 8080, targetPort: http}]
+    - apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata: "{{ meta }}"
+      spec:
+        host: "{{ oidc_host }}"
+        to: {kind: Service, name: p1-issuer, weight: 100}
+        port: {targetPort: http}
+        tls: {termination: edge, insecureEdgeTerminationPolicy: None}
+
+- name: Wait for publisher readiness
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', p1_ns, 'rollout', 'status', 'deployment/p1-issuer', '--timeout=120s'] }}"
+  changed_when: false

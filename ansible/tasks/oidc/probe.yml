@@ -1,0 +1,6 @@
+---
+- name: Exercise both subjects
+  ansible.builtin.include_tasks: pod.yml
+  loop: [probe, denied]
+  loop_control:
+    loop_var: subject
