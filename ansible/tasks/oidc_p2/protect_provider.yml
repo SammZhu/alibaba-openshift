@@ -1,0 +1,9 @@
+---
+- name: Require explicit absence of every reserved P2 role before retiring a P1 provider or hosting
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram', 'GetRole', '--RoleName', item] + p1_profile }}"
+  loop: "{{ p1_name | p2_role_names }}"
+  register: _shared_role
+  changed_when: false
+  failed_when: not (_shared_role | p1_missing('EntityNotExist.Role'))
+  no_log: true

@@ -1,0 +1,35 @@
+---
+- name: Stop one OIDC consumer group by restoring its reviewed previous credential source
+  hosts: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files: [../vars/images.yml]
+  tasks:
+    - name: Require one complete scope and forbid mixed lifecycle operations
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode and ansible_run_tags == ['all'] and ansible_skip_tags | length == 0
+          - p2_stop in ['capa', 'csi', 'ccm']
+          - p2_action is not defined and oidc_action is not defined and oidc_exit is not defined
+          - capa_identity_action is not defined and csi_identity_action is not defined and ccm_identity_action is not defined
+          - >-
+            (p2_stop == 'csi' and p2_components | length > 0 and p2_components | reject('match', '^csi-') | list | length == 0)
+            or p2_components.keys() | list == [p2_stop]
+
+    - name: Restore the Phase 08 controller using its registered rollback Secret
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/deploy.yml
+      vars:
+        capa_identity_action: rollback
+      when: p2_stop == 'capa'
+
+- name: Restore the original CSI driver authentication through its operator
+  ansible.builtin.import_playbook: identity-oidc-csi.yml
+  vars:
+    csi_identity_action: rollback
+  when: p2_stop == 'csi'
+
+- name: Restore the original CCM template and replica count
+  ansible.builtin.import_playbook: identity-oidc-ccm.yml
+  vars:
+    ccm_identity_action: rollback
+  when: p2_stop == 'ccm'

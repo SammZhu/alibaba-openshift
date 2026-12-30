@@ -1,0 +1,40 @@
+---
+# Synthetic plan overlay only. Combine with oidc-p2.example.yml for plan.
+p3_window:
+  isolated: false
+  budget_cny: 0
+  exit_owner: ""
+  expires_utc: "2030-01-02T00:00:00Z"
+  exercise_minutes: 240
+  rollback_minutes: 120
+  session_drain_minutes: 60
+  backup_verified: false
+  legacy_verified: false
+p3_images_reviewed: false
+oidc_snapshot: /private/replace/baseline.json
+capa_candidate_dir: /private/replace/candidate
+capa_candidate_source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+capa_candidate_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+capa_oidc_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+csi_oidc_operator_digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+csi_oidc_plugin_digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+ccm_oidc_image: "quay.io/samzhu/cloud-provider-alibaba-cloud@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+p2_components:
+  capa:
+    namespace: capa-system
+    service_account: capa-controller-manager
+    profile: worker-v2
+    cluster_uid: "22222222-2222-2222-2222-222222222222"
+    vpc_id: vpc-reviewed123
+    machine_namespace: capa-workers
+    instance_types: [ecs.g7.large]
+  csi-disk-controller: {namespace: kube-system, service_account: csi-disk-controller, profile: disk-v1, snapshots: true}
+  csi-disk-node: {namespace: kube-system, service_account: csi-disk-node, profile: disk-v1}
+  csi-nas-controller: {namespace: kube-system, service_account: csi-nas-controller, profile: nas-v1, vswitch_id: vsw-reviewed123}
+  csi-nas-node: {namespace: kube-system, service_account: csi-nas-node, profile: nas-v1}
+  ccm:
+    namespace: alibaba-cloud-controller-manager
+    service_account: cloud-controller-manager
+    profile: ccm-v1
+    vpc_id: vpc-reviewed123
+    load_balancers: []

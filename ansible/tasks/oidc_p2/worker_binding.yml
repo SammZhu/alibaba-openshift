@@ -1,0 +1,120 @@
+---
+- name: Require an explicit supported controller identity
+  ansible.builtin.assert:
+    that:
+      - capa_worker_identity | default('legacy') in ['legacy', 'oidc']
+      - capa_worker_identity | default('legacy') == hostvars.local.capa_worker_identity | default('legacy')
+
+- name: Read the manager on the effective route without reading credential Secrets
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _binding_kc }}", -n, capa-system, get, deployment/capa-controller-manager, -o, json]
+  delegate_to: "{{ _binding_host }}"
+  register: _binding_manager
+  changed_when: false
+  no_log: true
+
+- name: Reject implicit replacement of a projected identity
+  ansible.builtin.assert:
+    that: _binding_manager.stdout | from_json | capa_legacy_safe
+    fail_msg: Active OIDC or mixed identity. Review docs/OIDC-WORKERS.md before continuing.
+  when: capa_worker_identity | default('legacy') == 'legacy'
+
+- name: Verify registered OIDC Worker boundary
+  when: capa_worker_identity | default('legacy') == 'oidc'
+  vars:
+    _profile: "{{ p2_components.capa }}"
+    _registration: "{{ hostvars.local.pipeline_state.ownership }}"
+    _scope: "{{ hostvars.local._own_stack }}"
+    _binding_oc: [oc, --kubeconfig, "{{ _binding_kc }}", -n, "{{ _profile.machine_namespace }}", get]
+  block:
+    - name: Require the reviewed Phase 08 catalog and existing cluster
+      ansible.builtin.assert:
+        that:
+          - _scope.platform == 'public' and _scope.region == p2_region and _scope.vpc == _profile.vpc_id
+          - _registration.cluster_id == oidc_cluster_id and _registration.capa.uid == _profile.cluster_uid
+          - _profile.profile == 'worker-v2' and _registration.capa.namespace == _profile.machine_namespace
+          - _profile.machine_namespace == worker_namespace | default('capa-workers')
+          - _profile.ignition_oss is not defined or _profile.ignition_oss.cluster_name == 'caworkers'
+          - oidc_sts_region is match('^cn-[a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+          - capa_oidc_digest is match('^sha256:[0-9a-f]{64}\Z') and capa_oidc_digest != capa_release_digest
+          - capa_image_repo == 'quay.io/samzhu/openshift-capi-alicloud'
+          - _binding_type is not defined or (_binding_type in _profile.instance_types and _profile.post_boot_metadata | default(false))
+        fail_msg: Check registered Worker scope, image, type and post_boot_metadata in docs/OIDC-WORKERS.md.
+
+    - name: Compare live controller with the Phase 08 projection and environment
+      ansible.builtin.assert:
+        that: _binding_manager.stdout | from_json | capa_worker_ready(_target[0], capa_image_repo ~ '@' ~ capa_oidc_digest, _profile.machine_namespace)
+      vars:
+        _target: "{{ {'capa': _profile} | p2_render(oidc_account, oidc_cluster_id, oidc_host, p2_region, oidc_sts_endpoint) }}"
+      no_log: true
+
+    - name: Inspect the registered infrastructure
+      ansible.builtin.command:
+        argv: "{{ _binding_oc + ['alibabacloudcluster/caworkers', '-o', 'json'] }}"
+      delegate_to: "{{ _binding_host }}"
+      register: _binding_infra
+      changed_when: false
+      no_log: true
+
+    - name: Refuse replaced or deleting infrastructure
+      ansible.builtin.assert:
+        that:
+          - _infra.metadata.uid == _profile.cluster_uid and _infra.metadata.deletionTimestamp is not defined
+          - _infra.spec.vpcID == _profile.vpc_id and _infra.spec.region == p2_region
+      vars:
+        _infra: "{{ _binding_infra.stdout | from_json }}"
+
+    - name: Inspect the shared pool template before creation or scale
+      ansible.builtin.command:
+        argv: "{{ _binding_oc + ['alibabacloudmachinetemplate/caworkers-worker', '--ignore-not-found', '-o', 'json'] }}"
+      delegate_to: "{{ _binding_host }}"
+      register: _binding_template
+      changed_when: false
+      no_log: true
+
+    - name: Refuse unexpected PassRole or machine settings
+      ansible.builtin.assert:
+        that:
+          - _machine.ramRoleName | default('') | lower == _profile.worker_role | default('')
+          - _machine.instanceType in _profile.instance_types
+          - _machine.regionID == p2_region
+          - not (_machine.metadataOptions | default({})).get('httpTokensAfterBoot') or _profile.post_boot_metadata | default(false)
+      vars:
+        _machine: "{{ (_binding_template.stdout | from_json).spec.template.spec }}"
+      when: _binding_template.stdout | trim | length > 0 or _registration.capa.pools | default({}) | length > 0
+
+    - name: Verify the Phase 12 CLI profile belongs to the approved account
+      ansible.builtin.command:
+        argv:
+          - aliyun
+          - sts
+          - GetCallerIdentity
+          - --region
+          - "{{ oidc_sts_region }}"
+          - --endpoint
+          - "{{ oidc_sts_endpoint }}"
+          - --secure
+          - --profile
+          - "{{ hostvars.local.aliyun_profile }}"
+      delegate_to: local
+      register: _binding_caller
+      changed_when: false
+      failed_when: _binding_caller.rc != 0 or (_binding_caller.stdout | from_json).AccountId != oidc_account
+      no_log: true
+      when: _binding_type is defined
+
+    - name: Verify optional PassRole using the operator profile on the operator
+      when: _profile.worker_role is defined
+      delegate_to: local
+      no_log: true
+      block:
+        - name: Inspect only the reviewed ECS role
+          ansible.builtin.command:
+            argv: [aliyun, ram, GetRole, --RoleName, "{{ _profile.worker_role }}", --profile, "{{ hostvars.local.aliyun_profile }}"]
+          register: _binding_role
+          changed_when: false
+
+        - name: Reject a replaced role or unexpected trust
+          ansible.builtin.assert:
+            that: (_binding_role.stdout | from_json).Role | p2_node_role(oidc_account, _profile)

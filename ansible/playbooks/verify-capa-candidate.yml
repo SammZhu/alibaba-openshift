@@ -1,0 +1,10 @@
+---
+- name: Validate the isolated CAPA candidate on the operator
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Refuse a skipped verification in check mode
+      ansible.builtin.assert:
+        that: not ansible_check_mode
+    - name: Use the Phase 08 offline verification gate
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/candidate.yml

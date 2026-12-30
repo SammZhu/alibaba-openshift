@@ -1,5 +1,7 @@
 # Alibaba Cloud Controller Manager (CCM)
 
+See [P2.9 opt-in OIDC migration](OIDC-CCM.md) for the separate public-cloud candidate. The baseline below remains the install default. Roll back staged or active OIDC before using 08e. The pinned fork can delete a Kubernetes Node if its instance is missing and Ready is Unknown.
+
 Reference doc for the CCM deployment used by this project: design
 contract, image source, config schema, landmines we hit.
 

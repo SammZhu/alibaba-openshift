@@ -40,6 +40,7 @@
             BAD_PROBE: "{{ item.bad_probe | default('') }}"
             EXIT_FAULT: "{{ item.exit_fault | default('') }}"
             UNKNOWN_ERROR: "{{ item.unknown_error | default('') }}"
+            SHARED_P2: "{{ item.shared_p2 | default('') }}"
             INTERRUPT: "{{ item.interrupt | default('') }}"
             EXIT_FIXTURE: "{{ '1' if exit_test | default(false) | bool else '' }}"
             DEGRADED: "{{ item.degraded | default('') }}"
@@ -90,6 +91,7 @@
               - {vars: *revoke, excess: '1', reject: Reject attached policies}
               - {vars: *revoke, drift_ca: '1', reject: Reject a foreign provider}
               - {vars: {oidc_exit: audit}, unknown_error: '1', reject: Read both named resources}
+              - {vars: *revoke, shared_p2: '1', reject: Require explicit absence of every reserved}
               - {vars: *revoke, interrupt: '1', reject: Delete the reviewed dedicated resource}
               - {vars: *revoke, expect: 'changed=1'}
               - {vars: *revoke, expect: 'changed=0'}

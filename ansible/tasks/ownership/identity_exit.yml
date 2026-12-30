@@ -1,0 +1,34 @@
+---
+- name: Require managed workload identities to be rolled back before reclaim
+  delegate_to: ownership_target
+  no_log: true
+  block:
+    - name: Read workload templates and remaining pods
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", get, "deployments.apps,daemonsets.apps,pods", -A, -o, json]
+      register: _exit_objects
+      changed_when: false
+
+    - name: Discover the optional CSI operator
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", get, crd/alibabacloudcsidrivers.csi.alibabacloud.com, --ignore-not-found, -o, name]
+      register: _exit_crd
+      changed_when: false
+
+    - name: Check for prepared CSI bindings
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", get, alibabacloudcsidriver, cluster, --ignore-not-found, -o, json]
+      register: _exit_driver
+      changed_when: false
+      when: _exit_crd.stdout | trim | length > 0
+
+    - name: Return only blocking identity names
+      ansible.builtin.set_fact:
+        _exit_blockers: "{{ _exit_objects.stdout | from_json | p2_consumers({}, _driver) }}"
+      vars:
+        _driver: "{{ (_exit_driver.stdout | from_json) if _exit_driver.stdout | default('') | trim else {} }}"
+
+- name: Block teardown until OIDC consumers have been retired
+  ansible.builtin.assert:
+    that: _exit_blockers | length == 0
+    fail_msg: "Follow docs/OIDC-LIFECYCLE.md before teardown. Outstanding components={{ _exit_blockers }}"

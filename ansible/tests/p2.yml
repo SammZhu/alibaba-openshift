@@ -1,0 +1,117 @@
+---
+- name: Exercise the component lifecycle with local doubles
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Allocate isolated RAM and CLI state
+      ansible.builtin.tempfile:
+        state: directory
+      register: sandbox
+    - name: Run offline scenarios
+      block:
+        - name: Install doubles before any nested invocation
+          ansible.builtin.copy:
+            src: p2/fake
+            dest: "{{ sandbox.path }}/{{ item }}"
+            mode: '0700'
+          loop: [aliyun, oc, curl, openssl]
+        - name: Exercise real component playbook without credentials
+          ansible.builtin.command:
+            chdir: "{{ playbook_dir }}/.."
+            argv:
+              - ansible-playbook
+              - -i
+              - inventory.yml
+              - playbooks/identity-oidc-components.yml
+              - -e
+              - '@oidc-p2.example.yml'
+              - -e
+              - "{{ settings | to_json }}"
+          vars:
+            example: "{{ lookup('file', playbook_dir + '/../oidc-p2.example.yml') | from_yaml }}"
+            worker:
+              capa:
+                profile: worker-v2
+                cluster_uid: "22222222-2222-2222-2222-222222222222"
+                vpc_id: vpc-reviewed123
+                machine_namespace: capa-workers
+                instance_types: [ecs.g7.large]
+                worker_role: dedicated-node
+                worker_role_id: "1234567890123456789"
+            legacy:
+              capa:
+                profile: worker
+                cluster_uid: "22222222-2222-2222-2222-222222222222"
+                vpc_id: vpc-reviewed123
+                worker_role: dedicated-node
+            offload:
+              capa:
+                ignition_oss:
+                  cluster_name: demo
+                  bucket: ocp-ignition-22222222-2222-2222-2222-222222222222
+            chosen: "{{ legacy if item.get('fault') == 'legacy' else worker }}"
+            settings:
+              p2_expire_confirm: "{{ '' if item.get('fault') == 'unconfirmed' else offload.capa.ignition_oss.bucket + '/capi-ignition/demo/capa-workers/' }}"
+              p2_components: "{{ example.p2_components | combine(chosen, offload if item.get('oss') else {}, recursive=true) }}"
+              oidc_host: issuer.test
+              oidc_ca_sha1: "{{ 'a' * 40 }}"
+              p2_action: "{{ item.mode }}"
+              p2_confirm: "{{ item.mode }}/1234567890123456/11111111-1111-1111-1111-111111111111/capa,ccm,csi"
+              p2_reviewed: true
+              p2_consumers_stopped: "{{ item.stopped | default(true) }}"
+          environment:
+            PATH: "{{ sandbox.path }}:{{ lookup('env', 'PATH') }}"
+            HOME: "{{ sandbox.path }}"
+            P2_STATE: "{{ sandbox.path }}"
+            MODE: "{{ item.mode }}"
+            FAULT: "{{ item.fault | default('') }}"
+          register: run
+          changed_when: false
+          failed_when: >-
+            'PRIVATE_SENTINEL' in run.stdout or
+            (run.rc != 0) != ('reject' in item) or item.get('reject', item.get('expect')) not in run.stdout
+          loop:
+            - {mode: plan, expect: 'changed=0'}
+            - {mode: apply, fault: account, reject: Verify the configured operator}
+            - {mode: apply, fault: vpc, reject: Require the reviewed infrastructure}
+            - {mode: apply, fault: node, reject: Reject replaced or non-ECS}
+            - {mode: audit, fault: access, reject: Read exact names}
+            - {mode: apply, expect: 'changed=9'}
+            - {mode: apply, expect: 'changed=0'}
+            - {mode: audit, expect: 'changed=0'}
+            - {mode: revoke, stopped: false, reject: Bind approvals}
+            - {mode: revoke, fault: shared, reject: Refuse foreign roles}
+            - {mode: revoke, fault: partial, reject: Refuse foreign roles}
+            - {mode: revoke, fault: subject, reject: Refuse foreign roles}
+            - {mode: verify_exit, reject: Verify no dedicated}
+            - {mode: inventory, fault: busy, expect: 'changed=0'}
+            - {mode: revoke, fault: busy, reject: Require rollback}
+            - {mode: revoke, fault: wrong-cluster, reject: Bind consumer checks}
+            - {mode: revoke, fault: interrupt, reject: Change one dedicated}
+            - {mode: revoke, expect: 'changed=8'}
+            - {mode: revoke, expect: 'changed=0'}
+            - {mode: verify_exit, expect: 'changed=0'}
+            - {mode: apply, fault: legacy, expect: 'changed=9'}
+            - {mode: apply, fault: legacy, expect: 'changed=0'}
+            - {mode: audit, fault: legacy, expect: 'changed=0'}
+            - {mode: apply, reject: Refuse foreign roles}
+            - {mode: revoke, fault: legacy, expect: 'changed=9'}
+            - {mode: revoke, fault: legacy, expect: 'changed=0'}
+            - {mode: audit, oss: true, expect: 'present=False'}
+            - {mode: apply, oss: true, fault: public, reject: Require a dedicated private bucket}
+            - {mode: apply, oss: true, fault: denied, reject: Read existing lifecycle}
+            - {mode: apply, oss: true, fault: foreign, reject: Reject foreign or modified lifecycle}
+            - {mode: apply, oss: true, fault: unconfirmed, reject: Require separate approval}
+            - {mode: apply, oss: true, expect: 'changed=10'}
+            - {mode: apply, oss: true, expect: 'changed=0'}
+            - {mode: revoke, oss: true, expect: 'changed=9'}
+            - {mode: audit, oss: true, expect: 'present=True'}
+        - name: Require empty simulated roles attachments and policies
+          ansible.builtin.assert:
+            that: query('ansible.builtin.fileglob', sandbox.path + '/ocp-*') | length == 0
+      always:
+        - name: Remove offline fixtures
+          ansible.builtin.file:
+            path: "{{ sandbox.path }}"
+            state: absent

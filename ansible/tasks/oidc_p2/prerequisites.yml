@@ -1,0 +1,119 @@
+---
+- name: Check the dedicated provider and cluster against the reviewed P1 configuration
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+    - "{{ p1_oc + ['get', '--raw', '/.well-known/openid-configuration'] }}"
+    - "{{ ['aliyun', 'ims', 'GetOIDCProvider', '--OIDCProviderName', p1_name] + p1_ims_args + p1_profile }}"
+    - "{{ p1_oc + ['get', '--raw', '/openid/v1/jwks'] }}"
+    - "{{ ['curl', '--disable', '-fsS', '--max-time', '15', p1_issuer + '/.well-known/openid-configuration'] }}"
+    - "{{ ['curl', '--disable', '-fsS', '--max-time', '15', p1_issuer + '/openid/v1/jwks'] }}"
+  register: evidence
+  changed_when: false
+  no_log: true
+
+- name: Refuse issuer provider or signing key drift
+  ansible.builtin.assert:
+    that:
+      - evidence.results[0].stdout == oidc_cluster_id
+      - (evidence.results[1].stdout | from_json).issuer == p1_issuer
+      - provider.Arn == p1_provider and provider.IssuerUrl == p1_issuer
+      - provider.ClientIds == 'sts.aliyuncs.com' and provider.Fingerprints | lower == oidc_ca_sha1 | lower
+      - discovery.issuer == p1_issuer and discovery.jwks_uri == p1_issuer ~ '/openid/v1/jwks'
+      - (evidence.results[3].stdout | from_json)['keys'] | length > 0
+      - evidence.results[3].stdout | from_json == evidence.results[5].stdout | from_json
+  vars:
+    provider: "{{ (evidence.results[2].stdout | from_json).OIDCProvider }}"
+    discovery: "{{ evidence.results[4].stdout | from_json }}"
+  no_log: true
+
+- name: Match the live TLS chain
+  ansible.builtin.include_tasks: ../oidc/ca.yml
+
+- name: Require existing service accounts without changing any workloads
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', item.namespace, 'get', 'serviceaccount', item.service_account, '-o', 'jsonpath={.metadata.uid}'] }}"
+  loop: "{{ identities }}"
+  register: subject
+  changed_when: false
+  failed_when: subject.rc != 0 or not subject.stdout
+  no_log: true
+
+- name: Check live CAPA ownership for the worker profile
+  when: (p2_components.capa | default({})).get('profile') in ['worker', 'worker-v2']
+  block:
+    - name: Read only infrastructure cluster identities
+      ansible.builtin.command:
+        argv: "{{ p1_oc + scope + ['get', 'alibabacloudclusters.infrastructure.cluster.x-k8s.io', '-o', 'json'] }}"
+      vars:
+        scope: "{{ ['-n', p2_components.capa.machine_namespace] if p2_components.capa.profile == 'worker-v2' else ['-A'] }}"
+      register: infrastructure
+      no_log: true
+      changed_when: false
+    - name: Require the reviewed infrastructure UID VPC and region
+      ansible.builtin.assert:
+        that:
+          - matches | length == 1
+          - matches[0].metadata.deletionTimestamp is not defined
+          - p2_components.capa.profile == 'worker' or matches[0].metadata.namespace == p2_components.capa.machine_namespace
+          - p2_components.capa.ignition_oss is not defined or matches[0].metadata.name == p2_components.capa.ignition_oss.cluster_name
+          - matches[0].spec.region == p2_region
+          - matches[0].spec.vpcID == p2_components.capa.vpc_id
+      vars:
+        matches: "{{ (infrastructure.stdout | from_json)['items'] | selectattr('metadata.uid', 'equalto', p2_components.capa.cluster_uid) | list }}"
+      no_log: true
+
+    - name: Verify optional PassRole target before any grant
+      when: p2_components.capa.profile == 'worker-v2' and p2_components.capa.worker_role is defined
+      block:
+        - name: Read reviewed node role using operator credentials
+          ansible.builtin.command:
+            argv: "{{ ['aliyun', 'ram', 'GetRole', '--RoleName', p2_components.capa.worker_role] + p1_profile }}"
+          register: node_role
+          changed_when: false
+          no_log: true
+        - name: Reject replaced or non-ECS PassRole target
+          ansible.builtin.assert:
+            that: (node_role.stdout | from_json).Role | p2_node_role(oidc_account, p2_components.capa)
+          no_log: true
+
+- name: Require a staged CSI driver in the selected account
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'alibabacloudcsidriver', 'cluster', '-o', 'json'] }}"
+  register: _staged_driver
+  changed_when: false
+  failed_when: >-
+    _staged_driver.rc != 0 or _parent.metadata.deletionTimestamp is defined or
+    _parent.spec.auth.oidc.account != oidc_account or _parent.spec.auth.oidc.clusterID != oidc_cluster_id or
+    _parent.spec.auth.oidc.phase not in ['Prepare', 'Active'] or
+    _parent.status.observedGeneration != _parent.metadata.generation
+  vars:
+    _parent: "{{ _staged_driver.stdout | from_json }}"
+  when: identities | selectattr('component', 'match', '^csi-') | list | length > 0
+  no_log: true
+
+- name: Require operator controlled CSI accounts before granting trust
+  when: item.component.startswith('csi-')
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', 'kube-system', 'get', 'sa', item.component, '-o', 'json'] }}"
+  loop: "{{ identities }}"
+  register: _owned_sa
+  changed_when: false
+  failed_when: >-
+    _owned_sa.rc != 0 or (_owned_sa.stdout | from_json).metadata.deletionTimestamp is defined or
+    ((_owned_sa.stdout | from_json).metadata.ownerReferences | default([]) |
+    selectattr('kind', 'equalto', 'AlibabaCloudCSIDriver') | selectattr('name', 'equalto', 'cluster') |
+    selectattr('controller', 'equalto', true) | map(attribute='uid') | list != [_csi_parent.metadata.uid])
+  vars:
+    _csi_parent: "{{ _staged_driver.stdout | from_json }}"
+  no_log: true
+
+- name: Verify CCM configuration and explicit route tables before granting trust
+  when: (p2_components.ccm | default({})).get('profile') == 'ccm-v1'
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', 'alibaba-cloud-controller-manager', 'get', 'configmap/alibaba-cloud-config', '-o', 'json'] }}"
+  register: _ccm_config
+  changed_when: false
+  failed_when: _ccm_config.rc != 0 or not (_ccm_config.stdout | from_json | ccm_cloud_config(p2_components.ccm, p2_region, cluster_name))
+  no_log: true

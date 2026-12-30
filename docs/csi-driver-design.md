@@ -1,5 +1,7 @@
 # Alibaba Cloud CSI Driver 集成设计
 
+> [P2.8 CSI 身份迁移](OIDC-CSI.md)　Disk 与 NAS 的控制器和节点分别绑定角色。默认认证不变。候选 Operator 和新 CRD 尚未发布，仅离线验证。切换后须先回滚再运行原 08 或变更后端。
+
 历史设计参考。当前安装使用 [Phase 08](POST-INSTALL.md)，独立 CSI 和可选 OADP 订阅使用[手动审批](PLATFORM-SECURITY.md)。
 **版本**：v0.12（operator-native NAS filesystem 模式供给落 main,随 v0.1.1 发版生效;补气隙 CSI driver 镜像引入 v0.11）
 **日期**：2026-06-12

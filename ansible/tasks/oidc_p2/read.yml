@@ -1,0 +1,40 @@
+---
+- name: Read exact names and require explicit absence codes
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram'] + item.args + p1_profile }}"
+  loop:
+    - args: [GetRole, --RoleName, "{{ target.name }}"]
+      missing: EntityNotExist.Role
+    - args: [GetPolicy, --PolicyType, Custom, --PolicyName, "{{ target.policy_name }}"]
+      missing: EntityNotExist.Policy
+  register: found
+  changed_when: false
+  failed_when: found.rc != 0 and not (found | p1_missing(item.missing))
+  no_log: true
+
+- name: Read all policy attachments of an existing role
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram', 'ListPoliciesForRole', '--RoleName', target.name] + p1_profile }}"
+  register: attachments
+  when: found.results[0].rc == 0
+  changed_when: false
+  no_log: true
+
+- name: Refuse foreign roles shared policies and drift
+  ansible.builtin.set_fact:
+    observed: "{{ target | p2_inspect(role, policy, version, listing) }}"
+  vars:
+    role: "{{ (found.results[0].stdout | from_json).Role if found.results[0].rc == 0 else false }}"
+    policy: "{{ (found.results[1].stdout | from_json).Policy if found.results[1].rc == 0 else false }}"
+    version: "{{ (found.results[1].stdout | from_json).DefaultPolicyVersion if found.results[1].rc == 0 else false }}"
+    listing: "{{ attachments.stdout | from_json if found.results[0].rc == 0 else false }}"
+  no_log: true
+
+- name: Report only presence and attachment flags
+  ansible.builtin.debug:
+    msg: "{{ target.component }} {{ observed }}"
+
+- name: Verify no dedicated role attachment or policy remains
+  ansible.builtin.assert:
+    that: not observed.role and not observed.policy and not observed.attached
+  when: operation | default('') == 'verify_exit'

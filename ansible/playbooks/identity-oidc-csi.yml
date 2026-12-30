@@ -1,0 +1,158 @@
+---
+- name: Stage or switch an existing public cloud CSI installation
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml, ../vars/images.yml]
+  vars:
+    csi_identity_action: plan
+    _cr_get: "{{ p1_oc + ['get', 'alibabacloudcsidriver', 'cluster', '-o', 'json'] }}"
+  tasks:
+    - name: Require isolated CSI inputs and approved public endpoints
+      ansible.builtin.assert:
+        that:
+          - csi_identity_action in ['plan', 'prepare', 'preflight', 'apply', 'rollback']
+          - not ansible_check_mode and cloud_platform == 'public' and _managed_dir is not defined
+          - p2_action is not defined and oidc_action is not defined and not (aevp_read_lease | default(false) | bool)
+          - lookup('env', 'AEVP_LEASE_BINDING') == ''
+          - oidc_profile is match('^[A-Za-z0-9_][A-Za-z0-9_-]*\Z')
+          - oidc_ims_region == 'cn-hangzhou' and oidc_ims_endpoint == 'ims.aliyuncs.com'
+          - oidc_sts_region is match('^cn-[a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+          - csi_oidc_plugin_digest is match('^sha256:[0-9a-f]{64}\Z')
+          - csi_oidc_operator_digest is match('^sha256:[0-9a-f]{64}\Z') and csi_oidc_operator_digest != csi_release_digest
+          - csi_operator_image_repo == 'quay.io/samzhu/alibaba-cloud-csi-operator'
+          - p2_components.keys() | difference(['csi-disk-controller', 'csi-disk-node', 'csi-nas-controller', 'csi-nas-node']) | length == 0
+          - "('csi-disk-controller' in p2_components) == ('csi-disk-node' in p2_components)"
+          - "('csi-nas-controller' in p2_components) == ('csi-nas-node' in p2_components)"
+
+    - name: Derive CSI bindings using the shared RAM catalog
+      ansible.builtin.set_fact:
+        identities: "{{ p2_components | p2_render(oidc_account, oidc_cluster_id, oidc_host, p2_region, oidc_sts_endpoint) }}"
+        _identity:
+          account: "{{ oidc_account }}"
+          clusterID: "{{ oidc_cluster_id }}"
+          stsRegion: "{{ oidc_sts_region }}"
+          vpc: "{{ oidc_sts_endpoint.startswith('sts-vpc.') }}"
+          pluginDigest: "{{ csi_oidc_plugin_digest }}"
+
+    - name: Report only selected workloads and digests
+      ansible.builtin.debug:
+        msg: "{{ p2_components | sort }} manager={{ csi_oidc_operator_digest }} plugin={{ csi_oidc_plugin_digest }}"
+
+    - name: Stop offline planning before any external request
+      ansible.builtin.meta: end_play
+      when: csi_identity_action == 'plan'
+
+    - name: Require explicit authorization for changes
+      ansible.builtin.assert:
+        that:
+          - oidc_kubeconfig is match('^/') and oidc_host != 'issuer.example.com' and region == p2_region
+          - >-
+            csi_identity_action == 'preflight' or
+            (csi_identity_reviewed | default(false) | bool and
+            csi_identity_confirm | default('') == csi_identity_action ~ '/' ~ oidc_account ~ '/' ~ oidc_cluster_id ~ '/' ~
+            csi_oidc_operator_digest ~ '/' ~ csi_oidc_plugin_digest)
+
+    - name: Preserve registered cluster checks during recovery
+      ansible.builtin.include_tasks: ../tasks/security_target.yml
+      when: csi_identity_action == 'rollback'
+
+    - name: Retain installation security gates before forward changes
+      when: csi_identity_action != 'rollback'
+      block:
+        - name: Check the supported release
+          ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
+        - name: Audit the registered cluster for OLM conflicts and unsafe grants
+          ansible.builtin.include_tasks: ../tasks/security_audit.yml
+
+        - name: Reject unsafe ownership and release drift
+          ansible.builtin.assert:
+            that: _security_summary.passed and (_own_cv.stdout | from_json).status.desired.version == openshift_version
+
+    - name: Bind the writer to the registered cluster
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+      register: _writer
+      changed_when: false
+      failed_when: _writer.rc != 0 or _writer.stdout != oidc_cluster_id or pipeline_state.ownership.cluster_id != oidc_cluster_id
+      no_log: true
+
+    - name: Verify the reviewed NAS network
+      ansible.builtin.assert:
+        that: "p2_components['csi-nas-controller'].vswitch_id == pipeline_state.mirror_private_vsw_1"
+      when: "'csi-nas-controller' in p2_components and csi_identity_action != 'rollback'"
+
+    - name: Check the installed non OLM manager
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', 'alibaba-cloud-csi-operator-system', 'get', 'deployment/alibaba-cloud-csi-operator-controller-manager', '-o', 'json'] }}"
+      register: _manager
+      changed_when: false
+      failed_when: _manager.rc != 0 or not (_manager.stdout | from_json | csi_operator_ready(csi_operator_image_repo ~ '@' ~ csi_oidc_operator_digest))
+      no_log: true
+
+    - name: Inspect the protected driver
+      ansible.builtin.command:
+        argv: "{{ _cr_get }}"
+      register: _before
+      changed_when: false
+      no_log: true
+
+    - name: Calculate a UID and revision guarded identity change
+      ansible.builtin.set_fact:
+        _change: "{{ _before.stdout | from_json | csi_transition(p2_components, _identity, csi_identity_action) }}"
+      no_log: true
+
+    - name: Verify the provider and every role before activation
+      when: csi_identity_action in ['preflight', 'apply']
+      block:
+        - name: Check the operator account
+          ansible.builtin.command:
+            argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+          register: _account
+          changed_when: false
+          failed_when: _account.rc != 0 or (_account.stdout | from_json).AccountId != oidc_account
+          no_log: true
+
+        - name: Verify provider and issuer keys
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/prerequisites.yml
+
+        - name: Verify each CSI service account and policy
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/csi_role.yml
+          loop: "{{ identities }}"
+          loop_control: {loop_var: target, label: "{{ target.component }}"}
+
+    - name: Change only the workload identity field
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['patch', 'alibabacloudcsidriver', 'cluster', '--type=json', '--patch-file=/dev/stdin', '-o', 'name'] }}"
+        stdin: "{{ _change.patch | to_json }}"
+      when: _change.patch | length > 0
+      changed_when: true
+      no_log: true
+
+    - name: Require reconciliation of the exact requested generation
+      ansible.builtin.command:
+        argv: "{{ _cr_get }}"
+      register: _after
+      changed_when: false
+      until: _after.rc == 0 and _after.stdout | from_json | csi_identity_ready(_change)
+      retries: "{{ csi_identity_retries | default(60) }}"
+      delay: 5
+      no_log: true
+
+    - name: Verify staged service accounts before RAM preparation
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/csi_role.yml
+      loop: "{{ identities }}"
+      loop_control: {loop_var: target, label: "{{ target.component }}"}
+      when: csi_identity_action == 'prepare'
+
+    - name: Validate each live workload without exposing the environment
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['-n', 'kube-system', 'get', kind, item.component, '-o', 'json'] }}"
+      vars:
+        kind: "{{ 'daemonset' if item.component.endswith('-node') else 'deployment' }}"
+      loop: "{{ identities }}"
+      register: _workload
+      changed_when: false
+      failed_when: _workload.rc != 0 or not (_workload.stdout | from_json | csi_workload(item, _change))
+      no_log: true

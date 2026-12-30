@@ -1,0 +1,24 @@
+---
+- name: Read the exact CSI service account owner
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', 'kube-system', 'get', 'sa', target.component, '-o', 'json'] }}"
+  register: _csi_sa
+  changed_when: false
+  no_log: true
+
+- name: Refuse an unowned service account
+  ansible.builtin.assert:
+    that: >-
+      (_csi_sa.stdout | from_json).metadata.ownerReferences | selectattr('controller', 'equalto', true)
+      | map(attribute='uid') | list == [_change.uid]
+  no_log: true
+
+- name: Verify a dedicated CSI grant
+  when: csi_identity_action in ['preflight', 'apply']
+  block:
+    - name: Check trust and policy for one subject
+      ansible.builtin.include_tasks: read.yml
+
+    - name: Require the exact policy attachment
+      ansible.builtin.assert:
+        that: observed.role and observed.policy and observed.attached

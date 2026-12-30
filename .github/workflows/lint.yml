@@ -21,6 +21,88 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  oidc-capa-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
+      - run: python3 -B ansible/tests/p2/test_candidate.py
+      - run: python3 -B ansible/tests/p2/test_deploy.py
+      - run: python3 -B ansible/tests/p2/test_workers.py
+
+  oidc-csi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install "ansible-core>=2.18,<2.19"
+      - run: python3 -B ansible/tests/p2/test_csi.py
+
+
+  oidc-ccm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install "ansible-core>=2.18,<2.19"
+      - run: python3 -B ansible/tests/p2/test_ccm.py
+
+
+  oidc-p3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install "ansible-core>=2.18,<2.19"
+      - run: python3 -B ansible/tests/p2/test_p3.py
+
+
+  oidc-p2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'ansible-core>=2.18,<2.19'
+      - run: python3 -B ansible/tests/p2/test_catalog.py
+      - run: python3 -B ansible/tests/p2/test_lifecycle.py
+      - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/p2.yml
+
   oidc-p1:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -197,7 +279,7 @@ jobs:
           - health-disk health-nas health-ccm
           - audit audit-mismatch foreign
           - lifecycle hidden
-          - online apsara
+          - online apsara oidc-active
           - offline offline-conflict
           - smoke-disappeared smoke-terminated smoke-conflict
     steps:

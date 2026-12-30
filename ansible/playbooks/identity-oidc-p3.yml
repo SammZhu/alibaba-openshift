@@ -1,0 +1,79 @@
+---
+- name: Review an isolated P3 baseline without changing workloads or cloud resources
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml, ../vars/images.yml]
+  vars:
+    p3_action: plan
+    _p3_candidates:
+      - "{{ capa_image_repo }}@{{ capa_oidc_digest }}"
+      - "{{ csi_operator_image_repo }}@{{ csi_oidc_operator_digest }}"
+      - "registry.cn-hangzhou.aliyuncs.com/acs/csi-plugin@{{ csi_oidc_plugin_digest }}"
+      - "{{ ccm_oidc_image }}"
+    _p3_releases:
+      - "{{ capa_image_repo }}@{{ capa_release_digest }}"
+      - "{{ csi_operator_image_repo }}@{{ csi_release_digest }}"
+      - "{{ ccm_image_repo }}@{{ ccm_release_digest }}"
+  tasks:
+    - name: Allow only isolated public plan baseline or preflight
+      ansible.builtin.assert:
+        that:
+          - p3_action in ['plan', 'baseline', 'preflight'] and not ansible_check_mode
+          - cloud_platform == 'public' and _managed_dir is not defined and not (aevp_read_lease | default(false) | bool)
+          - lookup('env', 'AEVP_LEASE_BINDING') == '' and p2_action is not defined and operation is not defined
+          - oidc_exit is not defined and oidc_action is not defined and p2_stop is not defined
+          - not (oidc_change_issuer | default(false) | bool or oidc_rollback_issuer | default(false) | bool)
+          - oidc_profile is match('^[A-Za-z0-9_][A-Za-z0-9_-]*\Z')
+          - oidc_ims_region == 'cn-hangzhou' and oidc_ims_endpoint == 'ims.aliyuncs.com'
+          - oidc_sts_region is match('^cn-[a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+          - p2_components.keys() | sort == ['capa', 'ccm', 'csi-disk-controller', 'csi-disk-node', 'csi-nas-controller', 'csi-nas-node']
+          - p2_components.capa.profile == 'worker-v2' and p2_components.ccm.profile == 'ccm-v1'
+          - p2_components.capa.vpc_id == p2_components.ccm.vpc_id
+          - p3_window | p3_window_valid(p3_action != 'plan')
+          - _p3_candidates | p3_images_valid(p3_action == 'preflight')
+          - _p3_candidates | intersect(_p3_releases) | length == 0
+      no_log: true
+
+    - name: Render all six component policies using the production catalog
+      ansible.builtin.set_fact:
+        _p3_targets: "{{ p2_components | p2_render(oidc_account, oidc_cluster_id, oidc_host, p2_region, oidc_sts_endpoint) }}"
+      no_log: true
+
+    - name: Report the scope without printing identifiers
+      ansible.builtin.debug:
+        msg: "Scope only. Six identities and four candidate references. No live readiness claim."
+
+    - name: Stop offline planning before opening credentials or clients
+      ansible.builtin.meta: end_play
+      when: p3_action == 'plan'
+
+    - name: Verify the isolated initial state
+      no_log: true
+      block:
+        - name: Check the reviewed target and explicit read authorization
+          ansible.builtin.assert:
+            that:
+              - p3_confirm | default('') == p3_action ~ '/' ~ oidc_account ~ '/' ~ oidc_cluster_id
+              - oidc_host != 'issuer.example.com' and region == p2_region and oidc_kubeconfig is match('^/')
+              - oidc_ca_sha1 is match('^[0-9a-f]{40}\Z') and oidc_ca_sha1 != '0' * 40
+
+        - name: Verify registration control plane network and trust
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/p3_baseline.yml
+
+        - name: Verify candidate and rollback images
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/p3_images.yml
+          when: p3_action == 'preflight'
+
+        - name: Check remaining time after the last read
+          ansible.builtin.assert:
+            that: p3_window | p3_window_valid(true)
+      rescue:
+        - name: Stop on any unverified prerequisite
+          ansible.builtin.fail:
+            msg: "P3 blocked. Check the failed task name. No remediation was attempted."
+          no_log: false
+
+    - name: Report the completed read scope
+      ansible.builtin.debug:
+        msg: "{{ 'Initial baseline verified. Images not inspected.' if p3_action == 'baseline' else 'P3 preflight passed. Component gates still required.' }}"

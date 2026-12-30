@@ -1,0 +1,12 @@
+---
+# Overlay for oidc-p2.example.yml. Synthetic digest, never deploy.
+ccm_oidc_image: "quay.io/samzhu/cloud-provider-alibaba-cloud@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+p2_components:
+  ccm:
+    namespace: alibaba-cloud-controller-manager
+    service_account: cloud-controller-manager
+    profile: ccm-v1
+    vpc_id: vpc-reviewed123
+    load_balancers: []   # optionally [clb], [nlb] or [clb, nlb]
+    # vswitch_ids: [vsw-reviewed123, vsw-reviewed456]  # required for LB
+    # route_table_ids: [vtb-reviewed123]  # existing routed clusters only

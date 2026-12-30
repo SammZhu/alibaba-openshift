@@ -1,0 +1,163 @@
+---
+- name: Load the P2 endpoint contract
+  ansible.builtin.include_vars: ../../vars/oidc_identity.yml
+
+- name: Validate the isolated Phase 08 public cloud operation
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - >-
+        ansible_run_tags == ['capa_identity'] or
+        (p2_stop | default('') == 'capa' and ansible_run_tags == ['all'] and capa_identity_action == 'rollback')
+      - capa_identity_action in ['plan', 'preflight', 'apply', 'rollback']
+      - cloud_platform == 'public' and _managed_dir is not defined
+      - not (aevp_read_lease | default(false) | bool) and lookup('env', 'AEVP_LEASE_BINDING') == ''
+      - p2_components.capa.profile == 'worker-v2'
+      - oidc_sts_region is match('^cn-[a-z0-9-]+\Z')
+      - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+      - oidc_ims_region == 'cn-hangzhou' and oidc_ims_endpoint == 'ims.aliyuncs.com'
+      - oidc_profile is match('^[A-Za-z0-9_][A-Za-z0-9_-]*\Z')
+      - capa_oidc_digest is match('^sha256:[0-9a-f]{64}\Z')
+      - capa_previous_digest | default(capa_release_digest) is match('^sha256:[0-9a-f]{64}\Z')
+      - capa_oidc_digest not in [capa_release_digest, capa_previous_digest | default(capa_release_digest)]
+      - capa_image_repo == 'quay.io/samzhu/openshift-capi-alicloud'
+      - p2_action is not defined and oidc_action is not defined and oidc_exit is not defined
+
+- name: Derive the controller contract from the reviewed RAM catalog
+  ansible.builtin.set_fact:
+    identities: "{{ {'capa': p2_components.capa} | p2_render(oidc_account, oidc_cluster_id, oidc_host, p2_region, oidc_sts_endpoint) }}"
+    _previous: "{{ capa_image_repo }}@{{ capa_previous_digest | default(capa_release_digest) }}"
+    _candidate: "{{ capa_image_repo }}@{{ capa_oidc_digest }}"
+    _manager_oc: "{{ p1_oc + ['-n', 'capa-system'] }}"
+    _manager: deployment/capa-controller-manager
+
+- name: Report only the selected profile and image references
+  ansible.builtin.debug:
+    msg: "CAPA worker-v2, OSS={{ identities[0].ignition is defined }}, previous={{ _previous }}, candidate={{ _candidate }}"
+
+- name: Verify candidate before any forward operation or an explicitly pinned plan
+  ansible.builtin.include_tasks: candidate.yml
+  when: >-
+    capa_identity_action in ['preflight', 'apply'] or
+    (capa_identity_action == 'plan' and
+    (capa_candidate_dir is defined or capa_candidate_source is defined or capa_candidate_sha256 is defined))
+
+- name: Stop the offline plan before reading state or credentials
+  ansible.builtin.meta: end_play
+  when: capa_identity_action == 'plan'
+
+- name: Require the registered installation and explicit change authorization
+  ansible.builtin.assert:
+    that:
+      - oidc_kubeconfig is match('^/') and oidc_host != 'issuer.example.com'
+      - p2_region == region
+      - >-
+        capa_identity_action == 'preflight' or
+        (capa_identity_reviewed | default(false) | bool and
+        capa_identity_confirm | default('') == capa_identity_action ~ '/' ~ oidc_account ~ '/' ~ oidc_cluster_id ~ '/' ~ capa_oidc_digest)
+
+- name: Verify registered stack and installation route
+  ansible.builtin.include_tasks: ../security_target.yml
+  when: capa_identity_action == 'rollback'
+
+- name: Preserve the Phase 08 release and OLM security gates
+  when: capa_identity_action != 'rollback'
+  block:
+    - name: Require a supported release
+      ansible.builtin.include_tasks: ../olm_floor.yml
+    - name: Check registered installation and live OLM and RBAC inventory
+      ansible.builtin.include_tasks: ../security_audit.yml
+    - name: Reject ownership conflicts and namespace drift
+      ansible.builtin.assert:
+        that:
+          - _security_summary.passed
+          - (_own_cv.stdout | from_json).status.desired.version == openshift_version
+          - p2_components.capa.machine_namespace == pipeline_state.ownership.capa.namespace | default(worker_namespace | default('capa-workers'))
+
+- name: Match the dedicated operator kubeconfig to that same registered installation
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+  register: _writer_id
+  changed_when: false
+  failed_when: _writer_id.rc != 0 or _writer_id.stdout != oidc_cluster_id or oidc_cluster_id != pipeline_state.ownership.cluster_id
+  no_log: true
+
+- name: Verify OIDC dependencies without modifying RAM OSS or the issuer
+  when: capa_identity_action != 'rollback'
+  block:
+    - name: Verify the operator account
+      ansible.builtin.command:
+        argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+      register: operator_account
+      changed_when: false
+      failed_when: operator_account.rc != 0 or (operator_account.stdout | from_json).AccountId != oidc_account
+      no_log: true
+    - name: Verify issuer provider keys service account and infrastructure
+      ansible.builtin.include_tasks: prerequisites.yml
+    - name: Require exact controller trust and policy
+      ansible.builtin.include_tasks: read.yml
+      vars:
+        target: "{{ identities[0] }}"
+    - name: Refuse incomplete controller permissions
+      ansible.builtin.assert:
+        that: observed.role and observed.policy and observed.attached
+    - name: Audit optional Ignition cleanup without creating rules
+      ansible.builtin.include_tasks: ignition.yml
+      vars:
+        operation: audit
+        binding: "{{ identities[0].ignition }}"
+        bucket_args: "{{ ['--bucket', binding.bucket, '--region', binding.region] + p1_profile }}"
+        oss_api: [aliyun, ossutil, api]
+      when: identities[0].ignition is defined
+    - name: Require installed cleanup before enabling offload
+      ansible.builtin.assert:
+        that: identities[0].ignition is not defined or lifecycle.rc == 0
+
+- name: Inspect existing controller and rollback reference
+  ansible.builtin.include_tasks: inspect_deployment.yml
+  vars:
+    intent: "{{ capa_identity_action }}"
+
+- name: Record expected template fingerprint and requested transition
+  ansible.builtin.set_fact:
+    _before: "{{ _transition }}"
+  no_log: true
+
+- name: Require healthy baseline before switching
+  ansible.builtin.command:
+    argv: "{{ _manager_oc + ['rollout', 'status', _manager, '--timeout=180s'] }}"
+  changed_when: false
+  when: capa_identity_action != 'rollback' or not _before.active
+  no_log: true
+
+- name: Change credential source with verified recovery
+  when: _before.patch | length > 0
+  block:
+    - name: Apply requested credential transition
+      ansible.builtin.include_tasks: patch_deployment.yml
+      vars:
+        intent: "{{ capa_identity_action }}"
+  rescue:
+    - name: Stop if manual restoration did not converge
+      ansible.builtin.fail:
+        msg: CAPA rollback failed. Inspect controller and original Secret revision before retrying.
+      when: capa_identity_action == 'rollback'
+    - name: Recheck ownership after an unsuccessful switch
+      ansible.builtin.include_tasks: inspect_deployment.yml
+      vars:
+        intent: rollback
+    - name: Require the original baseline before recovery
+      ansible.builtin.assert:
+        that: _transition.fingerprint == _before.fingerprint
+    - name: Restore the verified original template
+      ansible.builtin.include_tasks: patch_deployment.yml
+      vars:
+        intent: rollback
+      when: _transition.active
+    - name: Fail the operation even when the original mode was recovered
+      ansible.builtin.fail:
+        msg: CAPA OIDC switch failed. The original credential binding was verified.
+
+- name: Report verified credential mode
+  ansible.builtin.debug:
+    msg: "CAPA OIDC active={{ _transition.active }}"

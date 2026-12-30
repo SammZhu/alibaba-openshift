@@ -1,0 +1,35 @@
+---
+# Synthetic offline plan only. Replace all identifiers with independently reviewed values.
+oidc_account: "1234567890123456"
+oidc_cluster_id: "11111111-1111-1111-1111-111111111111"
+oidc_host: issuer.example.com
+oidc_profile: ocp-identity-admin
+oidc_kubeconfig: /absolute/path/to/auth/kubeconfig
+oidc_ca_sha1: "0000000000000000000000000000000000000000"
+oidc_sts_region: cn-wulanchabu
+oidc_sts_endpoint: sts.cn-wulanchabu.aliyuncs.com
+p2_region: cn-wulanchabu
+p2_components:
+  capa:
+    namespace: capa-system
+    service_account: capa-controller-manager
+    profile: observe
+    # To model worker lifecycle, replace profile above with worker-v2 and supply:
+    # cluster_uid: "22222222-2222-2222-2222-222222222222"  # AlibabaCloudCluster.metadata.uid
+    # vpc_id: vpc-reviewed123
+    # machine_namespace: capa-workers  # infrastructure and Machine namespace, not controller SA
+    # instance_types: [ecs.g7.large]  # PostPaid only, exact approved types
+    # ignition_oss:  # optional worker-v2 only, existing dedicated private bucket
+    #   cluster_name: demo  # AlibabaCloudCluster.metadata.name
+    #   bucket: ocp-ignition-22222222-2222-2222-2222-222222222222
+    # post_boot_metadata: false  # only enable for httpTokensAfterBoot
+    # worker_role_id: "1234567890123456789"  # required with worker_role, obtain independently
+    # worker_role: reviewed-ecs-node-role  # optional, lowercase RAM role name
+  csi:
+    namespace: example-csi
+    service_account: example-csi-controller
+    profile: observe
+  ccm:
+    namespace: example-ccm
+    service_account: example-cloud-controller
+    profile: observe

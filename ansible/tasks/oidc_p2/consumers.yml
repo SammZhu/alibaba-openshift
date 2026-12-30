@@ -1,0 +1,39 @@
+---
+- name: Bind consumer checks to the selected live cluster
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+  register: _consumer_cluster
+  changed_when: false
+  failed_when: _consumer_cluster.rc != 0 or _consumer_cluster.stdout != oidc_cluster_id
+  no_log: true
+
+- name: Inspect the desired CSI identity including the preparation phase
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'alibabacloudcsidriver', 'cluster', '--ignore-not-found', '-o', 'json'] }}"
+  when: p2_components | select('match', '^csi-') | list | length > 0
+  register: _driver_identity
+  changed_when: false
+  no_log: true
+
+- name: Inspect current templates and remaining pods including terminating ones
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'deployments.apps,daemonsets.apps,pods', '-A', '-o', 'json'] }}"
+  register: _consumer_list
+  changed_when: false
+  no_log: true
+
+- name: Keep only the selected component labels
+  ansible.builtin.set_fact:
+    _consuming: "{{ _consumer_list.stdout | from_json | p2_consumers(p2_components, _driver) }}"
+  vars:
+    _driver: "{{ (_driver_identity.stdout | from_json) if _driver_identity.stdout | default('') | trim else {} }}"
+  no_log: true
+
+- name: Report components that still require rollback or draining
+  ansible.builtin.debug:
+    msg: "OIDC consumers={{ _consuming }}"
+
+- name: Require rollback and complete pod drainage before revocation
+  ansible.builtin.assert:
+    that: _consuming | length == 0
+  when: operation in ['revoke', 'verify_exit']

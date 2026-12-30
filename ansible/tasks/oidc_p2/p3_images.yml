@@ -1,0 +1,20 @@
+---
+- name: Require independent approval of sources scans and recovery images
+  ansible.builtin.assert:
+    that: p3_images_reviewed is sameas true
+
+- name: Verify the CAPA artifact and scan lock without rebuilding
+  ansible.builtin.include_tasks: candidate.yml
+
+- name: Check digest and architecture using read-only registry inspection
+  ansible.builtin.command:
+    argv: [skopeo, inspect, --no-tags, --override-os, linux, --override-arch, amd64, "docker://{{ item }}"]
+  loop: "{{ _p3_candidates + _p3_releases }}"
+  loop_control:
+    label: "image"
+  register: _p3_inspect
+  changed_when: false
+  failed_when: >-
+    _p3_inspect.rc != 0 or (_p3_inspect.stdout | from_json).Digest != item.split('@')[1] or
+    (_p3_inspect.stdout | from_json).Os != 'linux' or (_p3_inspect.stdout | from_json).Architecture != 'amd64'
+  no_log: true

@@ -1,0 +1,21 @@
+---
+- name: Require the independently reviewed candidate lock
+  ansible.builtin.assert:
+    that:
+      - capa_candidate_dir is match('^/')
+      - capa_candidate_source is match('^[a-f0-9]{40}\Z')
+      - capa_candidate_sha256 is match('^[a-f0-9]{64}\Z')
+      - capa_oidc_digest is match('^sha256:[a-f0-9]{64}\Z')
+    fail_msg: Verify the source and review the evidence SHA256 outside the candidate directory.
+- name: Verify local OCI manifest config layer and scan evidence before cluster access
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -I
+      - "{{ playbook_dir }}/../files/verify_capa_oci.py"
+      - "{{ capa_candidate_dir }}"
+      - "{{ capa_candidate_source }}"
+      - "{{ capa_oidc_digest }}"
+      - "{{ capa_candidate_sha256 }}"
+  changed_when: false
+  no_log: true

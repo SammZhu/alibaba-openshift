@@ -1,0 +1,27 @@
+---
+- name: Change one dedicated component resource
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'ram'] + actions[operation][part] + p1_profile }}"
+  vars:
+    policy_args: [--PolicyType, Custom, --PolicyName, "{{ target.policy_name }}"]
+    role_args: [--RoleName, "{{ target.name }}"]
+    actions:
+      apply:
+        policy: [CreatePolicy, --PolicyName, "{{ target.policy_name }}", --Description, "{{ target.marker }}",
+                 --PolicyDocument, "{{ target.policy | to_json }}"]
+        role: [CreateRole, --RoleName, "{{ target.name }}", --Description, "{{ target.marker }}",
+               --AssumeRolePolicyDocument, "{{ target.trust | to_json }}"]
+        attached: "{{ ['AttachPolicyToRole'] + policy_args + role_args }}"
+      revoke:
+        attached: "{{ ['DetachPolicyFromRole'] + policy_args + role_args }}"
+        role: "{{ ['DeleteRole'] + role_args }}"
+        policy: "{{ ['DeletePolicy'] + policy_args }}"
+  changed_when: true
+  no_log: true
+
+- name: Read back trust policy content and attachment count after each operation
+  ansible.builtin.include_tasks: read.yml
+
+- name: Stop on inconsistent or delayed readback
+  ansible.builtin.assert:
+    that: observed[part] == (operation == 'apply')

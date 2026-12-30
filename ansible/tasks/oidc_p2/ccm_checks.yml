@@ -1,0 +1,23 @@
+---
+- name: Verify the reviewed operator account
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+  register: _caller
+  changed_when: false
+  failed_when: _caller.rc != 0 or (_caller.stdout | from_json).AccountId != oidc_account
+  no_log: true
+
+- name: Check provider issuer and projected subject
+  ansible.builtin.include_tasks: prerequisites.yml
+
+- name: Verify exact CCM role trust and single policy
+  ansible.builtin.include_tasks: read.yml
+  vars:
+    target: "{{ identities[0] }}"
+
+- name: Require all reviewed grants before draining
+  ansible.builtin.assert:
+    that: observed.role and observed.policy and observed.attached
+
+- name: Check services nodes and approved network resources
+  ansible.builtin.include_tasks: ccm_network.yml

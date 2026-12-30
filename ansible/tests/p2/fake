@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Local-only doubles. No imports of a cloud SDK or network libraries."""
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path(os.environ["P2_STATE"])
+args = sys.argv[1:]
+cmd = Path(sys.argv[0]).name
+cid = "11111111-1111-1111-1111-111111111111"
+issuer = "https://issuer.test/ocp-" + cid
+acct = "1234567890123456"
+base = "acs:ram::" + acct + ":"
+keys = {"keys": [{"kid": "fixture"}]}
+fault = os.getenv("FAULT")
+assert os.environ["MODE"] != "plan"
+
+
+def out(value):
+    print(value if isinstance(value, str) else json.dumps(value))
+    sys.exit()
+
+
+def option(key):
+    return args[args.index(key)+1]
+
+
+if cmd == "oc":
+    assert "get" in args
+    if "alibabacloudclusters.infrastructure.cluster.x-k8s.io" in args:
+        if fault == "legacy":
+            assert "-A" in args
+        else:
+            assert option("-n") == "capa-workers" and "-A" not in args
+        out({"items": [dict(metadata=dict(name="demo", namespace="capa-workers", uid="22222222-2222-2222-2222-222222222222"),
+                            spec=dict(region="cn-wulanchabu", vpcID="vpc-wrong" if fault == "vpc" else "vpc-reviewed123"))]})
+    if "deployments.apps,daemonsets.apps,pods" in args:
+        pod = dict(kind="Pod", metadata=dict(namespace="capa-system", name="old"),
+                   spec=dict(serviceAccountName="capa-controller-manager", containers=[dict(env=[
+                       dict(name="ALIBABA_CLOUD_OIDC_TOKEN_FILE", value="PRIVATE_SENTINEL")])]))
+        out(dict(items=[pod] if fault == "busy" else []))
+    if "clusterversion" in args:
+        out("other" if fault == "wrong-cluster" else cid)
+    if "serviceaccount" in args:
+        out("sa-uid")
+    out(keys if args[-1].endswith("jwks") else {"issuer": issuer})
+if cmd == "curl":
+    out(keys if args[-1].endswith("jwks") else {"issuer": issuer, "jwks_uri": issuer + "/openid/v1/jwks"})
+if cmd == "openssl":
+    if args[0] == "s_client":
+        out("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----")
+    out("CA:TRUE\nSHA1 Fingerprint=" + "a"*40)
+assert cmd == "aliyun" and option("--profile") == "ocp-identity-admin"
+if args[:2] == ["ossutil", "api"]:
+    assert os.environ["MODE"] in ("apply", "audit", "inventory")
+    uid = "22222222-2222-2222-2222-222222222222"
+    assert option("--bucket") == "ocp-ignition-" + uid and option("--region") == "cn-wulanchabu"
+    op = args[2]
+    path = root / "rule"
+    if op == "get-bucket-info":
+        out({"Bucket": dict(Owner=dict(ID=acct), Location="oss-cn-wulanchabu", BlockPublicAccess=True,
+                            AccessControlList=dict(Grant="public-read" if fault == "public" else "private"))})
+    if op == "get-bucket-policy":
+        sys.exit("NoSuchBucketPolicy")
+    if op == "get-bucket-versioning":
+        out("<VersioningConfiguration/>")
+    if op == "get-bucket-lifecycle":
+        if fault == "foreign":
+            out("<LifecycleConfiguration><Rule><ID>other</ID></Rule></LifecycleConfiguration>")
+        if fault == "denied":
+            sys.exit("AccessDenied")
+        if not path.exists():
+            sys.exit("Error Code: NoSuchLifecycleConfiguration.")
+        out(path.read_text())
+    assert op == "put-bucket-lifecycle" and os.environ["MODE"] == "apply" and not path.exists()
+    prefix = "capi-ignition/demo/capa-workers/"
+    assert json.loads(option("--lifecycle-configuration")) == {"Rule": dict(
+        Prefix=prefix, ID="capa-" + uid, Status="Enabled", Expiration=dict(Days=1))}
+    path.write_text(f"<LifecycleConfiguration><Rule><ID>capa-{uid}</ID><Prefix>{prefix}</Prefix>"
+                    "<Expiration><Days>1</Days></Expiration><Status>Enabled</Status></Rule></LifecycleConfiguration>")
+    out({})
+op = args[1]
+if op == "GetCallerIdentity":
+    out({"AccountId": "0"*16 if fault == "account" else acct})
+if op == "GetOIDCProvider":
+    out({"OIDCProvider": dict(Arn=base+"oidc-provider/ocp-"+cid, IssuerUrl=issuer,
+                              ClientIds="sts.aliyuncs.com", Fingerprints="a"*40)})
+assert args[0] == "ram"
+if op == "GetRole" and option("--RoleName") == "dedicated-node":
+    assert os.environ["MODE"] == "apply"
+    trust = dict(Version="1", Statement=[dict(Effect="Allow", Action="sts:AssumeRole",
+                                               Principal=dict(Service=["ecs.aliyuncs.com"]))])
+    out({"Role": dict(Arn=base+"role/dedicated-node", RoleId="999" if fault == "node" else "1234567890123456789",
+                      AssumeRolePolicyDocument=json.dumps(trust))})
+name = option("--RoleName") if "--RoleName" in args else option("--PolicyName").removesuffix("-access")
+assert name in ["ocp-"+cid+"-p2-"+c for c in ("capa", "ccm", "csi", "csi-disk-controller", "csi-disk-node", "csi-nas-controller", "csi-nas-node")]
+role, policy, linked = [root/(name+"."+part) for part in ("role", "policy", "link")]
+if "--PolicyName" in args:
+    assert option("--PolicyName") == name+"-access"
+if op == "GetRole":
+    if fault == "access":
+        sys.exit("AccessDenied")
+    if not role.exists():
+        sys.exit("EntityNotExist.Role")
+    data = json.loads(role.read_text())
+    if fault == "subject" and name.endswith("csi"):
+        data["AssumeRolePolicyDocument"] = "{}"
+    out({"Role": data})
+if op == "GetPolicy":
+    if not policy.exists():
+        sys.exit("EntityNotExist.Policy")
+    data = json.loads(policy.read_text())
+    data["Policy"]["AttachmentCount"] = 2 if fault == "shared" else int(linked.exists())
+    out(data)
+if op == "ListPoliciesForRole":
+    out(dict(IsTruncated=fault == "partial", Policies=dict(Policy=[
+        dict(PolicyName=name+"-access", PolicyType="Custom")] if linked.exists() else [])))
+if os.environ["MODE"] == "apply":
+    if op == "CreatePolicy":
+        assert not policy.exists()
+        policy.write_text(json.dumps(dict(
+            Policy=dict(PolicyType="Custom", PolicyName=name+"-access", Description=option("--Description"),
+                        DefaultVersion="v1"),
+            DefaultPolicyVersion=dict(VersionId="v1", PolicyDocument=option("--PolicyDocument")))))
+    elif op == "CreateRole":
+        assert not role.exists() and policy.exists()
+        role.write_text(json.dumps(dict(Arn=base+"role/"+name, Description=option("--Description"),
+                                        AssumeRolePolicyDocument=option("--AssumeRolePolicyDocument"))))
+    else:
+        assert op == "AttachPolicyToRole" and role.exists() and policy.exists()
+        linked.touch(exist_ok=False)
+elif os.environ["MODE"] == "revoke":
+    if op == "DetachPolicyFromRole":
+        linked.unlink()
+    elif op == "DeleteRole":
+        assert not linked.exists()
+        if fault == "interrupt":
+            sys.exit("PRIVATE_SENTINEL")
+        role.unlink()
+    else:
+        assert op == "DeletePolicy" and not role.exists()
+        policy.unlink()
+else:
+    raise AssertionError()
+out({})

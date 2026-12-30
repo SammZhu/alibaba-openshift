@@ -93,14 +93,15 @@ def suggest(avail_payload, types_payload, like, limit=10):
     return [(t, c, m) for _, c, m, t in rows[:limit]], None
 
 
-def _run(cli, region, zone, *extra):
+def _run(cli, region, zone, *extra, profile=None):
     argv = [cli, "ecs", *extra, "--RegionId", region]
     if zone:
         argv += ["--ZoneId", zone]
+    if profile:
+        argv += ["--profile", profile]
     p = subprocess.run(argv, capture_output=True, text=True)
     if p.returncode != 0:
-        raise RuntimeError((p.stderr or p.stdout).strip().splitlines()[0][:160]
-                           if (p.stderr or p.stdout).strip() else f"rc={p.returncode}")
+        raise RuntimeError(f"rc={p.returncode}")
     return json.loads(p.stdout)
 
 
@@ -109,6 +110,7 @@ def main():
     ap.add_argument("--cloud-cli")
     ap.add_argument("--region")
     ap.add_argument("--zone")
+    ap.add_argument("--profile")
     ap.add_argument("--like")
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--self-test", action="store_true")
@@ -120,10 +122,10 @@ def main():
         return 0
     try:
         avail = _run(a.cloud_cli, a.region, a.zone,
-                     "DescribeAvailableResource", "--DestinationResource", "InstanceType")
-        types = _run(a.cloud_cli, a.region, None, "DescribeInstanceTypes")
-    except Exception as e:                                   # 建议性,绝不阻断
-        print(f"suggest: 探测失败,跳过建议({e})")
+                     "DescribeAvailableResource", "--DestinationResource", "InstanceType", profile=a.profile)
+        types = _run(a.cloud_cli, a.region, None, "DescribeInstanceTypes", profile=a.profile)
+    except Exception:                                   # 建议性,绝不阻断
+        print("suggest: 探测失败,跳过建议")
         return 0
     # 库存是快照不是判决(#103)。这个脚本被调用的前提是 a.like 没货,但从那次
     # 探测到这次可能已经过去几十秒 —— 2026-09-19 ste2 上同一个机型 09:47 无货、

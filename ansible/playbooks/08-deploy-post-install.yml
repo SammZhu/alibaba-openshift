@@ -18,7 +18,32 @@
   gather_facts: false
   vars_files: [../vars/images.yml]
   tasks:
+    - name: Isolate the CAPA identity operation from normal post-install tasks
+      ansible.builtin.assert:
+        that:
+          - ansible_run_tags == ['capa_identity']
+          - capa_identity_action is defined
+      when: capa_identity_action is defined or 'capa_identity' in ansible_run_tags or p2_components is defined
+      tags: [always]
+
+    - name: Bind the selected installer role to the CAPA cloud profile
+      ansible.builtin.assert:
+        that: oidc_profile | default('') == aliyun_profile | default('')
+      when:
+        - installer_role_arn | default('') != ''
+        - capa_identity_action | default('') in ['preflight', 'apply']
+      tags: [always]
+
     - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
+      when: capa_identity_action | default('') not in ['plan', 'rollback']
+
+    - name: Manage only the installed CAPA controller credential source
+      ansible.builtin.include_tasks:
+        file: ../tasks/oidc_p2/deploy.yml
+        apply:
+          tags: [capa_identity]
+      tags: [never, capa_identity]
+
     - name: Check the OLM security floor before proceeding
       ansible.builtin.include_tasks: ../tasks/olm_floor.yml
 
@@ -49,6 +74,29 @@
     # alibaba-creds` (see openshift-capi-alicloud config/manager/deployment.yaml). Read them
     # from the operator's aliyun profile here so play 2 can create that secret —
     # without it the controller pod is stuck in CreateContainerConfigError.
+    - name: Detect an active identity migration before legacy credential writes
+      ansible.builtin.command:
+        argv: [oc, --kubeconfig, "{{ _own_kc }}", -n, capa-system, get, deployment/capa-controller-manager,
+               --ignore-not-found, -o, json]
+      delegate_to: ownership_target
+      register: _legacy_capa
+      changed_when: false
+      no_log: true
+
+    - name: Refuse implicit replacement of CAPA workload identity
+      ansible.builtin.assert:
+        that: not _legacy_capa.stdout or (_legacy_capa.stdout | from_json | capa_legacy_safe)
+        fail_msg: Use the explicit Phase 08 CAPA identity rollback before normal deployment.
+
+    - name: Protect CSI workload identity before resolving credentials
+      ansible.builtin.include_tasks:
+        file: ../tasks/oidc_p2/legacy_csi.yml
+        apply:
+          delegate_to: ownership_target
+      vars:
+        _legacy_kc: "{{ _own_kc }}"
+      when: csi_managed | default(true) | bool
+
     - name: Resolve Alibaba AK/SK (cloud_env on apsara, aliyun config on public)
       ansible.builtin.include_tasks: ../tasks/resolve_ak_sk.yml
 
@@ -663,6 +711,12 @@
       register: capa_metrics_apply
       changed_when: "'unchanged' not in capa_metrics_apply.stdout"
       when: _servicemonitor_crd.rc == 0
+
+    - name: Recheck CSI identity at the writer before credential and operator changes
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/legacy_csi.yml
+      vars:
+        _legacy_kc: "{{ kubeconfig_file }}"
+      when: csi_managed | default(true) | bool
 
     - name: Maintain CCM and CSI credentials independently
       ansible.builtin.include_tasks: ../tasks/platform_credentials.yml
