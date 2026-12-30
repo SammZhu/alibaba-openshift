@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import yaml
+from test_candidate import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "playbooks/filter_plugins"))
@@ -69,7 +70,7 @@ else:
 def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        for part in ["tasks", "playbooks", "vars", "callback_plugins"]:
+        for part in ["tasks", "playbooks", "vars", "callback_plugins", "files"]:
             shutil.copytree(ROOT / part, root / part)
         for part in ["inventory.yml", "ansible.cfg"]:
             shutil.copyfile(ROOT / part, root / part)
@@ -84,7 +85,7 @@ def main():
         uid = "22222222-2222-2222-2222-222222222222"
         cfg.update(openshift_version="4.20.50", region=cfg["p2_region"], cluster_name="demo", output_dir="/unused",
                    oidc_host="issuer.test", oidc_ca_sha1="a"*40, capa_identity_reviewed=True,
-                   capa_oidc_digest="sha256:"+"a"*64)
+                   **fixture(root / "candidate"))
         cfg["p2_components"]["capa"].update(profile="worker-v2", cluster_uid=uid, vpc_id="vpc-reviewed123",
                                            machine_namespace="capa-workers", instance_types=["ecs.g7.large"])
         stack = dict(stack="stack", mirror="mirror", region=cfg["region"], platform="public",
@@ -132,6 +133,10 @@ def main():
         assert legacy_safe(baseline)
         run("plan", "changed=0")
         run("apply", "Isolate the CAPA", tags=False, fail=True)
+        pin = cfg["capa_candidate_sha256"]
+        cfg["capa_candidate_sha256"] = "0"*64
+        assert run("apply", "Verify local OCI", fail=True) == baseline
+        cfg["capa_candidate_sha256"] = pin
         assert run("preflight", "active=False") == baseline
         link.unlink()
         run("apply", "Refuse incomplete", fail=True)
@@ -148,6 +153,7 @@ def main():
         assert run("apply", "active=True") == active
         assert run("rollback", "Reject template drift", "secret", fail=True) == active
         link.unlink()
+        (root / "candidate/candidate.json").unlink()
         restored = run("rollback", "active=False")
         assert restored["spec"] == baseline["spec"]
         assert restored["metadata"]["annotations"] == baseline["metadata"]["annotations"]

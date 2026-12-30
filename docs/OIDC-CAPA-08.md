@@ -2,6 +2,8 @@
 
 只面向**已完成普通 08 安装且登记了归属的公有云集群**。这是独立分支上的离线验证功能。没有发布候选镜像，也没有变更默认发行摘要。不要把 v0.1.26 或示例摘要当成支持 OIDC 的镜像。
 
+**P2.6 更新**　preflight 和 apply 需要[候选目录和独立审核锁](OIDC-CANDIDATE.md)。旧版离线计划和回滚继续可用。未提供核验材料的示例计划不会验证镜像。
+
 ## 可直接运行的离线计划
 
 从仓库根目录进入 ansible。以下命令不访问集群、云端、凭据配置或现场 state.yml。
@@ -19,7 +21,7 @@ ansible-playbook -i inventory.yml playbooks/08-deploy-post-install.yml --tags ca
 1. 保留 08 的登记状态、安装清单、原镜像和既有 alibaba-creds。原 AK/SK 或基于基础密钥的 AssumeRole 均应通过该 Secret 引入。确认原凭据仍有效且可回退，冻结轮换、镜像更新、GitOps 写入和 Worker 创建。切换不撤销原身份，也不验证密钥有效性。
 2. 先完成 [P2 身份准备](OIDC-P2.md)。使用同一份经过审核的 worker-v2 配置，核对信任、控制器 SA、精确基础设施 UID、命名空间、VPC、规格、可选节点角色和 OSS。真实环境不得复用已退出的 P1 资源。
 3. 使用含 [CAPA P2.4](https://github.com/SammZhu/openshift-capi-alicloud/commit/58a744d7dc43a29a5f75a1863e127aaf4cf58e9f) 的审核构建。核对来源、镜像摘要及集群拉取能力。capa_oidc_digest 必须不同于发行和原摘要。capa_previous_digest 默认取当前 vars/images.yml 的 capa_release_digest，若实际不同则明确填写。两者均使用 quay.io/samzhu/openshift-capi-alicloud 和 sha256 摘要。镜像可用性及来源需要独立审核，格式校验无法证明镜像内容。
-4. 在仓库外冻结输入文件，包含完整 P2 参数、两个摘要，不含动作或确认值。安装侧 region、cluster_name、openshift_version 和路由使用原受控配置。操作机需可通过 oidc_kubeconfig 直接访问同一集群，并可访问原登记路由。P2 的云端权限为只读。Kubernetes 身份需具备原安全审计读取权限、读取目标 Deployment 和指定 Secret、观察 rollout 及变更时 patch 该 Deployment 的权限。不要开启命令跟踪或保存原始 API 输出。
+4. 在仓库外冻结输入文件，包含完整 P2 参数、两个镜像摘要以及 capa_candidate_dir、capa_candidate_source、capa_candidate_sha256，不含动作或确认值。安装侧 region、cluster_name、openshift_version 和路由使用原受控配置。操作机需可通过 oidc_kubeconfig 直接访问同一集群，并可访问原登记路由。P2 的云端权限为只读。Kubernetes 身份需具备原安全审计读取权限、读取目标 Deployment 和指定 Secret、观察 rollout 及变更时 patch 该 Deployment 的权限。不要开启命令跟踪或保存原始 API 输出。
 
 ## 现场命令参考
 
@@ -65,4 +67,4 @@ python3 -B ansible/tests/p2/test_deploy.py
 
 相关入口见[开发项清单](OIDC-ROADMAP.md)与[通用安装后指南](POST-INSTALL.md)。
 
-本次本地回归共 10 个场景。覆盖离线计划、缺少独立标签、只读预检、缺少策略挂接、滚动失败后自动恢复、正常切换和复跑、Secret 版本漂移拒绝、移除模拟 RAM 挂接后的独立回滚及再次回滚。比较模拟 Deployment 完整对象以验证复跑不写入。旧版 Secret 注入和维护轮换回归也已通过。尚未对真实集群执行切换。
+本次本地回归共 11 个场景。覆盖离线计划、缺少独立标签、证据摘要错误、只读预检、缺少策略挂接、滚动失败后自动恢复、正常切换和复跑、Secret 版本漂移拒绝、移除模拟 RAM 挂接与候选证据后的独立回滚及再次回滚。比较模拟 Deployment 完整对象以验证复跑不写入。旧版 Secret 注入和维护轮换回归也已通过。尚未对真实集群执行切换。

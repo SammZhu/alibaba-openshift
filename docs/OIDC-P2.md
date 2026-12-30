@@ -52,7 +52,7 @@ oidc_cluster_id 是管理集群的 OpenShift UUID，cluster_uid 是目标 Alibab
 
 ### 兼容与迁移
 
-三个自研工程升级时均需保持已有入口、默认行为和旧输入可用。AEVP 的 P2 对接只采用新逻辑，不需要实现旧档位适配。本次仅修改 alibaba-openshift。
+三个自研工程升级时均需保持已有入口、默认行为和旧输入可用。AEVP 保留云端只读发现的 RAM AK/SK 与外部 STS 双认证。CAPA 原有凭据和新增 OIDC 工作负载身份应独立选择、按能力校验、分别审批及回归，不得静默回退。只读发现授权不等于安装授权，尚未接入的模式不开放。
 
 原 worker 继续接受 cluster_uid、vpc_id 和可选 worker_role，沿用全集群 UID 查询和原策略，未增加 RoleId 依赖。新字段只允许 worker-v2，缺项不降级。两版共享名称，不能同时部署。切换前按下文用原输入停用、撤销并核对残留，再审阅新版计划。回退同理。不得对运行中的控制器直接替换策略。observe、08 和原 Secret 流程保持不变。
 

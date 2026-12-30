@@ -32,6 +32,13 @@
   ansible.builtin.debug:
     msg: "CAPA worker-v2, OSS={{ identities[0].ignition is defined }}, previous={{ _previous }}, candidate={{ _candidate }}"
 
+- name: Verify candidate before any forward operation or an explicitly pinned plan
+  ansible.builtin.include_tasks: candidate.yml
+  when: >-
+    capa_identity_action in ['preflight', 'apply'] or
+    (capa_identity_action == 'plan' and
+    (capa_candidate_dir is defined or capa_candidate_source is defined or capa_candidate_sha256 is defined))
+
 - name: Stop the offline plan before reading state or credentials
   ansible.builtin.meta: end_play
   when: capa_identity_action == 'plan'

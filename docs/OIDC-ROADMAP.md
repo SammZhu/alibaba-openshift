@@ -1,13 +1,13 @@
 # OpenShift on Alibaba · OIDC 与 STS 开发项清单
 
-这份清单按工程交付和可验证结果拆分。P1、P2 是已有工作。P2.6 及以后是建议排期，P3、P4 的范围和编号尚未确认。离线通过只说明代码和模拟契约通过，不能替代云端授权、实际控制器运行和正式发行。
+这份清单按工程交付和可验证结果拆分。P1、P2 是已有工作。P2.7 及以后是建议排期，P3、P4 的范围和编号尚未确认。离线通过只说明代码和模拟契约通过，不能替代云端授权、实际控制器运行和正式发行。
 
 ## 共同约束
 
 - [alibaba-openshift](https://github.com/SammZhu/alibaba-openshift) 负责 Ansible 主入口、资源和部署编排，下表简称安装工程。
 - [openshift-capi-alicloud](https://github.com/SammZhu/openshift-capi-alicloud) 负责 CAPA 控制器、Worker 和 Ignition。
 - [alibaba-cloud-csi-operator](https://github.com/SammZhu/alibaba-cloud-csi-operator) 负责 CSI 组件的配置和运行态协调。控制器、驱动及 CCM 需要逐个核对真实凭据消费点。
-- 三个上游工程保留独立运行、旧配置及原默认行为。新模式显式启用，运行失败时禁止静默使用旧密钥。AEVP 只需对接新逻辑。
+- 三个上游工程保留独立运行、旧配置及原默认行为。新模式显式启用，运行失败时禁止静默使用旧密钥。AEVP 保留云端只读发现的 RAM AK/SK 与外部 STS 双认证。CAPA 原有凭据和新增 OIDC 工作负载身份应独立选择、按能力校验、分别审批及回归，不得静默回退。只读发现授权不等于安装授权，尚未接入的模式不开放。参见 [AEVP 设计](https://github.com/SammZhu/openshift-alibaba-aevp/blob/2bc84e2/docs/CLOUD-REGISTRATION.md#L44-L58)及[适配器](https://github.com/SammZhu/openshift-alibaba-aevp/blob/2bc84e2/backend/public_read/adapter.py#L21-L51)。
 - AK/SK、基于基础密钥的 AssumeRole、基于 ServiceAccount 的 AssumeRoleWithOIDC 分开验收。创建云资源、切换 Issuer、切换生产镜像和撤信各需单独授权。
 
 ## P1 · 独立验证与安全退出
@@ -35,7 +35,7 @@
 | P2.5b | 安装工程 | 注册集群、版本、OLM、RBAC、SA、Provider、JWKS、Role、可选 OSS 预检 | 本分支实现。任何缺项均应在写前停止 |
 | P2.5c | 安装工程 | 仅替换 manager 的镜像和凭据来源，保留 webhook 与 API 身份 | 本分支实现。重复执行不产生新修订，禁止覆盖陌生模板 |
 | P2.5d | 安装工程 | 原模板指纹、Secret 版本绑定、自动恢复和显式回滚 | 本分支实现。失败仍报告失败，回滚不依赖 RAM 可达 |
-| P2.6 | CAPA、安装工程 | 候选镜像构建、扫描、来源证明、镜像仓库与摘要映射 | 建议。能从提交追溯到可拉取的镜像和回滚镜像 |
+| P2.6 | CAPA、安装工程 | 候选镜像构建、扫描、来源证明、镜像仓库与摘要映射 | [本地构建、扫描及 08 核验通过](OIDC-CANDIDATE.md)。未发布，仓库可拉取性和启动待验 |
 | P2.7 | 安装工程 | 09、11、12 创建扩缩与回收路径，检查残留 AK/SK 依赖 | 建议。控制器身份、安装操作员身份和节点身份分别核对 |
 | P2.8 | CSI 工程、安装工程 | 追踪实际 SDK、Secret、ServiceAccount 和挂载方式，拆分控制器与节点权限 | 建议。覆盖卷创建、挂载、卸载、扩容、删除和未授权访问 |
 | P2.9 | CCM 运行工程待核对、安装工程 | 核实节点、路由和负载均衡实际 API，按功能拆角色并接入刷新 | 建议。验证节点初始化、Service 变更、回收和跨域拒绝 |
@@ -58,7 +58,7 @@
 
 | 编号 | 主责 | 验收条件 |
 |---|---|---|
-| P4.1 | AEVP | 输入校验、权限边界和审批分离，界面只对接新逻辑，不收集 JWT、STS 凭据或签名 URL |
+| P4.1 | AEVP | 输入校验、权限边界和审批分离，保留 AK/SK 和外部 STS 选择，另设工作负载身份选项，不收集 JWT、STS 凭据或签名 URL |
 | P4.2 | AEVP、安装工程 | 直接调用已验证的 Ansible 入口，区分计划、预检、变更、恢复和退出，不复制控制器逻辑 |
 | P4.3 | 三个上游工程 | 独立 CI、旧入口回归、镜像摘要、组合锁和版本兼容矩阵均可追溯 |
 | P4.4 | AEVP | 形成脱敏验收报告、异常定位与恢复记录，验证断点恢复和重复执行 |
