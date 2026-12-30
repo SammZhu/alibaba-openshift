@@ -1,6 +1,6 @@
 # P1.8 · Issuer 切换、验收与回滚
 
-仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**第四次切换正例 VERIFIED，反例被拒但原因未确认，已回滚。详见[第四次窗口](#window-4)。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
+仅限独占的公有云 OpenShift 实验集群。[杭州 OSS 的 P1.7 验收](OIDC-RAM.md)已通过。[内置仓库构建及 P1.8 正式预检](OIDC-IMAGE.md)已通过。**[第五次窗口](#window-5)正反例均通过，杭州 OSS Issuer 保持生效。** 以下变更命令仅供预检通过且另行获批的窗口使用。严禁在生产集群、已有其他自定义 Issuer 的集群或共用命名空间运行。
 
 **升级检查**　信任动作已与 [ACK RRSA](OIDC-RRSA-AUDIT.md) 对齐。旧角色先执行[定向迁移](OIDC-RAM.md#migrate-role)，再重新预检。
 
@@ -146,7 +146,7 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 
 ### 本地验签和反例分类
 
-本版仅离线验证。Ansible 向 Pod 传入预期 Issuer 和与托管文档核对过的公开 JWKS。探针只使用这些公钥，要求唯一 kid、RSA 和 RS256，拒绝重复 JSON 字段。验签后精确比较 iss、aud（仅 sts.aliyuncs.com 字符串或单元素数组）和 sub。两个 Pod 分别检查自己的 system:serviceaccount:ocp-oidc-p1:probe 或 system:serviceaccount:ocp-oidc-p1:denied。iat 不得晚于当前时间，exp 必须在将来，有 nbf 时必须已生效。失败只输出固定阶段和脱敏诊断，不发起换票。成功进入换票阶段意味着本地检查已通过，不记录声明值。
+本版已完成离线测试和第五次实机验证。Ansible 向 Pod 传入预期 Issuer 和与托管文档核对过的公开 JWKS。探针只使用这些公钥，要求唯一 kid、RSA 和 RS256，拒绝重复 JSON 字段。验签后精确比较 iss、aud（仅 sts.aliyuncs.com 字符串或单元素数组）和 sub。两个 Pod 分别检查自己的 system:serviceaccount:ocp-oidc-p1:probe 或 system:serviceaccount:ocp-oidc-p1:denied。iat 不得晚于当前时间，exp 必须在将来，有 nbf 时必须已生效。失败只输出固定阶段和脱敏诊断，不发起换票。成功进入换票阶段意味着本地检查已通过，不记录声明值。
 
 [STS 错误码表](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-errorcodes)为 HTTP 401 AuthenticationFail.NoPermission 列出两种消息。[ACK RRSA 排错指南](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services)将权限消息关联到角色信任策略。[ACK NAS 挂载指南](https://help.aliyun.com/zh/ack/ack-managed-and-ack-dedicated/user-guide/mount-a-nas-volume-by-using-rrsa-temporary-credentials)建议检查 sub 与 aud。以下消息是文档中的固定常量，仅在内存中逐字比较 SDK data 中唯一的 Message、message 或 ErrorMessage，不解析拼接的异常文本。
 
@@ -245,3 +245,22 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc-trail.yml \
 按[阿里云请求 ID 查询指南](https://help.aliyun.com/zh/openapi/support/how-to-get-requestid)用 EventId 查询，再按 EventName 和无过滤时间窗独立检查[事件的 requestId](https://help.aliyun.com/zh/sls/actiontrail)。仅返回固定分类和计数，不输出请求参数、响应正文、身份或错误原文。每组最多 5 页，每页 50 条，未翻完则失败，缩短时间窗复查。complete 表示查询翻页完成，matches 为空表示未找到对应请求。mentions_sub 只说明错误中提到条件，不能据此断定原因。
 
 Srv-Down 第四次窗口复查，先看 UTC 14:22–14:33，再扩大至 14:00–15:00。最终复跑校验账号成功，ok=5 changed=0 failed=0。乌兰察布 14 条中仅 1 条 AssumeRoleWithOIDC，请求 ID 不同且无顶层错误字段。杭州 124 条中无同名事件。两地三种查询均已翻完，未命中反例。不能断言未记录所有匿名失败，也不能确认 oidc:sub 拒绝。保留原验收判定，请售后按私有 RequestId 核对 STS 服务端记录。
+
+<a id="window-5"></a>
+## 第五次窗口 · 2026-12-30
+
+UTC 01:55:42–02:00:14，Srv-Down 独立工作树运行 40620aa，RHDP CNV 单节点 OpenShift 4.20.51 内运行两个独立 Pod。继续使用杭州 OSS、乌兰察布公网 STS 和零附加策略的专用角色。未改 RAM。
+
+| 环节 | 结果 |
+|---|---|
+| preflight | ok=53 changed=0 unreachable=0 failed=0 |
+| 快照 | Authentication 第 10 代，原字段存在且为空。0600 私有快照与本地副本 SHA-256 一致 |
+| switch | ok=103 changed=6 unreachable=0 failed=0。第 11 代只有 serviceAccountIssuer 变更，实时 Discovery 指向杭州 OSS |
+| JWT | 两个 Pod 都进入了 STS 阶段，说明均通过本地 RS256 验签、唯一 kid、iss、单一 aud、各自的 sub 和时间检查 |
+| probe | VERIFIED。匿名换票成功，GetCallerIdentity 核对账号、角色和会话通过 |
+| denied | DENIED。AssumeRoleWithOIDC 返回 HTTP 401 AuthenticationFail.NoPermission，消息精确匹配 TRUST_PERMISSION_DENIED，RequestId 格式有效 |
+| 收尾 | 两个探针 Pod 已删除。JWKS 和 Authentication UID 不变。readyz 正常，34 个组件全部可用且无 Progressing、Degraded，ClusterVersion Failing=False |
+
+正反例通过当前工程验收，结果支持精确主体限制生效。分类只能区分权限拒绝和 Provider 未注册等情况，无法单独证明服务端具体拒绝条件。第四次历史判定不变。仅私有报告保留反例 RequestId。日志扫描未发现 JWT 或临时凭据特征。
+
+本次未触发回滚。保留 OSS Issuer 和 RAM 信任，勿删除正在使用的 Discovery 或 JWKS。RHDP 到期前按 [P1.9](OIDC-EXIT.md) 撤信、用本次快照恢复并检查集群，再清理专用资源。
