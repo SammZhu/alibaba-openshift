@@ -1,0 +1,25 @@
+---
+- name: Read only the controller and its registered dependencies
+  ansible.builtin.command:
+    argv: "{{ p1_oc + item + ['-o', 'json'] }}"
+  loop:
+    - "{{ _ccm_scope + ['get', _ccm_deploy] }}"
+    - "{{ _ccm_scope + ['get', 'configmap/alibaba-cloud-config'] }}"
+    - "{{ _ccm_scope + ['get', 'serviceaccount/cloud-controller-manager'] }}"
+    - [get, networks.config.openshift.io, cluster]
+  register: _ccm_live
+  changed_when: false
+  no_log: true
+
+- name: Derive the exact transition and reject unrelated template or identity changes
+  ansible.builtin.set_fact:
+    _transition: >-
+      {{ _deployment | ccm_transition(_config, _account, identities[0], p2_components.ccm,
+         ccm_image_repo ~ '@' ~ ccm_release_digest, ccm_oidc_image, region, cluster_name, base_domain,
+         (_ccm_live.results[3].stdout | from_json).spec, intent) }}
+    _healthy: "{{ _deployment | ccm_ready }}"
+  vars:
+    _deployment: "{{ _ccm_live.results[0].stdout | from_json }}"
+    _config: "{{ _ccm_live.results[1].stdout | from_json }}"
+    _account: "{{ _ccm_live.results[2].stdout | from_json }}"
+  no_log: true

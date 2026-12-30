@@ -1,0 +1,9 @@
+---
+- name: Reject staged or active CCM identity before replacing the Deployment
+  ansible.builtin.command:
+    argv: [oc, --kubeconfig, "{{ _legacy_kc }}", -n, alibaba-cloud-controller-manager, get,
+           deployment/alibaba-cloud-controller-manager, --ignore-not-found, -o, json]
+  register: _legacy_ccm
+  changed_when: false
+  failed_when: _legacy_ccm.rc != 0 or (_legacy_ccm.stdout | trim != '' and not (_legacy_ccm.stdout | from_json | ccm_legacy_safe))
+  no_log: true

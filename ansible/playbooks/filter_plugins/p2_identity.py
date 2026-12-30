@@ -58,6 +58,67 @@ def csi_policy(component, spec, account, region):
     return rules
 
 
+CCM = ("alibaba-cloud-controller-manager", "cloud-controller-manager")
+
+
+def ccm_policy(spec, account, region):
+    """One controller process signs with one identity. Opt into each writer separately."""
+    vpc = spec.get("vpc_id")
+    require(valid(vpc, r"vpc-[a-z0-9]{5,32}"), "Review CCM VPC")
+    choices = spec.get("load_balancers", [])
+    require(choices in ([], ["clb"], ["nlb"], ["clb", "nlb"]), "Select CLB and NLB explicitly")
+    tables = spec.get("route_table_ids", [])
+    switches = spec.get("vswitch_ids", [])
+    for ids, prefix in ((tables, "vtb"), (switches, "vsw")):
+        require(isinstance(ids, list) and len(ids) <= 8 and
+                all(valid(i, prefix + "-[a-z0-9]{5,32}") for i in ids) and len(set(ids)) == len(ids),
+                "Review distinct CCM route tables and switches")
+    require(bool(choices) == bool(switches), "Bind load balancing to the selected switches")
+    def root(product):
+        return f"acs:{product}:{region}:{account}:"
+    instance = root("ecs") + "instance/*"
+    rules = [allow(["ecs:DescribeInstances"], instance)]
+    if tables:
+        rules.append(allow(["vpc:DescribeRouteEntryList", "vpc:CreateRouteEntry", "vpc:DeleteRouteEntry",
+                            "vpc:CreateRouteEntries", "vpc:DeleteRouteEntries"],
+                           [root("vpc") + "routetable/" + table for table in tables]))
+    network = root("vpc") + "vpc/" + vpc
+    vsws = [root("vpc") + "vswitch/" + i for i in switches]
+    eni = root("ecs") + "eni/*"
+    if choices:
+        rules.extend([allow(["vpc:DescribeVpcAttribute"], network),
+                      allow(["vpc:DescribeVSwitchAttributes", "vpc:DescribeVSwitches"], vsws),
+                      allow(["ecs:DescribeNetworkInterfaces"], eni)])
+    if "clb" in choices:
+        lb = root("slb") + "loadbalancer/*"
+        actions = ["CreateLoadBalancer", "DeleteLoadBalancer", "DescribeLoadBalancers", "DescribeLoadBalancerAttribute",
+                   "DescribeLoadBalancerListeners", "StartLoadBalancerListener", "StopLoadBalancerListener",
+                   "DeleteLoadBalancerListener", "DescribeVServerGroups", "DescribeVServerGroupAttribute",
+                   "SetVServerGroupAttribute", "DeleteVServerGroup", "ListTagResources", "TagResources", "UntagResources"]
+        for protocol in ("TCP", "UDP", "HTTP"):
+            actions.extend(["CreateLoadBalancer" + protocol + "Listener", "SetLoadBalancer" + protocol + "ListenerAttribute"])
+        rules.extend([allow(["slb:" + a for a in actions], lb),
+                      allow(["slb:CreateVServerGroup", "slb:AddVServerGroupBackendServers",
+                             "slb:RemoveVServerGroupBackendServers", "slb:ModifyVServerGroupBackendServers"], [lb, instance]),
+                      allow(["slb:DescribeAvailableResource", "slb:DescribeTags"], "*")])
+    if "nlb" in choices:
+        lb, group = (root("nlb") + t + "/*" for t in ("loadbalancer", "servergroup"))
+        rules.extend([
+            allow(["nlb:CreateLoadBalancer"], [lb, network] + vsws),
+            allow(["nlb:ListLoadBalancers", "nlb:GetLoadBalancerAttribute", "nlb:DeleteLoadBalancer",
+                   "nlb:StartListener", "nlb:StopListener", "nlb:DeleteListener", "nlb:UpdateListenerAttribute"], lb),
+            allow(["nlb:ListListeners"], root("nlb") + "listener/*"),
+            allow(["nlb:CreateListener", "nlb:TagResources", "nlb:UntagResources", "nlb:ListTagResources"], [lb, group]),
+            allow(["nlb:CreateServerGroup"], [network, group]),
+            allow(["nlb:DeleteServerGroup", "nlb:ListServerGroups", "nlb:UpdateServerGroupAttribute",
+                   "nlb:RemoveServersFromServerGroup", "nlb:UpdateServerGroupServersAttribute"], group),
+            allow(["nlb:ListServerGroupServers"], root("nlb") + "serverGroup/*"),
+            allow(["nlb:AddServersToServerGroup"], [group, instance, eni]),
+            allow(["nlb:ListAsynJobs", "nlb:GetJobStatus", "nlb:DescribeRegions", "nlb:DescribeZones"], "*")])
+    require(len(json.dumps(dict(Version="1", Statement=rules))) <= 6144, "Reduce the reviewed CCM scope")
+    return rules
+
+
 def render(components, account, cluster, host, region, sts_endpoint):
     require(valid(account, r"[0-9]{16}") and valid(cluster, UUID) and cluster != "00000000-0000-0000-0000-000000000000"
             and valid(host, DNS + r"(?:\." + DNS + ")+") and valid(region, r"cn-[a-z0-9-]+"),
@@ -75,6 +136,9 @@ def render(components, account, cluster, host, region, sts_endpoint):
         worker = component == "capa" and spec.get("profile") in ("worker", "worker-v2")
         strict = worker and spec["profile"] == "worker-v2"
         allowed = {"namespace", "service_account", "profile"}
+        ccm = component == "ccm" and spec.get("profile") == "ccm-v1"
+        if ccm:
+            allowed.update({"vpc_id", "load_balancers", "vswitch_ids", "route_table_ids"})
         if component == "csi-disk-controller":
             allowed.add("snapshots")
         if component == "csi-nas-controller":
@@ -84,13 +148,15 @@ def render(components, account, cluster, host, region, sts_endpoint):
         if strict:
             allowed.update({"machine_namespace", "instance_types",
                             "post_boot_metadata", "worker_role_id", "ignition_oss"})
-        require(set(spec) <= allowed and (component in CSI or worker or spec.get("profile") == "observe"),
+        require(set(spec) <= allowed and (component in CSI or ccm or worker or spec.get("profile") == "observe"),
                 "Unknown option or permission profile")
         ns, sa = spec.get("namespace"), spec.get("service_account")
         require(valid(ns, DNS) and valid(sa, DNS) and sa != "default" and ns != "ocp-oidc-p1"
                 and ((ns, sa) == CAPA) == (component == "capa"), "Invalid or reserved workload identity")
         if component in CSI or (ns == "kube-system" and sa in CSI):
             require(component in CSI and (ns, sa) == ("kube-system", component), "Reserved CSI identity")
+        if ccm or (ns, sa) == CCM:
+            require(component == "ccm" and (ns, sa) == CCM, "Invalid CCM subject")
         sub = f"system:serviceaccount:{ns}:{sa}"
         require(sub not in subjects, "Each role needs its own service account")
         subjects.add(sub)
@@ -104,6 +170,8 @@ def render(components, account, cluster, host, region, sts_endpoint):
                       else allow(["ecs:DescribeInstances"], ecs + "instance/*")]
         if component in CSI:
             statements = csi_policy(component, spec, account, region)
+        if ccm:
+            statements = ccm_policy(spec, account, region)
         offload = None
         if worker:
             uid, vpc = spec.get("cluster_uid"), spec.get("vpc_id")

@@ -1,0 +1,146 @@
+---
+- name: Stage or switch an existing public cloud CCM installation
+  hosts: local
+  gather_facts: false
+  vars_files: [../vars/oidc_identity.yml, ../vars/images.yml]
+  vars:
+    ccm_identity_action: plan
+    _ccm_scope: ['-n', alibaba-cloud-controller-manager]
+    _ccm_deploy: deployment/alibaba-cloud-controller-manager
+  tasks:
+    - name: Require isolated CCM inputs and approved public endpoints
+      ansible.builtin.assert:
+        that:
+          - ccm_identity_action in ['plan', 'preflight', 'stage', 'activate', 'rollback']
+          - not ansible_check_mode and cloud_platform == 'public' and _managed_dir is not defined
+          - p2_action is not defined and oidc_action is not defined and not (aevp_read_lease | default(false) | bool)
+          - lookup('env', 'AEVP_LEASE_BINDING') == ''
+          - oidc_profile is match('^[A-Za-z0-9_][A-Za-z0-9_-]*\Z')
+          - oidc_ims_region == 'cn-hangzhou' and oidc_ims_endpoint == 'ims.aliyuncs.com'
+          - oidc_sts_region is match('^cn-[a-z0-9-]+\Z')
+          - oidc_sts_endpoint in ['sts.' ~ oidc_sts_region ~ '.aliyuncs.com', 'sts-vpc.' ~ oidc_sts_region ~ '.aliyuncs.com']
+          - ccm_oidc_image is match('^quay\.io/samzhu/cloud-provider-alibaba-cloud@sha256:[a-f0-9]{64}\Z')
+          - ccm_image_repo == 'registry-cn-hangzhou.ack.aliyuncs.com/acs/cloud-controller-manager'
+          - p2_components.keys() | list == ['ccm'] and p2_components.ccm.profile == 'ccm-v1'
+
+    - name: Derive CCM bindings using the shared RAM catalog
+      ansible.builtin.set_fact:
+        identities: "{{ p2_components | p2_render(oidc_account, oidc_cluster_id, oidc_host, p2_region, oidc_sts_endpoint) }}"
+
+    - name: Bind approval to identity policy network and image
+      ansible.builtin.set_fact:
+        _approval: "{{ [identities[0], p2_components.ccm, ccm_oidc_image] | ccm_fingerprint }}"
+
+    - name: Report reviewed inputs by digest
+      ansible.builtin.debug:
+        msg: "{{ ccm_oidc_image }} approval={{ _approval }}"
+
+    - name: Stop offline planning before any external request
+      ansible.builtin.meta: end_play
+      when: ccm_identity_action == 'plan'
+
+    - name: Require explicit authorization for changes
+      ansible.builtin.assert:
+        that:
+          - oidc_kubeconfig is match('^/') and oidc_host != 'issuer.example.com' and region == p2_region
+          - >-
+            ccm_identity_action == 'preflight' or
+            (ccm_identity_reviewed | default(false) | bool and
+            ccm_identity_confirm | default('') == ccm_identity_action ~ '/' ~ _approval)
+          - not ccm_oidc_image.endswith('a' * 64)
+
+    - name: Preserve registered cluster checks during recovery
+      ansible.builtin.include_tasks: ../tasks/security_target.yml
+      when: ccm_identity_action == 'rollback'
+
+    - name: Retain installation security gates before forward changes
+      when: ccm_identity_action != 'rollback'
+      block:
+        - name: Check the supported release
+          ansible.builtin.include_tasks: ../tasks/olm_floor.yml
+
+        - name: Audit the registered cluster for OLM conflicts and unsafe grants
+          ansible.builtin.include_tasks: ../tasks/security_audit.yml
+
+        - name: Reject unsafe ownership and release drift
+          ansible.builtin.assert:
+            that: _security_summary.passed and (_own_cv.stdout | from_json).status.desired.version == openshift_version
+
+    - name: Bind the writer to the registered cluster
+      ansible.builtin.command:
+        argv: "{{ p1_oc + ['get', 'clusterversion', 'version', '-o', 'jsonpath={.spec.clusterID}'] }}"
+      register: _writer
+      changed_when: false
+      failed_when: _writer.rc != 0 or _writer.stdout != oidc_cluster_id or pipeline_state.ownership.cluster_id != oidc_cluster_id
+      no_log: true
+
+    - name: Bind to the registered network
+      ansible.builtin.assert:
+        that: mirror_vpc_id == p2_components.ccm.vpc_id
+
+    - name: Check RAM provider services and nodes
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_checks.yml
+      when: ccm_identity_action != 'rollback'
+
+    - name: Validate the existing public deployment
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_read.yml
+      vars:
+        intent: "{{ ccm_identity_action }}"
+
+    - name: Require a settled deployment before forward actions
+      ansible.builtin.assert:
+        that: _healthy or ccm_identity_action == 'rollback'
+
+    - name: Record the reviewed revision
+      ansible.builtin.set_fact:
+        _before: "{{ _transition }}"
+      no_log: true
+
+    - name: Perform one guarded transition
+      when: _before.patch | length > 0
+      block:
+        - name: Apply the guarded patch
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_patch.yml
+
+        - name: Read back the complete revision
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_read.yml
+          vars:
+            intent: preflight
+
+        - name: Check desired state and dependencies
+          ansible.builtin.assert:
+            that: _healthy and _transition.state == _before.desired and _transition.stamp == _before.stamp
+
+        - name: Require unchanged Ready nodes
+          when: ccm_identity_action != 'rollback'
+          ansible.builtin.command:
+            argv: "{{ p1_oc + ['get', 'nodes', '-o', 'json'] }}"
+          register: _after_nodes
+          changed_when: false
+          failed_when: _after_nodes.rc != 0 or ((_after_nodes.stdout | from_json)['items'] | ccm_nodes(region)) != _baseline_nodes
+          no_log: true
+      rescue:
+        - name: Restrict automatic recovery to forward transitions
+          ansible.builtin.assert:
+            that: ccm_identity_action in ['stage', 'activate']
+
+        - name: Recompute recovery against the current revision
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_read.yml
+          vars:
+            intent: rollback
+
+        - name: Refuse to overwrite foreign changes
+          ansible.builtin.assert:
+            that: _transition.stamp == _before.stamp and _transition.state == _before.desired
+
+        - name: Restore the previous public deployment
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_patch.yml
+
+        - name: Verify recovery
+          ansible.builtin.include_tasks: ../tasks/oidc_p2/ccm_read.yml
+          vars:
+            intent: preflight
+
+        - name: Report failed transition
+          ansible.builtin.fail:
+            msg: "{{ 'CCM restored' if _healthy and _transition.state == 'legacy' and _transition.stamp == _before.stamp else 'Verify CCM manually' }}"

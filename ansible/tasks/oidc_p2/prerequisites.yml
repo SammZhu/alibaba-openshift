@@ -108,3 +108,12 @@
   vars:
     _csi_parent: "{{ _staged_driver.stdout | from_json }}"
   no_log: true
+
+- name: Verify CCM configuration and explicit route tables before granting trust
+  when: (p2_components.ccm | default({})).get('profile') == 'ccm-v1'
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['-n', 'alibaba-cloud-controller-manager', 'get', 'configmap/alibaba-cloud-config', '-o', 'json'] }}"
+  register: _ccm_config
+  changed_when: false
+  failed_when: _ccm_config.rc != 0 or not (_ccm_config.stdout | from_json | ccm_cloud_config(p2_components.ccm, p2_region, cluster_name))
+  no_log: true

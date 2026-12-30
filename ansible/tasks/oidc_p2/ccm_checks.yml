@@ -1,0 +1,79 @@
+---
+- name: Verify the reviewed operator account
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'sts', 'GetCallerIdentity'] + p1_sts_args + p1_profile }}"
+  register: _caller
+  changed_when: false
+  failed_when: _caller.rc != 0 or (_caller.stdout | from_json).AccountId != oidc_account
+  no_log: true
+
+- name: Check provider issuer and projected subject
+  ansible.builtin.include_tasks: prerequisites.yml
+
+- name: Verify exact CCM role trust and single policy
+  ansible.builtin.include_tasks: read.yml
+  vars:
+    target: "{{ identities[0] }}"
+
+- name: Require all reviewed grants before draining
+  ansible.builtin.assert:
+    that: observed.role and observed.policy and observed.attached
+
+- name: Refuse unsupported or unselected LoadBalancer Services
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'services', '-A', '-o', 'json'] }}"
+  register: _services
+  changed_when: false
+  failed_when: >-
+    _services.rc != 0 or not ((_services.stdout | from_json)['items'] | ccm_services(p2_components.ccm.load_balancers | default([])))
+  no_log: true
+
+- name: Read all Ready nodes and provider identifiers
+  ansible.builtin.command:
+    argv: "{{ p1_oc + ['get', 'nodes', '-o', 'json'] }}"
+  register: _nodes
+  changed_when: false
+  no_log: true
+
+- name: Record the verified node identities in memory
+  ansible.builtin.set_fact:
+    _baseline_nodes: "{{ (_nodes.stdout | from_json)['items'] | ccm_nodes(region) }}"
+  no_log: true
+
+- name: Verify every node belongs to the approved VPC and account
+  ansible.builtin.command:
+    argv: >-
+      {{ ['aliyun', 'ecs', 'DescribeInstances', '--RegionId', region, '--InstanceIds', _baseline_nodes.keys() | list | to_json,
+          '--PageSize', '100', '--VpcId', mirror_vpc_id] + p1_profile }}
+  register: _instances
+  changed_when: false
+  failed_when: >-
+    _instances.rc != 0 or
+    (_instances.stdout | from_json).Instances.Instance | map(attribute='InstanceId') | sort != _baseline_nodes.keys() | sort or
+    (_instances.stdout | from_json).Instances.Instance | map(attribute='VpcAttributes.VpcId') | unique | list != [mirror_vpc_id]
+  no_log: true
+
+- name: Match the cluster default switch to registered state
+  ansible.builtin.assert:
+    that: (_ccm_config.stdout | from_json | ccm_cloud_config(p2_components.ccm, p2_region, cluster_name)) == pipeline_state.mirror_private_vsw_1
+  no_log: true
+
+- name: Verify each selected load balancer switch
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'vpc', 'DescribeVSwitchAttributes', '--RegionId', region, '--VSwitchId', item] + p1_profile }}"
+  loop: "{{ p2_components.ccm.vswitch_ids | default([]) }}"
+  register: _switch
+  changed_when: false
+  failed_when: _switch.rc != 0 or (_switch.stdout | from_json).VpcId != mirror_vpc_id or (_switch.stdout | from_json).VSwitchId != item
+  no_log: true
+
+- name: Confirm each reviewed table belongs to the approved VPC
+  ansible.builtin.command:
+    argv: "{{ ['aliyun', 'vpc', 'DescribeRouteTableList', '--RegionId', region, '--RouteTableId', item, '--VpcId', mirror_vpc_id] + p1_profile }}"
+  loop: "{{ p2_components.ccm.route_table_ids | default([]) }}"
+  register: _tables
+  changed_when: false
+  failed_when: >-
+    _tables.rc != 0 or (_tables.stdout | from_json).RouterTableList.RouterTableListType |
+    selectattr('VpcId', 'equalto', mirror_vpc_id) | map(attribute='RouteTableId') | list != [item]
+  no_log: true

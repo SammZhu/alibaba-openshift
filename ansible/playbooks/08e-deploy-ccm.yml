@@ -5,10 +5,9 @@
 # Use 08e on a registered cluster to add or replace the CCM.
 #
 # It lands the Deployment at replicas=0 and stops.  The CCM's node controller
-# resolves Nodes by providerID; whether it deletes a Node it cannot find in the
-# cloud could NOT be established from the binary, and a wrong endpoint is
-# exactly the state this change exists to fix.  So: apply, read back what
-# actually landed, and scale up only on a second, deliberate run.
+# resolves Nodes by providerID. The pinned fork can remove an unreachable
+# Kubernetes Node when its instance lookup returns no match. Apply, check
+# the cloud mapping, then scale up only on a second deliberate run.
 #
 #   ansible-playbook playbooks/08e-deploy-ccm.yml
 #   # read the summary, then:
@@ -25,6 +24,14 @@
   tasks:
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/deploy_host.yml
+
+    - name: Refuse implicit credential replacement during an OIDC migration
+      ansible.builtin.include_tasks:
+        file: ../tasks/oidc_p2/legacy_ccm.yml
+        apply:
+          delegate_to: ownership_target
+      vars:
+        _legacy_kc: "{{ _own_kc }}"
 
     # The CCM's credentials Secret needs these, same as 08's does.
     - name: "08e — resolve Alibaba AK/SK"
@@ -88,6 +95,11 @@
   pre_tasks:
     - name: Check cluster identity at the point of use
       ansible.builtin.include_tasks: ../tasks/ownership/writer.yml
+
+    - name: Recheck the CCM deployment at the writer
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/legacy_ccm.yml
+      vars:
+        _legacy_kc: "{{ kubeconfig_file }}"
   tasks:
     - name: "08e — running on the deploy host"
       ansible.builtin.debug:

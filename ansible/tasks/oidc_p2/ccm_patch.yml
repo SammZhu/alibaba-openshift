@@ -1,0 +1,17 @@
+---
+- name: Patch the approved CCM revision via stdin
+  ansible.builtin.command:
+    argv: "{{ p1_oc + _ccm_scope + ['patch', _ccm_deploy, '--type=json', '--patch-file=/dev/stdin', '-o', 'name'] }}"
+    stdin: "{{ _transition.patch | to_json }}"
+  changed_when: true
+  no_log: true
+
+- name: Wait for all old replicas to drain or all requested replicas to become available
+  ansible.builtin.command:
+    argv: "{{ p1_oc + _ccm_scope + ['get', _ccm_deploy, '-o', 'json'] }}"
+  register: _rolled
+  changed_when: false
+  until: _rolled.rc == 0 and (_rolled.stdout | from_json | ccm_ready)
+  retries: "{{ ccm_identity_retries | default(60) }}"
+  delay: 5
+  no_log: true
