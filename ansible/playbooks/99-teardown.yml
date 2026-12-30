@@ -32,6 +32,7 @@
                                     # be rebuilt (AI v2 API does not allow PATCHing openshift_version
                                     # — the version is immutable on an existing cluster).
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - ansible.builtin.include_tasks: ../tasks/load_state.yml
     - ansible.builtin.include_tasks: ../tasks/path_defaults.yml
 
