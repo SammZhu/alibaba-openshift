@@ -8,9 +8,9 @@
 
 **退出入口**　使用 [P1.9 撤信与清理指南](OIDC-EXIT.md)。即便集群已离线也应先从独立操作机核对 RAM 信任。
 
-适用于公有云 External Platform 的一次性实验集群。在 07 完成、控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
+适用于公有云 External Platform 或独占 RHDP 测试集群。仓库安装路径在 07 完成后运行，已有 RHDP 集群无需重跑安装。控制平面健康后，从可直接访问 API 的操作机执行。独立入口为 [identity-oidc.yml](../ansible/playbooks/identity-oidc.yml)，不导入 site、site-post 或 99。与安装身份的 AssumeRole、AEVP 离线换票、Apsara 和业务组件迁移分开。 运行 plan 前核对 [IMS 与 STS 接入点](OIDC-RAM.md#endpoints)。
 
-**switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。杭州 OSS 已完成独立发布实测，[第三次切换](OIDC-ISSUER.md)正例 AssumeRoleWithOIDC 返回 HTTP 401 AuthenticationFail.NoPermission，已恢复默认 Issuer，真实 STS 换票仍待验收。
+**switch 和 apply 可能修改整个集群的 ServiceAccount Issuer，触发控制平面滚动更新。** 仅使用可重建的测试集群。首次变更前保存原 Authentication 配置和集群恢复资料，盘点依赖旧 Issuer 的外部系统。已有其他自定义 Issuer 时会停止。不要在共享集群或生产集群试跑。Route 已完成独立集群发布检查。杭州 OSS 路径已验证 STS 正反例。未对 Route 完成相同的换票验收。
 
 ## 1. 准备实验资源
 
@@ -90,12 +90,12 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml -e @oidc-p1.yml \
   -e "oidc_snapshot=$SNAPSHOT" -e oidc_change_issuer=true
 ```
 
-首次 apply 检查控制面和名称归属，保存并回读恢复快照、发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、创建专用 SA、变更 Issuer、检查控制面和公钥、运行双探针。部分失败时先核对现场。若 Issuer 已切换，保留原快照并用 verify 复验。不要并发变更密钥或角色。
+首次 apply 检查控制面和名称归属，保存并回读恢复快照、发布缺失对象、匿名 HTTPS 回读、创建并复查 RAM Provider 与角色、创建专用 SA、变更 Issuer、检查控制面和公钥、运行双探针。部分失败时先核对现场。若切换后验收失败，保留原快照，按[回滚指南](OIDC-ISSUER.md)及时恢复。verify 会再次发起换票，不能替代回滚。不要并发变更密钥或角色。
 
 ## 4. 验收和退出
 
 - 应同时看到 `probe VERIFIED` 和 `denied DENIED`，且 Play recap 无失败。两个 Pod 均禁用默认 API Token，只投射受众为 sts.aliyuncs.com 的 3600 秒 Token。仅允许 system:serviceaccount:ocp-oidc-p1:probe 担任 ocp-<CLUSTER_ID>-p1 角色。角色没有业务策略。
-- 正例匿名调用 [AssumeRoleWithOIDC](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，使用换得的 900 秒临时凭证调用 GetCallerIdentity，校验账号、角色和会话。两个 Pod 均须先通过[本地验签、Claims 检查和分类规则](OIDC-ISSUER.md#本地验签和反例分类)。反例使用同一命名空间的 denied SA，只有明确的权限拒绝才通过。超时、镜像失败或未知错误不算通过。通过 ActionTrail 核对换票记录。不要收集原始 JWT、STS 响应或带令牌的请求 URL。
+- 正例匿名调用 [AssumeRoleWithOIDC](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc)，使用换得的 900 秒临时凭证调用 GetCallerIdentity，校验账号、角色和会话。两个 Pod 均须在换票前通过[本地验签和 Claims 检查](OIDC-ISSUER.md#本地验签和反例分类)。反例使用同一命名空间的 denied SA，只有明确的权限拒绝才通过。超时、镜像失败或未知错误不算通过。通过 ActionTrail 核对换票记录。不要收集原始 JWT、STS 响应或带令牌的请求 URL。
 - 真实实验应另做一次错误账号和错误 CA 指纹复验，确认被阻止。签名密钥变化时停止实验，检查新旧公钥、缓存和信任关系，不要直接覆盖线上 JWKS。P1 不承担自动轮换、三小时续期或 ECS/OSS 业务访问验收。
 - 探针在 always 阶段尝试清理。实验结束先 audit 和 revoke，按需单独回滚，核实旧会话到期后再执行 cleanup。仅回收专用对象，保留 Namespace、Bucket 和 DNS。安装卸载入口 99 不执行 P1.9。
 
@@ -110,4 +110,6 @@ TEST_VENV=$(mktemp -d)
 python3 -m venv "$TEST_VENV"
 "$TEST_VENV"/bin/python -m pip install -r ansible/files/oidc/requirements.txt
 "$TEST_VENV"/bin/python -B ansible/tests/oidc/test_probe.py
+"$TEST_VENV"/bin/python -B ansible/tests/oidc/test_trail.py
+"$TEST_VENV"/bin/python -B ansible/tests/oidc/test_guides.py
 ```

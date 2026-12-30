@@ -94,6 +94,10 @@
       active_issuer: "{{ (active.stdout | from_json).issuer }}"
       hosting: "{{ p1_hosting }}"
 
+- name: Inspect the separately confirmed internal probe build
+  ansible.builtin.include_tasks: exit_image.yml
+  when: oidc_exit_build | default('') | length > 0
+
 - name: Recheck cloud and cluster guards after inventory
   when: phase == 'cleanup'
   block:
@@ -134,6 +138,18 @@
     label: "{{ victim.kind }}/{{ victim.name }}"
   when: phase == 'cleanup'
 
-- name: Inspect or retire the separately confirmed internal probe build
-  ansible.builtin.include_tasks: exit_image.yml
-  when: oidc_exit_build | default('') | length > 0
+- name: Retire build with dependent Pod then the dedicated stream
+  ansible.builtin.include_tasks: exit_object.yml
+  vars:
+    metadata: "{{ (entry.stdout | from_json).metadata }}"
+    victim:
+      kind: "{{ entry.item.kind }}"
+      name: "{{ entry.item.name }}"
+      uid: "{{ metadata.uid }}"
+      resourceVersion: "{{ metadata.resourceVersion }}"
+      uri: "/apis/{{ entry.item.api }}/namespaces/{{ p1_ns }}/{{ entry.item.resource }}/{{ entry.item.name }}"
+  loop: "{{ image_objects.results | default([]) }}"
+  loop_control:
+    loop_var: entry
+    label: "{{ entry.item.name }}"
+  when: phase == 'cleanup' and oidc_exit_build | default('') | length > 0 and entry.stdout | length > 0

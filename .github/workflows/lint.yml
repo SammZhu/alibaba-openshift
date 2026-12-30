@@ -35,6 +35,8 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install 'ansible-core>=2.18,<2.19' -r ansible/files/oidc/requirements.txt
       - run: python3 -B ansible/tests/oidc/test_probe.py
+      - run: python3 -B ansible/tests/oidc/test_trail.py
+      - run: python3 -B ansible/tests/oidc/test_guides.py
       - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml
 
       - run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/oidc.yml -e route_test=true

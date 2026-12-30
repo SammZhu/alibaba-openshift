@@ -17,7 +17,7 @@
 
 控制机需要 STS 身份查询、ram:GetRole、ram:ListPoliciesForRole、ram:GetOIDCProvider。撤信另需仅针对专用资源的 [ram:DeleteRole](https://help.aliyun.com/zh/ram/developer-reference/api-ram-2015-05-01-deleterole) 和 [ram:DeleteOIDCProvider](https://help.aliyun.com/zh/ram/developer-reference/api-ims-2019-08-15-deleteoidcprovider)。不会自动解绑策略。清理集群需要 P1.8 读取权限、读取 Namespace、列出 Pod、读取和删除专用对象。OSS 另需两个具体对象的 GetObject 和 DeleteObject 权限。
 
-在 Bash 中从以下两套环境选择一套。Route 使用 Srv-Down 独立环境。若从未创建 Provider 且没有 ram-ca.yml，可省略该文件。若 Provider 存在，则必须使用已审核的原指纹。
+在 Bash 中选择与实际部署一致的输入。Route 使用 Srv-Down 独立环境。若从未创建 Provider 且没有 ram-ca.yml，可省略该文件。若 Provider 存在，则必须使用已审核的原指纹。
 
 ```bash
 cd ~/work/alibabacloud/oidc-p1
@@ -34,7 +34,16 @@ INPUT="$PWD/oidc-p1.yml"
 CA_ARGS=()
 ```
 
-两种模式均执行以下命令。不要传 oidc_action、切换或回滚许可。确保 EX 和各变量位于同一个 Bash 会话。
+Srv-Down 的杭州 OSS 分离文件模式，在已激活环境的 ansible 目录改用以下配置。退出不要沿用切换时加载镜像的 CA_ARGS。
+
+```bash
+STATE="${P1_HOME:?}/state/p110"
+INPUT="$STATE/oss.yml"
+CA_ARGS=(-e @"$STATE/oss-ca.yml")
+IMAGE_FILE="$STATE/probe-image.yml"
+```
+
+选择一套输入后执行以下命令。切换托管方式后必须重新定义 EX 数组，不能只修改 INPUT。双托管时以实际创建信任的配置撤信，确认两项均不存在后分别清理。不要传 oidc_action、切换或回滚许可。确保 EX 和各变量位于同一个 Bash 会话。
 
 ```bash
 EX=(ansible-playbook -i inventory.yml playbooks/identity-oidc-exit.yml -e @"${INPUT:?}" "${CA_ARGS[@]}")
@@ -51,7 +60,7 @@ EX=(ansible-playbook -i inventory.yml playbooks/identity-oidc-exit.yml -e @"${IN
 ```bash
 ACCOUNT=1234567890123456
 CLUSTER_ID=11111111-1111-1111-1111-111111111111
-"${EX[@]}" -e oidc_exit=revoke -e "oidc_confirm=${CLUSTER_ID:?}" \\
+"${EX[@]}" -e oidc_exit=revoke -e "oidc_confirm=${CLUSTER_ID:?}" \
   -e "oidc_exit_confirm=revoke/${ACCOUNT:?}/ocp-$CLUSTER_ID" -e oidc_exclusive_trust=true
 "${EX[@]}" -e oidc_exit=audit
 ```
@@ -70,8 +79,8 @@ CLUSTER_ID=11111111-1111-1111-1111-111111111111
 
 ```bash
 "${EX[@]}" -e oidc_exit=inventory
-"${EX[@]}" -e oidc_exit=cleanup -e "oidc_confirm=${CLUSTER_ID:?}" \\
-  -e "oidc_exit_confirm=cleanup/${ACCOUNT:?}/ocp-$CLUSTER_ID" \\
+"${EX[@]}" -e oidc_exit=cleanup -e "oidc_confirm=${CLUSTER_ID:?}" \
+  -e "oidc_exit_confirm=cleanup/${ACCOUNT:?}/ocp-$CLUSTER_ID" \
   -e oidc_sessions_expired=true -e oidc_exclusive_hosting=true
 "${EX[@]}" -e oidc_exit=inventory
 ```
@@ -109,11 +118,11 @@ IMG=(-e "oidc_exit_build=${BUILD_NAME:?}" -e @"${IMAGE_FILE:?}")
 "${EX[@]}" -e oidc_exit=inventory "${IMG[@]}"
 ```
 
-该选项是在原 cleanup 范围上额外清理镜像。先验证集群标签、输出目标、构建状态和摘要，再按 UID、resourceVersion 删除 Build 及 ImageStream。构建 Pod 由所属 Build 级联回收。最终要求 image_targets=0，并用 `oc -n ocp-oidc-p1 get builds,imagestreams,pods` 检查残留。不对镜像仓库执行全局垃圾回收。若同时部署 Route 和 OSS，两种配置分别盘点和清理，镜像选项只需随一种配置传入。
+该选项是在原 cleanup 范围上额外清理镜像。指定镜像时，在本轮任何资源删除前先验证集群标签、输出目标、构建状态和摘要，再按 UID、resourceVersion 删除 Build 及 ImageStream。构建 Pod 由所属 Build 级联回收。最终要求 image_targets=0，并用 `oc -n ocp-oidc-p1 get builds,imagestreams,pods` 检查残留。不对镜像仓库执行全局垃圾回收。若同时部署 Route 和 OSS，两种配置分别盘点和清理，镜像选项只需随一种配置传入。
 
 ## 2026-12-30 RHDP 实机退出
 
-北京时间 10:09–10:19，Srv-Down 使用第五次窗口的恢复快照。基础提交 3178edd，清理时另加载本次新增的内置构建退出任务。先撤信后回滚，清理前后均核对默认 Discovery、Authentication、JWKS、readyz 和控制平面。
+北京时间 10:09–10:19，Srv-Down 使用第五次窗口的恢复快照。基础提交 3178edd，清理时另加载当时的内置构建退出任务。后续审查将镜像检查前移至清理前，该顺序另用离线场景验证。先撤信后回滚，清理前后均核对默认 Discovery、Authentication、JWKS、readyz 和控制平面。
 
 | Ansible 阶段 | 首次 ok / changed | 复跑 ok / changed |
 |---|---|---|

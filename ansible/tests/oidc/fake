@@ -172,7 +172,7 @@ if cmd == 'oc':
         kind,name = args[1].split('/')[-2:]
         assert '/namespaces/ocp-oidc-p1/' in args[1]
         path = root / dict(routes='Route',services='Service',deployments='Deployment',
-                           configmaps='ConfigMap',serviceaccounts=name,pods=name)[kind]
+                           configmaps='ConfigMap',serviceaccounts=name,pods=name,builds=name,imagestreams=name)[kind]
         assert json.load(sys.stdin)['preconditions'] == {'uid':path.name,'resourceVersion':'rv1'}
         if fault == 'conflict' and kind == 'pods':
             sys.exit('Conflict')
@@ -195,6 +195,14 @@ if cmd == 'oc':
         assert (root/'baseline.json').exists() and (root/'probe').exists() and (root/'denied').exists()
         write(issuer, new)
     if args[0] == 'get':
+        if args[1] in ('builds.build.openshift.io', 'imagestreams.image.openshift.io'):
+            path = root / args[2]
+            if path.exists():
+                data = json.loads(path.read_text())
+                if fault == 'image' and args[1].startswith('imagestreams'):
+                    data['status']['tags'][0]['items'][0]['image'] = 'sha256:' + 'f'*64
+                output(data)
+            sys.exit()
         if args[1] == 'pods':
             output({'items':[json.loads(p.read_text()) for p in root.glob('oidc-p1-probe-*')]})
         if args[1] == 'Pod':
@@ -275,6 +283,18 @@ if cmd == 'oc':
         assert spec['volumes'][0]['projected']['sources'][0]['serviceAccountToken']['audience'] == 'sts.aliyuncs.com'
         assert not any('ACCESS_KEY' in e['name'] for e in spec['containers'][0]['env'])
         if os.environ.get('EXIT_FIXTURE') and sa == 'probe':
+            build = 'p1-sts-probe-0123456789abcdef'
+            digest = 'sha256:' + 'b'*64
+            for obj in (build, 'p1-sts-probe'):
+                meta = dict(name=obj, namespace='ocp-oidc-p1', uid=obj, resourceVersion='rv1',
+                            labels={'oidc-p1-cluster':uid})
+                if obj == build:
+                    spec = dict(output=dict(to=dict(name='p1-sts-probe:'+build)))
+                    status = dict(phase='Complete',output=dict(to=dict(imageDigest=digest)))
+                else:
+                    spec = {}
+                    status = dict(tags=[dict(tag=build,items=[dict(image=digest)])])
+                (root/obj).write_text(json.dumps(dict(metadata=meta,spec=spec,status=status)))
             name = 'oidc-p1-probe-old01'
             data['metadata'].update(name=name,namespace='ocp-oidc-p1',uid=name,resourceVersion='rv1')
             (root/name).write_text(json.dumps(data))

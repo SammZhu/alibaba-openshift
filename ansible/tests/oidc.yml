@@ -104,11 +104,17 @@
               - {vars: *cleanup, foreign_sa: '1', reject: Validate ownership}
               - {vars: *cleanup, exit_fault: trust, reject: Refuse trust recreated during inventory}
               - {vars: *cleanup, exit_fault: auth, reject: Reject Authentication drift}
+              - vars: &image_cleanup
+                  <<: *cleanup
+                  oidc_exit_build: p1-sts-probe-0123456789abcdef
+                  oidc_image: "registry.test/ocp-oidc-p1/p1-sts-probe@sha256:{{ 'b' * 64 }}"
+                exit_fault: image
+                reject: Verify ownership and exact digest
               - vars: *cleanup
                 exit_fault: conflict
                 reject: "{{ 'Delete only the verified Kubernetes versions' if route_test | default(false) | bool else 'Delete exact non-versioned OSS keys' }}"
-              - {vars: *cleanup, expect: "{{ 'changed=7' if route_test | default(false) | bool else 'changed=5' }}"}
-              - {vars: *cleanup, expect: 'changed=0'}
+              - {vars: *image_cleanup, expect: "{{ 'changed=9' if route_test | default(false) | bool else 'changed=7' }}"}
+              - {vars: *image_cleanup, expect: 'changed=0'}
             route_cases:
               - {vars: {oidc_ims_region: cn-wulanchabu}, reject: Check isolated public target}
               - {vars: {oidc_ims_endpoint: example.org}, reject: Check isolated public target}
@@ -186,7 +192,8 @@
             that:
               - (fixture.path + '/ocp-oidc-p1') is file
               - not ((fixture.path + '/' + item) is exists)
-          loop: [role, provider, Route, Service, Deployment, ConfigMap, probe, denied, oidc-p1-probe-old01, jwks, openid-configuration]
+          loop: [p1-sts-probe, p1-sts-probe-0123456789abcdef, role, provider, Route, Service, Deployment, ConfigMap,
+                 probe, denied, oidc-p1-probe-old01, jwks, openid-configuration]
           when: exit_test | default(false) | bool
       always:
         - name: Discard isolated state

@@ -41,14 +41,22 @@ CA_ARGS=()
 STATE="$HOME/.ocp-oidc-p1"
 ```
 
-两种模式均执行以下只读检查。
+Srv-Down 的杭州 OSS 实测将输入文件分开保存。在已激活的独立环境 ansible 目录选择以下配置代替上面的单文件示例。preflight、switch、verify 沿用同一个 Bash 会话。rollback 只传 INPUT 与原窗口参数，不依赖镜像或 CA。
+
+```bash
+STATE="${P1_HOME:?}/state/p110"
+INPUT="$STATE/oss.yml"
+CA_ARGS=(-e @"$STATE/oss-ca.yml" -e @"$STATE/probe-image.yml")
+```
+
+选择一套输入后执行以下只读检查。
 
 ```bash
 CLUSTER_ID=11111111-1111-1111-1111-111111111111
 oc whoami --show-server
-oc get clusterversion version -o jsonpath='{.spec.clusterID}{"\\n"}'
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
-  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=preflight \\
+oc get clusterversion version -o jsonpath='{.spec.clusterID}{"\n"}'
+ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
+  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=preflight \
   -e oidc_change_issuer=false -e "oidc_confirm=${CLUSTER_ID:?}"
 ```
 
@@ -69,10 +77,10 @@ umask 077
 mkdir -p "${STATE:?}"
 WINDOW=$(mktemp -d "$STATE/issuer.XXXXXXXX")
 SNAPSHOT="${WINDOW:?}/baseline.json"
-printf '%s\\n' "$SNAPSHOT"
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
-  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=switch \\
-  -e "oidc_confirm=${CLUSTER_ID:?}" -e "oidc_snapshot=${SNAPSHOT:?}" \\
+printf '%s\n' "$SNAPSHOT"
+ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
+  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=switch \
+  -e "oidc_confirm=${CLUSTER_ID:?}" -e "oidc_snapshot=${SNAPSHOT:?}" \
   -e oidc_change_issuer=true
 ```
 
@@ -83,14 +91,14 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
 控制面检查要求 /readyz 返回 ok，kube-apiserver、kube-controller-manager、kube-scheduler、etcd、authentication、openshift-apiserver 同一次查询均为 Available=True、Progressing=False、Degraded=False。新变更前直接检查，切换和回滚后分别等待 Discovery、API 就绪和 Operator 健康，每项最多重试 90 次，间隔 10 秒，单次请求超时 15 秒。随后复查认证对象 UID、配置和实际 Issuer。切换和 verify 还要求实时 JWKS 与执行前一致。
 
 - 正例须显示 probe VERIFIED。专用 SA 投射 audience 为 sts.aliyuncs.com 的令牌，匿名换取 900 秒会话，再用 GetCallerIdentity 核对账号、AssumedRoleUser、角色 ARN 和会话名。
-- 反例须显示 denied DENIED。仅改变 SA 和对应会话名，明确的权限拒绝才通过。网络失败、未知错误和意外成功都判失败。结合 ActionTrail 确认拒绝原因，不能仅凭通用拒绝码判断是哪一条条件命中。
+- 反例须显示 denied DENIED。仅改变 SA 和对应会话名，明确的权限拒绝才通过。网络失败、未知错误和意外成功都判失败。可用 ActionTrail 辅助排查，匿名失败可能查不到，不能仅凭通用拒绝码判断是哪一条条件命中。
 - 两项均通过且 failed=0、unreachable=0 才可验收。检查是否残留 oidc-p1- 开头的探针 Pod。不要保存 JWT、临时凭据或原始 SDK 响应。
 
 目标已配置后独立复验，不带变更许可。临时 Pod 会计入 changed。
 
 ```bash
-ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
-  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=verify \\
+ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \
+  -e @"${INPUT:?}" "${CA_ARGS[@]}" -e oidc_action=verify \
   -e "oidc_confirm=${CLUSTER_ID:?}" -e oidc_change_issuer=false
 ```
 
@@ -101,9 +109,9 @@ ansible-playbook -i inventory.yml playbooks/identity-oidc.yml \\
 重新登录后恢复 INPUT、CLUSTER_ID 和**原窗口** SNAPSHOT 绝对路径，不要重新创建快照。回滚不依赖托管域名、RAM、STS 或探针可用。只使用正确目标的原始输入文件。切换与回滚均检查仓库外的规范路径、0700 目录、0600 普通文件、单一硬链接、文件和目录同属主及文件大小（1 至 16383 字节）。软链接、权限过宽、空文件或另一窗口的快照均不可用。保留受限的原始副本，不要把授权标记写入输入文件。核对当前集群和快照，得到单独回滚授权后执行。
 
 ```bash
-ansible-playbook -i inventory.yml playbooks/identity-oidc-rollback.yml \\
-  -e @"${INPUT:?}" -e "oidc_confirm=${CLUSTER_ID:?}" \\
-  -e "oidc_snapshot=${SNAPSHOT:?}" -e oidc_action=rollback \\
+ansible-playbook -i inventory.yml playbooks/identity-oidc-rollback.yml \
+  -e @"${INPUT:?}" -e "oidc_confirm=${CLUSTER_ID:?}" \
+  -e "oidc_snapshot=${SNAPSHOT:?}" -e oidc_action=rollback \
   -e oidc_change_issuer=false -e oidc_rollback_issuer=true
 ```
 
@@ -123,7 +131,7 @@ RHDP CNV SNO 4.20.51，Srv-Down 执行 e9bd5a5，杭州 OSS 托管，STS 目标�
 
 三次 unreachable 均为 0。单节点重建 API Server 时实际发生短暂拒绝连接、超时和认证服务不可用。Authentication generation 经历 2 → 3 → 4。回滚后 UID、完整 spec 和 JWKS 与基线一致，实际 Issuer 为 https://kubernetes.default.svc。下次使用新目录和新快照。
 
-集群事件确认正例镜像已拉取，容器已启动。Pod 进入 Failed，未取得 probe VERIFIED。流程停止并删除正例 Pod，未运行 denied，不能判定反例通过。当前任务在 Pod Failed 时停止，未取得区分 SDK 初始化、令牌读取、换票、GetCallerIdentity 和身份断言的诊断信息。不要从 Pod 失败推断未签发临时凭据。第二次窗口补充了以下脱敏诊断，禁止输出 Token、密钥或原始 SDK 响应。
+集群事件确认正例镜像已拉取，容器已启动。Pod 进入 Failed，未取得 probe VERIFIED。流程停止并删除正例 Pod，未运行 denied，不能判定反例通过。当时的探针在 Pod Failed 时停止，未取得区分 SDK 初始化、令牌读取、换票、GetCallerIdentity 和身份断言的诊断信息。不要从 Pod 失败推断未签发临时凭据。第二次窗口补充了以下脱敏诊断，禁止输出 Token、密钥或原始 SDK 响应。
 
 回滚后复查 /readyz、全部 ClusterOperator、ClusterVersion 的 Failing 条件及残留探针 Pod。版本控制器可能在六个组件健康后仍报告重启期间的错误。专用 probe、denied SA 和 RAM 信任保留，回滚不撤销已签发的会话。到期前执行 [退出流程](OIDC-EXIT.md)。
 
