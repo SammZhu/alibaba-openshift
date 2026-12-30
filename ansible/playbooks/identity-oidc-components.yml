@@ -55,6 +55,13 @@
       loop_control:
         loop_var: target
         label: "{{ target.component }}"
+    - name: Verify the optional dedicated lifecycle before granting access
+      ansible.builtin.include_tasks: ../tasks/oidc_p2/ignition.yml
+      when: operation in ['audit', 'apply'] and identities[0].ignition is defined
+      vars:
+        binding: "{{ identities[0].ignition }}"
+        bucket_args: "{{ ['--bucket', binding.bucket, '--region', binding.region] + p1_profile }}"
+        oss_api: [aliyun, ossutil, api]
     - name: Reconcile only selected identities
       ansible.builtin.include_tasks: ../tasks/oidc_p2/reconcile.yml
       loop: "{{ identities }}"

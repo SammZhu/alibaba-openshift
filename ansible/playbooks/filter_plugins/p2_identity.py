@@ -1,6 +1,7 @@
 """Pure P2 policy rendering and readback checks. No I/O or arbitrary IAM inputs."""
 import json
 import re
+import xml.etree.ElementTree as ET
 from ansible.errors import AnsibleFilterError
 
 UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
@@ -45,7 +46,7 @@ def render(components, account, cluster, host, region, sts_endpoint):
             allowed.update({"cluster_uid", "vpc_id", "worker_role"})
         if strict:
             allowed.update({"machine_namespace", "instance_types",
-                            "post_boot_metadata", "worker_role_id"})
+                            "post_boot_metadata", "worker_role_id", "ignition_oss"})
         require(set(spec) <= allowed and (worker or spec.get("profile") == "observe"),
                 "Unknown option or permission profile")
         ns, sa = spec.get("namespace"), spec.get("service_account")
@@ -62,6 +63,7 @@ def render(components, account, cluster, host, region, sts_endpoint):
         }]}
         statements = [allow(["ecs:DescribeDisks"], ecs + "disk/*") if component == "csi"
                       else allow(["ecs:DescribeInstances"], ecs + "instance/*")]
+        offload = None
         if worker:
             uid, vpc = spec.get("cluster_uid"), spec.get("vpc_id")
             require(valid(uid, UUID) and uid != cluster and uid.strip("0-") and valid(vpc, r"vpc-[a-z0-9]{5,32}"),
@@ -88,6 +90,17 @@ def render(components, account, cluster, host, region, sts_endpoint):
                     allow(["ecs:RunInstances"], "*", **create),
                     allow(updates, ecs + "instance/*", **existing),
                 ])
+                if "ignition_oss" in spec:
+                    cfg = spec["ignition_oss"]
+                    require(isinstance(cfg, dict) and set(cfg) == {"cluster_name", "bucket"}
+                            and valid(cfg["cluster_name"], DNS)
+                            and cfg["bucket"] == "ocp-ignition-" + uid, "Invalid dedicated Ignition binding")
+                    path = f"capi-ignition/{cfg['cluster_name']}/{machine_ns}/"
+                    bucket = cfg["bucket"]
+                    statements.append(allow(["oss:PutObject", "oss:GetObject", "oss:DeleteObject"],
+                                            f"acs:oss:*:{account}:{bucket}/{path}*.ign"))
+                    offload = dict(bucket=bucket, region=region, prefix=path,
+                                   rule=dict(ID="capa-" + uid, Prefix=path, Status="Enabled", Expiration={"Days": 1}))
                 if "worker_role" in spec or "worker_role_id" in spec:
                     target = spec.get("worker_role")
                     require(valid(target, r"[a-z0-9-]{1,64}") and not target.startswith(("ocp-", "aliyunservicerole"))
@@ -117,7 +130,29 @@ def render(components, account, cluster, host, region, sts_endpoint):
                            env={"ALIBABA_CLOUD_ROLE_ARN": role, "ALIBABA_CLOUD_OIDC_PROVIDER_ARN": provider,
                                 "ALIBABA_CLOUD_OIDC_TOKEN_FILE": "/var/run/oidc/token"},
                            sts_endpoint=sts_endpoint, audience="sts.aliyuncs.com"))
+        if offload:
+            result[-1]["ignition"] = offload
+            result[-1]["env"].update(CAPA_IGNITION_BUCKET=offload["bucket"], CAPA_IGNITION_REGION=region,
+                                     CAPA_IGNITION_PREFIX=offload["prefix"])
     return result
+
+
+def lifecycle_matches(xml, rule):
+    """Reject extra rules, filters, transitions or unrecognized fields."""
+    root = ET.fromstring(xml)
+    for element in root.iter():
+        element.tag = element.tag.split("}")[-1]
+    expected = ET.Element("LifecycleConfiguration")
+    entry = ET.SubElement(expected, "Rule")
+    for key in ("ID", "Prefix", "Status"):
+        ET.SubElement(entry, key).text = rule[key]
+    ET.SubElement(ET.SubElement(entry, "Expiration"), "Days").text = str(rule["Expiration"]["Days"])
+
+    def normalized(node):
+        return (node.tag, sorted(node.attrib.items()), (node.text or "").strip(),
+                sorted(normalized(child) for child in node))
+
+    return normalized(root) == normalized(expected)
 
 
 def document(value):
@@ -162,4 +197,4 @@ def inspect_identity(target, role, policy, version, listing):
 
 class FilterModule:
     def filters(self):
-        return {"p2_render": render, "p2_inspect": inspect_identity, "p2_node_role": check_node_role}
+        return {"p2_lifecycle_matches": lifecycle_matches, "p2_render": render, "p2_inspect": inspect_identity, "p2_node_role": check_node_role}

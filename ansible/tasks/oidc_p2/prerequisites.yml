@@ -57,6 +57,7 @@
           - matches | length == 1
           - matches[0].metadata.deletionTimestamp is not defined
           - p2_components.capa.profile == 'worker' or matches[0].metadata.namespace == p2_components.capa.machine_namespace
+          - p2_components.capa.ignition_oss is not defined or matches[0].metadata.name == p2_components.capa.ignition_oss.cluster_name
           - matches[0].spec.region == p2_region
           - matches[0].spec.vpcID == p2_components.capa.vpc_id
       vars:

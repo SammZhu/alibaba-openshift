@@ -33,7 +33,7 @@ if cmd == "oc":
             assert "-A" in args
         else:
             assert option("-n") == "capa-workers" and "-A" not in args
-        out({"items": [dict(metadata=dict(namespace="capa-workers", uid="22222222-2222-2222-2222-222222222222"),
+        out({"items": [dict(metadata=dict(name="demo", namespace="capa-workers", uid="22222222-2222-2222-2222-222222222222"),
                             spec=dict(region="cn-wulanchabu", vpcID="vpc-wrong" if fault == "vpc" else "vpc-reviewed123"))]})
     if "clusterversion" in args:
         out(cid)
@@ -47,6 +47,34 @@ if cmd == "openssl":
         out("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----")
     out("CA:TRUE\nSHA1 Fingerprint=" + "a"*40)
 assert cmd == "aliyun" and option("--profile") == "ocp-identity-admin"
+if args[:2] == ["ossutil", "api"]:
+    assert os.environ["MODE"] in ("apply", "audit")
+    uid = "22222222-2222-2222-2222-222222222222"
+    assert option("--bucket") == "ocp-ignition-" + uid and option("--region") == "cn-wulanchabu"
+    op = args[2]
+    path = root / "rule"
+    if op == "get-bucket-info":
+        out({"Bucket": dict(Owner=dict(ID=acct), Location="oss-cn-wulanchabu", BlockPublicAccess=True,
+                            AccessControlList=dict(Grant="public-read" if fault == "public" else "private"))})
+    if op == "get-bucket-policy":
+        sys.exit("NoSuchBucketPolicy")
+    if op == "get-bucket-versioning":
+        out("<VersioningConfiguration/>")
+    if op == "get-bucket-lifecycle":
+        if fault == "foreign":
+            out("<LifecycleConfiguration><Rule><ID>other</ID></Rule></LifecycleConfiguration>")
+        if fault == "denied":
+            sys.exit("AccessDenied")
+        if not path.exists():
+            sys.exit("Error Code: NoSuchLifecycleConfiguration.")
+        out(path.read_text())
+    assert op == "put-bucket-lifecycle" and os.environ["MODE"] == "apply" and not path.exists()
+    prefix = "capi-ignition/demo/capa-workers/"
+    assert json.loads(option("--lifecycle-configuration")) == {"Rule": dict(
+        Prefix=prefix, ID="capa-" + uid, Status="Enabled", Expiration=dict(Days=1))}
+    path.write_text(f"<LifecycleConfiguration><Rule><ID>capa-{uid}</ID><Prefix>{prefix}</Prefix>"
+                    "<Expiration><Days>1</Days></Expiration><Status>Enabled</Status></Rule></LifecycleConfiguration>")
+    out({})
 op = args[1]
 if op == "GetCallerIdentity":
     out({"AccountId": "0"*16 if fault == "account" else acct})

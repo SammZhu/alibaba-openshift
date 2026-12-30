@@ -45,8 +45,15 @@
                 cluster_uid: "22222222-2222-2222-2222-222222222222"
                 vpc_id: vpc-reviewed123
                 worker_role: dedicated-node
+            offload:
+              capa:
+                ignition_oss:
+                  cluster_name: demo
+                  bucket: ocp-ignition-22222222-2222-2222-2222-222222222222
+            chosen: "{{ legacy if item.get('fault') == 'legacy' else worker }}"
             settings:
-              p2_components: "{{ example.p2_components | combine(legacy if item.get('fault') == 'legacy' else worker, recursive=true) }}"
+              p2_expire_confirm: "{{ '' if item.get('fault') == 'unconfirmed' else offload.capa.ignition_oss.bucket + '/capi-ignition/demo/capa-workers/' }}"
+              p2_components: "{{ example.p2_components | combine(chosen, offload if item.get('oss') else {}, recursive=true) }}"
               oidc_host: issuer.test
               oidc_ca_sha1: "{{ 'a' * 40 }}"
               p2_action: "{{ item.mode }}"
@@ -83,6 +90,15 @@
             - {mode: apply, reject: Refuse foreign roles}
             - {mode: revoke, fault: legacy, expect: 'changed=9'}
             - {mode: revoke, fault: legacy, expect: 'changed=0'}
+            - {mode: audit, oss: true, expect: 'present=False'}
+            - {mode: apply, oss: true, fault: public, reject: Require a dedicated private bucket}
+            - {mode: apply, oss: true, fault: denied, reject: Read existing lifecycle}
+            - {mode: apply, oss: true, fault: foreign, reject: Reject foreign or modified lifecycle}
+            - {mode: apply, oss: true, fault: unconfirmed, reject: Require separate approval}
+            - {mode: apply, oss: true, expect: 'changed=10'}
+            - {mode: apply, oss: true, expect: 'changed=0'}
+            - {mode: revoke, oss: true, expect: 'changed=9'}
+            - {mode: audit, oss: true, expect: 'present=True'}
         - name: Require empty simulated roles attachments and policies
           ansible.builtin.assert:
             that: query('ansible.builtin.fileglob', sandbox.path + '/ocp-*') | length == 0

@@ -1,0 +1,60 @@
+---
+- name: Check existing private Ignition bucket without reading object data
+  no_log: true
+  block:
+    - name: Inspect bucket owner and public access
+      ansible.builtin.command:
+        argv: "{{ oss_api + ['get-bucket-info', '--output-format', 'json'] + bucket_args }}"
+      register: info_result
+      changed_when: false
+    - name: Require a dedicated private bucket with public access blocked
+      ansible.builtin.assert:
+        that:
+          - info.Owner.ID == oidc_account
+          - info.Location == 'oss-' ~ binding.region
+          - info.AccessControlList.Grant == 'private'
+          - info.BlockPublicAccess | string | lower == 'true'
+      vars:
+        info: "{{ (info_result.stdout | from_json).Bucket }}"
+    - name: Require no additional bucket policy
+      ansible.builtin.command:
+        argv: "{{ oss_api + ['get-bucket-policy'] + bucket_args }}"
+      register: policy_check
+      changed_when: false
+      failed_when: not (policy_check | p1_missing('NoSuchBucketPolicy'))
+    - name: Reject versioning that could retain old bootstrap data
+      ansible.builtin.command:
+        argv: "{{ oss_api + ['get-bucket-versioning'] + bucket_args }}"
+      register: versions
+      changed_when: false
+      failed_when: versions.rc != 0 or 'VersioningConfiguration' not in versions.stdout or 'Status' in versions.stdout
+    - name: Read existing lifecycle and recognize only explicit absence
+      ansible.builtin.command:
+        argv: "{{ oss_api + ['get-bucket-lifecycle'] + bucket_args }}"
+      register: lifecycle
+      changed_when: false
+      failed_when: lifecycle.rc != 0 and not (lifecycle | p1_missing('NoSuchLifecycleConfiguration'))
+    - name: Reject foreign or modified lifecycle rules
+      ansible.builtin.assert:
+        that: lifecycle.rc != 0 or lifecycle.stdout | p2_lifecycle_matches(binding.rule)
+    - name: Require separate approval to expire objects on the reviewed prefix
+      ansible.builtin.assert:
+        that: p2_expire_confirm | default('') == binding.bucket ~ '/' ~ binding.prefix
+      when: operation == 'apply'
+    - name: Install the one day rule only when no lifecycle exists
+      ansible.builtin.command:
+        argv: >-
+          {{ oss_api + ['put-bucket-lifecycle', '--lifecycle-configuration',
+          {'Rule': binding.rule} | to_json] + bucket_args }}
+      when: operation == 'apply' and lifecycle.rc != 0
+      changed_when: true
+    - name: Verify lifecycle before granting permissions
+      ansible.builtin.command:
+        argv: "{{ oss_api + ['get-bucket-lifecycle'] + bucket_args }}"
+      register: verified
+      changed_when: false
+      failed_when: verified.rc != 0 or not (verified.stdout | p2_lifecycle_matches(binding.rule))
+      when: operation == 'apply'
+- name: Report whether cleanup is configured
+  ansible.builtin.debug:
+    msg: "Ignition lifecycle present={{ operation == 'apply' or lifecycle.rc == 0 }}"

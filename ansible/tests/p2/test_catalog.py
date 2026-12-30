@@ -8,7 +8,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "playbooks/filter_plugins"))
-from p2_identity import check_node_role, render
+from p2_identity import check_node_role, lifecycle_matches, render
 
 EXAMPLE = ROOT / "oidc-p2.example.yml"
 INFRA = "22222222-2222-2222-2222-222222222222"
@@ -44,6 +44,30 @@ class Catalog(unittest.TestCase):
         self.components["capa"].update(options)
         statements = self.plan()[0]["policy"]["Statement"]
         return {a: s for s in statements for a in s["Action"]}
+
+    def test_ignition(self):
+        cfg = dict(bucket="ocp-ignition-" + INFRA, cluster_name="demo")
+        baseline = self.worker()
+        actions = self.worker(ignition_oss=cfg)
+        grants = {"oss:PutObject", "oss:GetObject", "oss:DeleteObject"}
+        self.assertEqual(set(actions) - set(baseline), grants)
+        for action in grants:
+            self.assertEqual(actions[action]["Resource"],
+                             "acs:oss:*:1234567890123456:" + cfg["bucket"] + "/capi-ignition/demo/capa-workers/*.ign")
+        target = self.plan()[0]
+        self.assertEqual(target["env"]["CAPA_IGNITION_PREFIX"], target["ignition"]["rule"]["Prefix"])
+        for bad in (None, {}, dict(cfg, bucket="other"), dict(cfg, cluster_name="*"), dict(cfg, prefix="/")):
+            with self.assertRaises(AnsibleFilterError):
+                self.worker(ignition_oss=bad)
+
+    def test_lifecycle(self):
+        rule = dict(ID="test", Status="Enabled", Prefix="dedicated/", Expiration=dict(Days=1))
+        xml = ("<LifecycleConfiguration><Rule><ID>test</ID><Prefix>dedicated/</Prefix><Status>Enabled</Status>"
+               "<Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>")
+        self.assertTrue(lifecycle_matches(xml, rule))
+        for change in (xml.replace("dedicated/", ""), xml.replace(">1<", ">3<"),
+                       xml.replace("</Rule>", "</Rule><Rule/>"), xml.replace("<ID>", "<Filter/><ID>")):
+            self.assertFalse(lifecycle_matches(change, rule))
 
     def test_legacy_worker(self):
         spec = self.components["capa"]
