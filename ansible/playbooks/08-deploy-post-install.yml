@@ -26,6 +26,17 @@
       when: capa_identity_action is defined or 'capa_identity' in ansible_run_tags or p2_components is defined
       tags: [always]
 
+    - name: Bind the selected installer role to the CAPA cloud profile
+      ansible.builtin.assert:
+        that: oidc_profile | default('') == aliyun_profile | default('')
+      when:
+        - installer_role_arn | default('') != ''
+        - capa_identity_action | default('') in ['preflight', 'apply']
+      tags: [always]
+
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
+      when: capa_identity_action | default('') not in ['plan', 'rollback']
+
     - name: Manage only the installed CAPA controller credential source
       ansible.builtin.include_tasks:
         file: ../tasks/oidc_p2/deploy.yml

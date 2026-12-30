@@ -28,7 +28,7 @@
 |---|---|---|---|
 | P2.1 | 安装工程 | 组件独立 Role、精确 SA 信任、策略生成、审计、创建与撤销 | [离线通过](OIDC-P2.md)。原 CCM 和 CSI 示例仅观察权限 |
 | P2.2 | 安装工程 | 可选 worker-v2，限制 VPC、规格、计费、UID、命名空间和 PassRole | 离线通过，旧 worker 输出保留。真实 RunInstances 条件组合待验 |
-| P2.3 | CAPA | OIDC、STS 缓存、按需刷新、并发签名、禁止回退 | [源码分支](https://github.com/SammZhu/openshift-capi-alicloud/blob/feat/p23-oidc-sts/docs/OIDC.md)离线通过，未发行 |
+| P2.3 | CAPA | OIDC、STS 缓存、按需刷新、并发签名、禁止回退 | [已审核源码](https://github.com/SammZhu/openshift-capi-alicloud/blob/57cc35fe10e1982f7b528547320d232883c7e8d4/docs/OIDC.md)离线通过，未发行 |
 | P2.4a | CAPA | 大 Ignition 上传、下载签名、主动刷新、删除和日志脱敏 | 离线通过。上传前及签名前核对剩余寿命，旧 AK/SK 路径保留 |
 | P2.4b | 安装工程 | [可选 OSS 最小权限和生命周期](OIDC-P2.md) | 离线通过。只允许专用前缀，拒绝覆盖其他规则 |
 | P2.5a | 安装工程 | [08 独立入口](OIDC-CAPA-08.md)、离线计划、摘要与确认值 | 本分支实现。默认 08 不进入新路径 |

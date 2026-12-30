@@ -39,6 +39,7 @@
     desired_zone_count: "{{ worker_zone_count | default(2) | int }}"
     worker_vsw_prefix: 24          # /24 per worker vSwitch
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Reject unapproved inputs before staging Worker credentials
       ansible.builtin.assert:
         that: aevp_mode == 'Approved'

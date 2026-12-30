@@ -33,6 +33,8 @@ zone2:               cn-wulanchabu-b
 zone3:               cn-wulanchabu-c   # Agent-based multi-AZ control plane (master-3); leave for AI/single-AZ
 oss_bucket:          openshift-iso-samzhu-test   # must be globally unique
 aliyun_profile:      openshift-test              # named CLI profile for cloud APIs and local aliyun oss
+installer_role_arn: ""    # Optional public RamRoleArn profile verification, see docs/NATIVE.md
+component_ak_profile: ""  # Separate AK profile for CAPA/CSI/CCM when using installer STS
 
 # ── Cloud platform dispatch (public Aliyun Cloud vs Apsara Stack private cloud) ─
 # Public cloud (default): call sites invoke `aliyun` directly — byte-for-byte

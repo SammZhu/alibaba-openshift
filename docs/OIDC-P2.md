@@ -87,7 +87,7 @@ oidc_cluster_id 是管理集群的 OpenShift UUID，cluster_uid 是目标 Alibab
 
 确认前应核对前缀内所有对象均可自动过期，**包括已存在的对象和非 .ign 文件**。[put-bucket-lifecycle](https://help.aliyun.com/zh/oss/developer-reference/put-bucket-lifecycle) 会整体覆盖规则集。操作窗口必须独占，禁止并发修改。只有明确缺失生命周期时才创建前缀规则，按最后修改时间设置 1 天过期，实际清除是异步的。相同规则复用，额外规则、漂移、拒绝访问或无法解析均停止。挂接 RAM 权限前回读确认。后续 RAM 步骤失败不会撤销已创建规则。revoke 独立撤信，不依赖 OSS 可达，不删 Bucket、对象或规则，便于回收孤立数据。退出后核实对象过期再单独处置 Bucket。
 
-[P2.4 CAPA 源码配置](https://github.com/SammZhu/openshift-capi-alicloud/blob/feat/p23-oidc-sts/docs/OIDC.md)需要将计划中的 CAPA_IGNITION_BUCKET、CAPA_IGNITION_REGION、CAPA_IGNITION_PREFIX 交给 manager，同时配置 spec.ignitionStorage.ossBucket。保留默认内网 HTTPS 端点，确认控制器及节点均能访问。建议 expirySeconds 为 1800，STS 会话为 3600 秒，预留 300 秒。新凭据也不足时拒绝签名。严禁记录 URL、令牌和 UserData。[08 独立入口](OIDC-CAPA-08.md) 可注入这些环境变量。
+[P2.4 CAPA 源码配置](https://github.com/SammZhu/openshift-capi-alicloud/blob/57cc35fe10e1982f7b528547320d232883c7e8d4/docs/OIDC.md)需要将计划中的 CAPA_IGNITION_BUCKET、CAPA_IGNITION_REGION、CAPA_IGNITION_PREFIX 交给 manager，同时配置 spec.ignitionStorage.ossBucket。保留默认内网 HTTPS 端点，确认控制器及节点均能访问。建议 expirySeconds 为 1800，STS 会话为 3600 秒，预留 300 秒。新凭据也不足时拒绝签名。严禁记录 URL、令牌和 UserData。[08 独立入口](OIDC-CAPA-08.md) 可注入这些环境变量。
 
 ## CAPA 实际接入边界
 

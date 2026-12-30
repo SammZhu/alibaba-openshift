@@ -9,6 +9,12 @@ GUIDES = sorted((ROOT / "docs").glob("OIDC-*.md"))
 
 
 class Guides(unittest.TestCase):
+    def test_revision_checkout(self):
+        play = (ROOT / "ansible/ops/p1-controller.yml").read_text()
+        self.assertIn('version: "{{ p1_revision }}"', play)
+        self.assertNotIn('refs/heads/feat/', play)
+        self.assertIn('force: false', play)
+
     def test_bash(self):
         self.assertTrue(GUIDES)
         for page in GUIDES:

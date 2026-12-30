@@ -1,6 +1,6 @@
 # OpenShift on Alibaba Cloud
 
-[原生 Ansible 入口、OSS Profile 与独立运行测试](docs/NATIVE.md)。安装和维护可直接执行，无需 AEVP。
+[公有云 RAM Role + STS、组件独立 AK 与原生 Ansible 验证](docs/NATIVE.md)。安装和维护可直接执行，无需 AEVP。
 
 [断网验证审批、OpenBao 换票、传输撤销与 EE 重建续传](docs/STS-OFFLINE.md#oss-resume)（仅模拟云端）。
 
@@ -162,15 +162,17 @@ and the step-by-step sections lower in this file.
 
 | Item | Notes |
 |------|-------|
-| Alibaba Cloud account | RAM user with the managed policies listed below |
+| Alibaba Cloud account | Installer RAM role or direct AK profile (see below) |
 | Red Hat account | OpenShift subscription + pull secret |
 | `oc` CLI | Any version compatible with your OCP release |
 | `openshift-install` | Agent-based only — download from [mirror.openshift.com](https://mirror.openshift.com/pub/openshift-v4/clients/ocp/) |
 
 ### Required RAM managed policies
 
-Attach all of these to the RAM user whose AK/SK lives in `~/.aliyun/config.json`
-(the `aliyun_profile` in `group_vars/all.yml`).  `AliyunNLBFullAccess` is
+For [STS installation](docs/NATIVE.md), grant infrastructure permissions to
+the installer role. Restrict the source user to assuming that role. For direct
+AK deployments the installer identity is the profile user. Grant runtime
+permissions separately to the component identity.  `AliyunNLBFullAccess` is
 easy to miss because NLB is a separate service from classic SLB — without
 it Phase 03 fails with `Forbidden.NoPermission` when ROS tries to create
 the API load balancer.
@@ -187,8 +189,7 @@ the API load balancer.
 | `AliyunOSSFullAccess` | Upload Discovery ISO + mirror tarball |
 | `AliyunSTSAssumeRoleAccess` | Required by ImportImage's service-linked role |
 
-Shortcut for non-production accounts: `AdministratorAccess` covers all of the
-above.  For least-privilege, attach the individual policies.
+These broad managed policies are a reference. Scope actions and resources by phase before production use.
 
 ### Mirror registry sizing (when `mirror_enabled: true`)
 

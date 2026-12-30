@@ -140,8 +140,7 @@ RESOURCE-IDENTITY and OPERATIONS guides for their component-specific acceptance.
 在原安装目录的 `ansible/` 下操作，沿用已核对的集群状态和镜像锁。暂停其他配置写入。
 公有云 CSI 使用节点 RAM 角色。Apsara 默认启用 `csi_static_credentials: true`。
 在 `group_vars/all.yml` 中设置 `csi_credentials_secret`，默认 `alibaba-csi-creds`。
-该名称必须专用于本安装，08 会在 `kube-system` 中更新它。静态凭据沿用安装时的
-AK/SK 来源，变更前核对 CAPA、CSI、CCM 共用该来源的影响。不要把密钥放进命令行或 Git。
+该名称必须专用于本安装，08 会在 `kube-system` 中更新它。[STS 安装](NATIVE.md)须指定独立的 `component_ak_profile`。直接 AK 模式默认沿用安装 Profile，变更前核对 CAPA、CSI、CCM 共用该来源的影响。不要把密钥放进命令行或 Git。
 
 1. 在原凭据源更新密钥，先保留旧密钥的有效性。需要更换 Secret 名称时同时更新配置。
 2. 在现有集群按下列命令重跑 08。它会先写入 Secret，再将 Secret 的 UID 和

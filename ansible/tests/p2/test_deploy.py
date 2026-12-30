@@ -138,6 +138,12 @@ def main():
         assert legacy_safe(baseline)
         run("plan", "changed=0")
         run("apply", "Isolate the CAPA", tags=False, fail=True)
+        original = cfg.copy()
+        cfg.update(installer_role_arn=f"acs:ram::{account}:role/installer", aliyun_profile="different-profile")
+        run("plan", "changed=0")
+        assert run("apply", "Bind the selected installer role", fail=True) == baseline
+        cfg.clear()
+        cfg.update(original)
         pin = cfg["capa_candidate_sha256"]
         cfg["capa_candidate_sha256"] = "0"*64
         assert run("apply", "Verify local OCI", fail=True) == baseline

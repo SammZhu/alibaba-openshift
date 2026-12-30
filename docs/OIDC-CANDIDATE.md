@@ -6,7 +6,7 @@
 
 ## 两仓交接
 
-1. 在 openshift-capi-alicloud 的审核提交执行[来源测试、构建和扫描](https://github.com/SammZhu/openshift-capi-alicloud/blob/feat/p23-oidc-sts/docs/OIDC-CANDIDATE.md)。构建模式只生成 build.json 和本地镜像，需 scan 模式通过后生成的 candidate.json。不得把示例摘要用于真实部署。
+1. 在 openshift-capi-alicloud 的审核提交执行[来源测试、构建和扫描](https://github.com/SammZhu/openshift-capi-alicloud/blob/57cc35fe10e1982f7b528547320d232883c7e8d4/docs/OIDC-CANDIDATE.md)。构建模式只生成 build.json 和本地镜像，需 scan 模式通过后生成的 candidate.json。不得把示例摘要用于真实部署。
 2. 审核员独立核对来源提交、构建环境、CA 文件、Trivy 可执行文件、漏洞库和结果。只交接受保护目录中的 image/ 和 candidate.json。不要转交源码临时目录、原始扫描报告、密钥或扫描缓存。
 3. 通过独立可信渠道冻结下列四项，写入交接目录之外的锁文件。candidate.json 的 SHA256 绑定原始文件字节，重新格式化也会导致拒绝。锁文件由审核方提供，不得在部署时从待验目录自动生成。
 

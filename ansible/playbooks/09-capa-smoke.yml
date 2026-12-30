@@ -32,6 +32,7 @@
     capa_smoke_image: "{{ capa_image }}"
     capi_core_version: v1.12.7
   tasks:
+    - ansible.builtin.import_tasks: ../tasks/installer_identity.yml
     - name: Load installation state
       ansible.builtin.include_tasks: ../tasks/load_state.yml
 
