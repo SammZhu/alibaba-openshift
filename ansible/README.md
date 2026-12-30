@@ -6,7 +6,7 @@
 
 [可选 P1 身份实验](../docs/OIDC-P1.md)仅用于独占的公有云测试集群。仓库安装完成 07 或已有健康 RHDP 集群后，从 ansible 目录单独运行 `playbooks/identity-oidc.yml`。默认 `plan` 只读。旧版角色迁移前先看 [RRSA 只读对照](../docs/OIDC-RRSA-AUDIT.md)，确认仅 Action 不同后按 RAM 指南执行 `migrate_role`。核对 [IMS 与 STS 接入点](../docs/OIDC-RAM.md#endpoints)。[杭州 OSS 独立发布与对照](../docs/OIDC-OSS.md) 和 [Route 指南](../docs/OIDC-ROUTE.md)的 `publish` 写入托管资源，[独立 RAM 准备](../docs/OIDC-RAM.md)的 `prepare_ram` 可创建 Provider 和 Role。见 [内置仓库探针构建](../docs/OIDC-IMAGE.md) 和 [P1.8 预检、切换与回滚](../docs/OIDC-ISSUER.md)。`preflight` 只读。首次切换用 `switch` 或联合入口 `apply`，均须明确授权和恢复快照。回滚使用独立 Playbook。`verify` 会创建和删除临时 Pod。
 
-**[P2 组件身份](../docs/OIDC-P2.md)**　在 ansible 目录运行 `ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @oidc-p2.example.yml` 仅离线生成计划。CAPA 保留原 worker 配置。新候选 worker-v2 需显式指定机器命名空间和按量规格，尚待云端验证。可选 Ignition OSS 需另审私有 Bucket 和自动过期范围。CCM 和 CSI 仅提供观察权限。08 仍沿用原认证方式。共享 Provider 退场前必须先独立核对并撤销 P2 权限。
+**[P2 组件身份](../docs/OIDC-P2.md)**　在 ansible 目录运行 `ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e @oidc-p2.example.yml` 仅离线生成计划。CAPA 保留原 worker 配置。新候选 worker-v2 需显式指定机器命名空间和按量规格，尚待云端验证。可选 Ignition OSS 需另审私有 Bucket 和自动过期范围。CCM 和 CSI 仅提供观察权限。默认 08 沿用原认证方式。已安装的 CAPA 可单独[切换 OIDC 或回滚](../docs/OIDC-CAPA-08.md)，参见[开发项清单](../docs/OIDC-ROADMAP.md)。共享 Provider 退场前必须先独立核对并撤销 P2 权限。
 
 **RHDP 退出**　到期前按 [P1.9 退出指南](../docs/OIDC-EXIT.md) 使用 `playbooks/identity-oidc-exit.yml`。默认 audit 只读。先撤信，切换过 Issuer 时独立回滚，确认会话到期后再清理。双托管分别盘点和清理，内置构建需额外指定 `oidc_exit_build` 和原摘要文件。删除冲突时停止并重新盘点。99 不执行此步骤。杭州 OSS 的 RHDP 正反例和退出复跑已通过，未验证生产安装或业务授权。
 

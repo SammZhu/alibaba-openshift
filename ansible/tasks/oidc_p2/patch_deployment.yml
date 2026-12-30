@@ -1,0 +1,23 @@
+---
+- name: Patch only the verified Deployment revision via stdin
+  ansible.builtin.command:
+    argv: "{{ _manager_oc + ['patch', _manager, '--type=json', '--patch-file=/dev/stdin', '-o', 'name'] }}"
+    stdin: "{{ _transition.patch | to_json }}"
+  changed_when: true
+  no_log: true
+
+- name: Wait for the controller rollout
+  ansible.builtin.command:
+    argv: "{{ _manager_oc + ['rollout', 'status', _manager, '--timeout=300s'] }}"
+  changed_when: false
+  no_log: true
+
+- name: Read back the resulting template
+  ansible.builtin.include_tasks: inspect_deployment.yml
+
+- name: Require convergence with the exact original binding
+  ansible.builtin.assert:
+    that:
+      - _transition.fingerprint == _before.fingerprint
+      - _transition.patch | length == 0
+      - _transition.active == (intent == 'apply')

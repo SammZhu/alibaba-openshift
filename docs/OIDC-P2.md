@@ -1,6 +1,6 @@
 # P2 · 多组件 RAM 身份与 CAPA 接入准备
 
-独立分支基于 P1 提交 `4ccb6bc`。仅在本地模拟验证，未部署新资源。P1 实验已退出，先前的 Provider、OSS 公钥和 Issuer 均不能当成当前可用输入。P2 不改集群、Issuer、Provider、OSS、节点权限或已有控制器，不被 08、site 或 99 自动调用。
+独立分支基于 P1 提交 `4ccb6bc`。仅在本地模拟验证，未部署新资源。P1 实验已退出，先前的 Provider、OSS 公钥和 Issuer 均不能当成当前可用输入。组件身份入口不会部署控制器。默认 08、site 和 99 不自动切换身份。另见 [08 独立切换与回滚](OIDC-CAPA-08.md) 和[开发项清单](OIDC-ROADMAP.md)。
 
 ## 离线计划
 
@@ -76,13 +76,13 @@ oidc_cluster_id 是管理集群的 OpenShift UUID，cluster_uid 是目标 Alibab
 
 确认前应核对前缀内所有对象均可自动过期，**包括已存在的对象和非 .ign 文件**。[put-bucket-lifecycle](https://help.aliyun.com/zh/oss/developer-reference/put-bucket-lifecycle) 会整体覆盖规则集。操作窗口必须独占，禁止并发修改。只有明确缺失生命周期时才创建前缀规则，按最后修改时间设置 1 天过期，实际清除是异步的。相同规则复用，额外规则、漂移、拒绝访问或无法解析均停止。挂接 RAM 权限前回读确认。后续 RAM 步骤失败不会撤销已创建规则。revoke 独立撤信，不依赖 OSS 可达，不删 Bucket、对象或规则，便于回收孤立数据。退出后核实对象过期再单独处置 Bucket。
 
-[P2.4 CAPA 源码配置](https://github.com/SammZhu/openshift-capi-alicloud/blob/feat/p23-oidc-sts/docs/OIDC.md)需要将计划中的 CAPA_IGNITION_BUCKET、CAPA_IGNITION_REGION、CAPA_IGNITION_PREFIX 交给 manager，同时配置 spec.ignitionStorage.ossBucket。保留默认内网 HTTPS 端点，确认控制器及节点均能访问。建议 expirySeconds 为 1800，STS 会话为 3600 秒，预留 300 秒。新凭据也不足时拒绝签名。严禁记录 URL、令牌和 UserData。08 暂未接线。
+[P2.4 CAPA 源码配置](https://github.com/SammZhu/openshift-capi-alicloud/blob/feat/p23-oidc-sts/docs/OIDC.md)需要将计划中的 CAPA_IGNITION_BUCKET、CAPA_IGNITION_REGION、CAPA_IGNITION_PREFIX 交给 manager，同时配置 spec.ignitionStorage.ossBucket。保留默认内网 HTTPS 端点，确认控制器及节点均能访问。建议 expirySeconds 为 1800，STS 会话为 3600 秒，预留 300 秒。新凭据也不足时拒绝签名。严禁记录 URL、令牌和 UserData。[08 独立入口](OIDC-CAPA-08.md) 可注入这些环境变量。
 
 ## CAPA 实际接入边界
 
 以 [v0.1.26 部署清单](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/config/manager/deployment.yaml)、[客户端实现](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/pkg/client/capi.go)、[机器标签](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/internal/controller/alibabacloudmachine_controller.go)和 [RAM 指南](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/docs/RAM-POLICY.md)为依据。已发布的 v0.1.26 部署仍要求 alibaba-creds，该版本的 Go 客户端没有接入 OIDC。不可直接删除 Secret 或将新角色 ARN 混入旧的 AK AssumeRole 配置。
 
-plan 给出独立的 Role ARN、Provider ARN、ALIBABA_CLOUD_OIDC_TOKEN_FILE、投射受众、SA 和 STS Endpoint。独立的 openshift-capi-alicloud 源码分支已增加可刷新凭据提供器，仍需用审核过的新镜像按计划挂载只读投射令牌，保留 Kubernetes API 认证。确认不回退到 AK 或节点 IMDS 后，再改主工程 08 的 Secret 注入和升级路径。验收包含 09、11、12 的 Worker 创建、加入、扩缩和回收，跨会话续期、错误 SA、错误 VPC 和不同 UID 的拒绝。不要将此计划作为实际 Deployment 覆盖文件。
+plan 给出独立的 Role ARN、Provider ARN、ALIBABA_CLOUD_OIDC_TOKEN_FILE、投射受众、SA 和 STS Endpoint。独立的 openshift-capi-alicloud 源码分支已增加可刷新凭据提供器，仍需用审核过的新镜像按计划挂载只读投射令牌，保留 Kubernetes API 认证。08 仅在显式选择独立入口时替换控制器的 Secret 引用。验收包含 09、11、12 的 Worker 创建、加入、扩缩和回收，跨会话续期、错误 SA、错误 VPC 和不同 UID 的拒绝。不要将此计划作为实际 Deployment 覆盖文件。
 
 ## 后续授权窗口
 

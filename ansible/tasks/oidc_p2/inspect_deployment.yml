@@ -1,0 +1,19 @@
+---
+- name: Inspect the installed identity without exposing template data
+  no_log: true
+  block:
+    - name: Read only the rollback Secret UID and revision
+      ansible.builtin.command:
+        argv: "{{ _manager_oc + ['get', 'secret/alibaba-creds', '-o', 'jsonpath={.metadata.uid}/{.metadata.resourceVersion}'] }}"
+      register: _secret_ref
+      changed_when: false
+      failed_when: _secret_ref.rc != 0 or not (_secret_ref.stdout is match('^[a-zA-Z0-9-]+/[a-zA-Z0-9-]+\Z'))
+    - name: Read the exact CAPA Deployment
+      ansible.builtin.command:
+        argv: "{{ _manager_oc + ['get', _manager, '-o', 'json'] }}"
+      register: _deployment
+      changed_when: false
+    - name: Reject template drift and compute only the credential changes
+      ansible.builtin.set_fact:
+        _transition: >-
+          {{ _deployment.stdout | from_json | capa_transition(identities[0], _previous, _candidate, _secret_ref.stdout, intent) }}

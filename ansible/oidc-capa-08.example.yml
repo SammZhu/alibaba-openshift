@@ -1,0 +1,13 @@
+---
+# Offline overlay for oidc-p2.example.yml. Synthetic digest, never deploy.
+capa_oidc_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# capa_previous_digest defaults to the release digest in vars/images.yml.
+p2_components:
+  capa:
+    namespace: capa-system
+    service_account: capa-controller-manager
+    profile: worker-v2
+    cluster_uid: "22222222-2222-2222-2222-222222222222"
+    vpc_id: vpc-reviewed123
+    machine_namespace: capa-workers
+    instance_types: [ecs.g7.large]
