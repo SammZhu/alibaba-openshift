@@ -38,10 +38,14 @@ def render(components, account, cluster, host, region, sts_endpoint):
     result, subjects = [], set()
     for component, spec in sorted(components.items()):
         require(isinstance(spec, dict), "Invalid component settings")
-        worker = component == "capa" and spec.get("profile") == "worker"
+        worker = component == "capa" and spec.get("profile") in ("worker", "worker-v2")
+        strict = worker and spec["profile"] == "worker-v2"
         allowed = {"namespace", "service_account", "profile"}
         if worker:
             allowed.update({"cluster_uid", "vpc_id", "worker_role"})
+        if strict:
+            allowed.update({"machine_namespace", "instance_types",
+                            "post_boot_metadata", "worker_role_id"})
         require(set(spec) <= allowed and (worker or spec.get("profile") == "observe"),
                 "Unknown option or permission profile")
         ns, sa = spec.get("namespace"), spec.get("service_account")
@@ -62,20 +66,51 @@ def render(components, account, cluster, host, region, sts_endpoint):
             uid, vpc = spec.get("cluster_uid"), spec.get("vpc_id")
             require(valid(uid, UUID) and uid != cluster and uid.strip("0-") and valid(vpc, r"vpc-[a-z0-9]{5,32}"),
                     "Supply the AlibabaCloudCluster UID (not the OpenShift UUID) and dedicated VPC")
-            tag = "k8s.io/cluster-api-cluster-uid"
-            statements.extend([
-                allow(["ecs:DescribeInstanceTypes"], "*"),
-                allow(["ecs:RunInstances"], "*", **{"acs:Region": region, "vpc:VPC": vpc,
-                                                     "acs:RequestTag/" + tag: uid}),
-                allow(["ecs:StopInstance", "ecs:DeleteInstance", "ecs:ModifyInstanceMetadataOptions"],
-                      ecs + "instance/*", **{"acs:ResourceTag/" + tag: uid}),
-            ])
-            if "worker_role" in spec:
-                target = spec["worker_role"]
-                require(valid(target, r"[a-z0-9-]{1,64}") and not target.startswith("ocp-"),
-                        "PassRole needs a separate reviewed node role")
-                statements.append(allow(["ram:PassRole"], ram + "role/" + target,
-                                        **{"acs:Service": "ecs.aliyuncs.com"}))
+            if strict:
+                machine_ns = spec.get("machine_namespace")
+                types = spec.get("instance_types")
+                harden = spec.get("post_boot_metadata", False)
+                require(valid(machine_ns, DNS) and isinstance(harden, bool), "Review machine namespace and IMDS setting")
+                require(isinstance(types, list) and 1 <= len(types) <= 16
+                        and all(valid(t, r"ecs[.][a-z0-9-]+[.][a-z0-9]+") for t in types)
+                        and len(set(types)) == len(types), "Supply 1-16 distinct exact ECS instance types")
+                # CAPA toSDKTags uses the infrastructure UID and Machine namespace, not the SA namespace.
+                tags = {"k8s.io/cluster-api-cluster-uid": uid, "k8s.io/cluster-api-namespace": machine_ns}
+                create = {"vpc:VPC": f"acs:vpc:{region}:{account}:vpc/{vpc}",
+                          "ecs:InstanceType": sorted(types), "ecs:InstanceChargeType": "PostPaid"}
+                create.update({"acs:RequestTag/" + k: v for k, v in tags.items()})
+                existing = {"acs:ResourceTag/" + k: v for k, v in tags.items()}
+                updates = ["ecs:StopInstance", "ecs:DeleteInstance"]
+                if harden:
+                    updates.append("ecs:ModifyInstanceMetadataOptions")
+                statements.extend([
+                    allow(["ecs:DescribeInstanceTypes"], "*"),
+                    allow(["ecs:RunInstances"], "*", **create),
+                    allow(updates, ecs + "instance/*", **existing),
+                ])
+                if "worker_role" in spec or "worker_role_id" in spec:
+                    target = spec.get("worker_role")
+                    require(valid(target, r"[a-z0-9-]{1,64}") and not target.startswith(("ocp-", "aliyunservicerole"))
+                            and valid(spec.get("worker_role_id"), r"[1-9][0-9]{0,31}"),
+                            "PassRole needs an independently reviewed ECS role name and RoleId")
+                    statements.append(allow(["ram:PassRole"], ram + "role/" + target,
+                                            **{"acs:Service": "ecs.aliyuncs.com"}))
+            else:
+                # Freeze v1 so existing policy readback and revoke remain exact.
+                tag = "k8s.io/cluster-api-cluster-uid"
+                statements.extend([
+                    allow(["ecs:DescribeInstanceTypes"], "*"),
+                    allow(["ecs:RunInstances"], "*", **{"acs:Region": region, "vpc:VPC": vpc,
+                                                         "acs:RequestTag/" + tag: uid}),
+                    allow(["ecs:StopInstance", "ecs:DeleteInstance", "ecs:ModifyInstanceMetadataOptions"],
+                          ecs + "instance/*", **{"acs:ResourceTag/" + tag: uid}),
+                ])
+                if "worker_role" in spec:
+                    target = spec["worker_role"]
+                    require(valid(target, r"[a-z0-9-]{1,64}") and not target.startswith("ocp-"),
+                            "PassRole needs a separate reviewed node role")
+                    statements.append(allow(["ram:PassRole"], ram + "role/" + target,
+                                            **{"acs:Service": "ecs.aliyuncs.com"}))
         result.append(dict(component=component, name=name, arn=role, policy_name=name + "-access",
                            marker="P2-" + name, trust=trust, policy={"Version": "1", "Statement": statements},
                            namespace=ns, service_account=sa, issuer=issuer, provider=provider,
@@ -87,6 +122,22 @@ def render(components, account, cluster, host, region, sts_endpoint):
 
 def document(value):
     return json.loads(value) if isinstance(value, str) else value
+
+
+def check_node_role(role, account, capa):
+    """Check the reviewed target, without granting the controller RAM inspection privileges."""
+    trust = document(role["AssumeRolePolicyDocument"])
+    require(role["Arn"].lower() == f"acs:ram::{account}:role/{capa['worker_role']}"
+            and role["RoleId"] == capa["worker_role_id"], "Unexpected or recreated ECS role")
+    statements = trust["Statement"]
+    require(trust["Version"] == "1" and isinstance(statements, list) and len(statements) == 1,
+            "Expected one ECS trust statement")
+    stmt = statements[0]
+    require(set(stmt) <= {"Effect", "Action", "Principal", "Condition", "Sid"}
+            and stmt["Effect"] == "Allow" and stmt["Action"] in ("sts:AssumeRole", ["sts:AssumeRole"])
+            and stmt["Principal"] in ({"Service": ["ecs.aliyuncs.com"]}, {"Service": "ecs.aliyuncs.com"}),
+            "Worker role must trust only ECS")
+    return True
 
 
 def inspect_identity(target, role, policy, version, listing):
@@ -111,4 +162,4 @@ def inspect_identity(target, role, policy, version, listing):
 
 class FilterModule:
     def filters(self):
-        return {"p2_render": render, "p2_inspect": inspect_identity}
+        return {"p2_render": render, "p2_inspect": inspect_identity, "p2_node_role": check_node_role}

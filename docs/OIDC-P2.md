@@ -18,9 +18,14 @@ p2_components:
   capa:
     namespace: capa-system
     service_account: capa-controller-manager
-    profile: worker
+    profile: worker-v2
     cluster_uid: "22222222-2222-2222-2222-222222222222"
     vpc_id: vpc-reviewed123
+    machine_namespace: capa-workers
+    instance_types: [ecs.g7.large]
+    # post_boot_metadata: true
+    # worker_role: dedicated-node
+    # worker_role_id: "1234567890123456789"
 ```
 
 oidc_cluster_id 是管理集群的 OpenShift UUID，cluster_uid 是目标 AlibabaCloudCluster.metadata.uid，禁止混用。p2_region 是 ECS 区域，oidc_sts_region 控制独立 STS 端点，IMS 固定杭州公网。一个管理集群的这套 CAPA 角色只覆盖一个目标基础设施集群。多集群管理、专有云、离线云和安装侧凭据均不在本阶段范围。
@@ -33,10 +38,23 @@ oidc_cluster_id 是管理集群的 OpenShift UUID，cluster_uid 是目标 Alibab
 |---|---|---|
 | CAPA、CCM observe | ecs:DescribeInstances | 指定区域和账号的实例，可能看到该范围其他实例 |
 | CSI observe | ecs:DescribeDisks | 指定区域和账号的磁盘，不允许创建或挂载 |
-| CAPA worker | 继承观察权限，增加实例规格查询、RunInstances、StopInstance、DeleteInstance、ModifyInstanceMetadataOptions | 实例写入按基础设施 UID 资源标签约束。创建按区域、专用 VPC 和同一请求标签约束 |
-| 可选 worker_role | ram:PassRole | 仅传入单独审核的节点角色名称，限定 ECS 服务，默认不授予 |
+| CAPA worker | 保留原策略及可选 worker_role | 兼容旧输入，按原 UID 单标签管理，含元数据修改。原创建条件使用裸 VPC ID，可能导致拒绝，不建议新部署使用 |
+| CAPA worker-v2 | 观察权限、规格查询、RunInstances、StopInstance、DeleteInstance | 创建限定专用 VPC ARN、按量计费、规格列表和两个请求标签。停机和删除限定本账号本区域实例及两个资源标签 |
+| worker-v2 可选项 | post_boot_metadata 增加 ModifyInstanceMetadataOptions，worker_role 与 worker_role_id 成对开启 ram:PassRole | 两项默认关闭，分别审查 |
 
-RunInstances 和 DescribeInstanceTypes 使用资源星号，前者附带条件。禁止移除条件来绕过拒绝。先按[阿里云 ECS 授权信息](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-ram/)复核区域、VPC、请求标签、资源标签对各 API 的实际支持和格式，再做专用账号正反例。标签不是独立安全边界，具有打标权限的其他主体也需管控。Worker 档位仅是候选，实际所需附加动作、PassRole 条件与错误行为待实测。没有授予全量 ECS、RAM 管理、跨集群删除、引导镜像导入、可选 Ignition OSS、磁盘与网卡补打标签等权限。启用相关特性时单独评审，不能假定完整生命周期可用。
+### P2.2 源码与授权核对
+
+- [CAPA 创建请求](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/pkg/client/capi.go#L560-L685)传递交换机、规格、镜像、标签和可选 RamRoleName，省略计费类型。按 [RunInstances](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-runinstances) 默认 PostPaid 建模。[ECS 授权表](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-ram/)对创建列出资源 *。新版用 vpc:VPC 完整 ARN 绑定地域、账号和 VPC，另限 ecs:InstanceChargeType 和 ecs:InstanceType（1 至 16 个精确规格）。不依赖 acs:Region。未限制台数、镜像、交换机或磁盘成本。
+- [控制器](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/internal/controller/alibabacloudmachine_controller.go#L565-L590)传入基础设施 UID 和机器命名空间。machine_namespace 填同一命名空间中的 AlibabaCloudCluster 和 AlibabaCloudMachine 所在位置，按实际 smoke 输入核对，不照抄控制器命名空间。对 k8s.io/cluster-api-cluster-uid、k8s.io/cluster-api-namespace，创建使用 acs:RequestTag，既有实例使用 acs:ResourceTag。参考[标签授权](https://help.aliyun.com/zh/resource-management/tag/use-cases/use-tags-to-control-access-to-ecs-resources-1)及[创建请求标签示例](https://help.aliyun.com/zh/ram/developer-reference/aliyunservicerolepolicyforsasagentless)。机器 UID 随对象变化，未逐台绑定。能改标签的主体可改变匹配范围，应单独管控。缺标签的旧实例可能无法回收。
+- 仅在[启动后设置](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/internal/controller/alibabacloudmachine_controller.go#L438-L462) spec.metadataOptions.httpTokensAfterBoot 时开启 post_boot_metadata。保留[规格查询](https://github.com/SammZhu/openshift-capi-alicloud/blob/v0.1.26/pkg/client/capi.go#L409-L426)，[该 API](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-describeinstancetypes) 未披露独立授权细节，资源 * 待验证。未授予磁盘和网卡查询补标、TagResources、镜像导入或 Ignition OSS 权限。子资源补标可能失败。
+- 未传 spec.ramRoleName 时省略两个角色字段。否则按实际模板（含 smoke_ram_role）核对小写节点角色名和独立取得的字符串 RoleId。参照[阿里云策略示例](https://help.aliyun.com/zh/ram/developer-reference/aliyunemrrolepolicy)，PassRole 只指向同账号单个节点角色 ARN，要求 acs:Service 云服务为 ecs.aliyuncs.com。没有额外授予 [AttachInstanceRamRole](https://help.aliyun.com/zh/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance)。apply 写前由操作员 GetRole 检查 ARN、RoleId 和仅信任 ECS 的单条声明。RoleId 仅在预检比对，运行时仍按 ARN 授权。必须另审节点角色权限、信任附加条件和同名重建风险。
+- 离线测试只核对策略结构。后续独立授权窗口应逐项验证正确创建、错误 VPC、规格、计费或任一标签、错误角色和服务、无标签停删拒绝，并确认条件上下文及附加动作。拒绝时保留条件并调查。
+
+### 兼容与迁移
+
+三个自研工程升级时均需保持已有入口、默认行为和旧输入可用。AEVP 的 P2 对接只采用新逻辑，不需要实现旧档位适配。本次仅修改 alibaba-openshift。
+
+原 worker 继续接受 cluster_uid、vpc_id 和可选 worker_role，沿用全集群 UID 查询和原策略，未增加 RoleId 依赖。新字段只允许 worker-v2，缺项不降级。两版共享名称，不能同时部署。切换前按下文用原输入停用、撤销并核对残留，再审阅新版计划。回退同理。不得对运行中的控制器直接替换策略。observe、08 和原 Secret 流程保持不变。
 
 ## CAPA 实际接入边界
 
@@ -56,7 +74,7 @@ P2=(ansible-playbook -i inventory.yml playbooks/identity-oidc-components.yml -e 
 "${P2[@]}" -e p2_action=audit
 ```
 
-audit 查询操作账号、完整角色信任、策略文档与挂接计数。缺失显示 false，不能仅据 changed=0 判断已就绪。apply 另核对集群 UUID、Discovery、JWKS、CA、Provider、SA，Worker 档位还核对 AlibabaCloudCluster UID、VPC 和区域。所有选中项通过盘点后，逐个创建缺失策略和角色，最后挂接。只允许精确匹配的 v1 自定义策略，任何漂移、额外策略或共享引用均停止。每步写入后回读，出现延迟或失败时先 audit 再重跑，无跨资源事务。
+audit 查询操作账号、完整角色信任、策略文档与挂接计数。缺失显示 false，不能仅据 changed=0 判断已就绪。apply 另核对集群 UUID、Discovery、JWKS、CA、Provider、SA，worker-v2 额外限制查询命名空间，两版 Worker 均核对 AlibabaCloudCluster UID、VPC 和区域。所有选中项通过盘点后，逐个创建缺失策略和角色，最后挂接。只允许精确匹配的 v1 自定义策略，任何漂移、额外策略或共享引用均停止。每步写入后回读，出现延迟或失败时先 audit 再重跑，无跨资源事务。
 
 ```bash
 "${P2[@]}" -e p2_action=apply -e p2_reviewed=true \
@@ -84,6 +102,6 @@ python3 -B ansible/tests/p2/test_catalog.py
 env -i PATH="$PATH" HOME="$(mktemp -d)" ANSIBLE_PIPELINING=True ansible-playbook -i localhost, ansible/tests/p2.yml
 ```
 
-本地验收记录：4 项策略单测通过。Ansible 模拟使用 CAPA worker、CCM observe 和 CSI observe，13 个场景全部通过。创建与挂接 changed=9，复跑 0，撤销 changed=9，复跑 0，最终无模拟残留。覆盖账号和 VPC 错误、读取拒绝、共享引用、列表截断、主体漂移及未确认停用时阻止撤销。另以全 observe 输入验证默认计划 changed=0。模拟器只验证 CLI 契约与控制流程，不能代替真实 RAM 授权判定。
+已与 b1e7caa 直接对比，默认 observe、原 worker 带及不带 worker_role 的完整计划分别一致。9 项策略单测通过。Ansible 模拟使用 CAPA worker、CCM observe 和 CSI observe，20 个场景全部通过。创建与挂接 changed=9，复跑 0，撤销 changed=9，复跑 0，最终无模拟残留。覆盖两版 Worker 的创建、复跑、审计、撤销及跨版本漂移拒绝，覆盖节点角色同名重建、账号和 VPC 错误、读取拒绝、共享引用、列表截断、主体漂移及未确认停用时阻止撤销。另以全 observe 输入验证默认计划 changed=0。模拟器只验证 CLI 契约与控制流程，不能代替真实 RAM 授权判定。
 
 参考 [RAM GetPolicy 返回结构](https://help.aliyun.com/en/ram/developer-reference/api-ram-2015-05-01-getpolicy)及[资源标签与请求标签授权](https://help.aliyun.com/zh/resource-management/tag/use-cases/use-tags-to-control-access-to-ecs-resources-1)。尤其需要在独占账号验证 RunInstances 的条件组合和可选 PassRole 限制。若服务端不支持，保留拒绝并修订模板，不用全权限策略代替。

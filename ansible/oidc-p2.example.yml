@@ -14,9 +14,13 @@ p2_components:
     namespace: capa-system
     service_account: capa-controller-manager
     profile: observe
-    # To model worker lifecycle, replace profile above with worker and supply:
+    # To model worker lifecycle, replace profile above with worker-v2 and supply:
     # cluster_uid: "22222222-2222-2222-2222-222222222222"  # AlibabaCloudCluster.metadata.uid
     # vpc_id: vpc-reviewed123
+    # machine_namespace: capa-workers  # infrastructure and Machine namespace, not controller SA
+    # instance_types: [ecs.g7.large]  # PostPaid only, exact approved types
+    # post_boot_metadata: false  # only enable for httpTokensAfterBoot
+    # worker_role_id: "1234567890123456789"  # required with worker_role, obtain independently
     # worker_role: reviewed-ecs-node-role  # optional, lowercase RAM role name
   csi:
     namespace: example-csi

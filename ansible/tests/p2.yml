@@ -32,11 +32,21 @@
             example: "{{ lookup('file', playbook_dir + '/../oidc-p2.example.yml') | from_yaml }}"
             worker:
               capa:
+                profile: worker-v2
+                cluster_uid: "22222222-2222-2222-2222-222222222222"
+                vpc_id: vpc-reviewed123
+                machine_namespace: capa-workers
+                instance_types: [ecs.g7.large]
+                worker_role: dedicated-node
+                worker_role_id: "1234567890123456789"
+            legacy:
+              capa:
                 profile: worker
                 cluster_uid: "22222222-2222-2222-2222-222222222222"
                 vpc_id: vpc-reviewed123
+                worker_role: dedicated-node
             settings:
-              p2_components: "{{ example.p2_components | combine(worker, recursive=true) }}"
+              p2_components: "{{ example.p2_components | combine(legacy if item.get('fault') == 'legacy' else worker, recursive=true) }}"
               oidc_host: issuer.test
               oidc_ca_sha1: "{{ 'a' * 40 }}"
               p2_action: "{{ item.mode }}"
@@ -56,6 +66,7 @@
             - {mode: plan, expect: 'changed=0'}
             - {mode: apply, fault: account, reject: Verify the configured operator}
             - {mode: apply, fault: vpc, reject: Require the reviewed infrastructure}
+            - {mode: apply, fault: node, reject: Reject replaced or non-ECS}
             - {mode: audit, fault: access, reject: Read exact names}
             - {mode: apply, expect: 'changed=9'}
             - {mode: apply, expect: 'changed=0'}
@@ -66,6 +77,12 @@
             - {mode: revoke, fault: subject, reject: Refuse foreign roles}
             - {mode: revoke, expect: 'changed=9'}
             - {mode: revoke, expect: 'changed=0'}
+            - {mode: apply, fault: legacy, expect: 'changed=9'}
+            - {mode: apply, fault: legacy, expect: 'changed=0'}
+            - {mode: audit, fault: legacy, expect: 'changed=0'}
+            - {mode: apply, reject: Refuse foreign roles}
+            - {mode: revoke, fault: legacy, expect: 'changed=9'}
+            - {mode: revoke, fault: legacy, expect: 'changed=0'}
         - name: Require empty simulated roles attachments and policies
           ansible.builtin.assert:
             that: query('ansible.builtin.fileglob', sandbox.path + '/ocp-*') | length == 0

@@ -29,7 +29,11 @@ def option(key):
 if cmd == "oc":
     assert "get" in args
     if "alibabacloudclusters.infrastructure.cluster.x-k8s.io" in args:
-        out({"items": [dict(metadata=dict(uid="22222222-2222-2222-2222-222222222222"),
+        if fault == "legacy":
+            assert "-A" in args
+        else:
+            assert option("-n") == "capa-workers" and "-A" not in args
+        out({"items": [dict(metadata=dict(namespace="capa-workers", uid="22222222-2222-2222-2222-222222222222"),
                             spec=dict(region="cn-wulanchabu", vpcID="vpc-wrong" if fault == "vpc" else "vpc-reviewed123"))]})
     if "clusterversion" in args:
         out(cid)
@@ -50,6 +54,12 @@ if op == "GetOIDCProvider":
     out({"OIDCProvider": dict(Arn=base+"oidc-provider/ocp-"+cid, IssuerUrl=issuer,
                               ClientIds="sts.aliyuncs.com", Fingerprints="a"*40)})
 assert args[0] == "ram"
+if op == "GetRole" and option("--RoleName") == "dedicated-node":
+    assert os.environ["MODE"] == "apply"
+    trust = dict(Version="1", Statement=[dict(Effect="Allow", Action="sts:AssumeRole",
+                                               Principal=dict(Service=["ecs.aliyuncs.com"]))])
+    out({"Role": dict(Arn=base+"role/dedicated-node", RoleId="999" if fault == "node" else "1234567890123456789",
+                      AssumeRolePolicyDocument=json.dumps(trust))})
 name = option("--RoleName") if "--RoleName" in args else option("--PolicyName").removesuffix("-access")
 assert name in ["ocp-"+cid+"-p2-"+c for c in ("capa", "ccm", "csi")]
 role, policy, linked = [root/(name+"."+part) for part in ("role", "policy", "link")]
